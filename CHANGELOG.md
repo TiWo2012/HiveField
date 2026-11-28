@@ -18,6 +18,9 @@ is part of the release tag rather than the app version.
   Linux, Start Menu on Windows, Launchpad on macOS).
 - `CHANGELOG.md` and `.editorconfig` to keep release notes and editor settings
   consistent.
+- A `bun run setup` command that installs the checked-in `.githooks/pre-commit`
+  hook. It runs the frontend build/typecheck and Rust tests when their files
+  change, and can be bypassed with `git commit --no-verify`.
 
 ### Fixed
 

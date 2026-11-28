@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc --noEmit && bun build src/main.ts --outdir dist && cp index.html dist/",
     "test": "bun test",
+    "setup": "bun scripts/setup.ts",
     "typecheck": "bunx tsc --noEmit",
     "version:show": "bun scripts/version.ts show",
     "version:check": "bun scripts/version.ts check",

@@ -1,0 +1,71 @@
+#!/bin/sh
+# Pre-commit checks for hiveField Terminal.
+#
+# Installed by `bun run setup`, which points Git at `.githooks/` through
+# `core.hooksPath`. Mirrors the checks AGENTS.md asks for before a commit:
+# the frontend bundle/typecheck and the Rust tests. Checks only run for the
+# side of the tree that changed, so a docs-only commit stays instant.
+#
+# Escape hatches (for work in progress or a broken toolchain):
+#   git commit --no-verify
+#   HF_SKIP_PRECOMMIT=1 git commit ...
+set -eu
+
+if [ "${HF_SKIP_PRECOMMIT:-0}" = "1" ]; then
+  echo "pre-commit: skipped (HF_SKIP_PRECOMMIT=1)"
+  exit 0
+fi
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+need_frontend=0
+need_rust=0
+for file in $staged; do
+  case "$file" in
+    src-tauri/*)
+      # `cargo test` embeds the frontend via tauri::generate_context!, so keep
+      # the bundle in sync even when only Rust changed.
+      need_frontend=1
+      need_rust=1
+      ;;
+    src/* | index.html | package.json | bun.lock | tsconfig.json | biome.json)
+      need_frontend=1
+      ;;
+  esac
+done
+
+if [ "$need_frontend" = "0" ] && [ "$need_rust" = "0" ]; then
+  echo "pre-commit: no frontend or Rust changes; skipping checks"
+  exit 0
+fi
+
+if [ "$need_frontend" = "1" ]; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "pre-commit: bun is not installed; install it from https://bun.sh" >&2
+    exit 1
+  fi
+  echo "pre-commit: bun run build"
+  bun run build
+  echo "pre-commit: bunx tsc --noEmit"
+  bunx tsc --noEmit
+fi
+
+if [ "$need_rust" = "1" ]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "pre-commit: cargo is not installed; install the Rust toolchain" >&2
+    exit 1
+  fi
+  echo "pre-commit: cargo test --lib --features test-manifest"
+  (
+    cd src-tauri
+    cargo test --lib --features test-manifest
+  )
+fi
+
+echo "pre-commit: all checks passed"

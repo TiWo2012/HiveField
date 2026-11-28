@@ -15,6 +15,12 @@ and names the concrete files it touches.
 > and **7** (release `workflow_dispatch` + git-cliff changelog) are now
 > implemented — see `scripts/version.ts`, `cliff.toml`, `docs/RELEASING.md`,
 > and `.github/workflows/release.yml`. The remaining items are still open.
+>
+> **Update (2026-11-28):** item **10** (dev-experience glue) is now
+> implemented — `.editorconfig` and `CHANGELOG.md` landed earlier, and the
+> pre-commit hook ships as `.githooks/pre-commit`, installed by
+> `bun run setup` (`scripts/setup.ts`). Items **8** (coverage) and **9**
+> (CSP + path scoping) remain open.
 
 Ordered roughly by impact-per-effort: **1 → 2 → 3** are cheap and fix real
 gaps today; **4 → 7** harden CI and the release pipeline; **8 → 10** are
@@ -314,6 +320,13 @@ drift; there is no `CHANGELOG.md` at all.
 
 **Verification.** `bun run setup` installs the hook; a commit with a tsc
 error is blocked; editors pick up the editorconfig.
+
+**Implemented (2026-11-28).** The hook lives in `.githooks/pre-commit` and is
+installed by `bun run setup` → `scripts/setup.ts`, which sets
+`core.hooksPath` to `.githooks`. It runs `bun run build`, `bunx tsc --noEmit`,
+and `cargo test --lib --features test-manifest` only when the staged files
+touch the frontend or Rust tree, and can be bypassed with
+`git commit --no-verify` or `HF_SKIP_PRECOMMIT=1`.
 
 ---
 
