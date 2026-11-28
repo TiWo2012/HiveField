@@ -24,6 +24,7 @@ import { addPanelWithMode } from "./sessions";
 import { panelToSession } from "./state";
 import {
   addTask as addTaskPure,
+  highlightTags,
   parseTasks,
   type TodoTask,
   tasksKey,
@@ -161,9 +162,9 @@ export async function setupTodoTxtPanel(
     desc.className = "todotxt-desc";
     desc.textContent = task.text || task.raw;
 
-    // Highlight @contexts and +projects
-    const html = task.text.replace(/(\+\w+|@\w+)/g, '<span class="todotxt-tag">$1</span>');
-    if (html !== task.text) desc.innerHTML = html;
+    // Highlight @contexts and +projects. highlightTags() escapes the task
+    // text before inserting spans, so markup in a task line stays inert.
+    if (task.text) desc.innerHTML = highlightTags(task.text);
 
     // Dates
     const dates = document.createElement("span");

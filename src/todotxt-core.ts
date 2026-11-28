@@ -105,6 +105,32 @@ export function serializeTask(t: TodoTask): string {
   return parts.join(" ");
 }
 
+/** Matches todo.txt context (@) and project (+) tags in a description. */
+export const TAG_RE = /(\+\w+|@\w+)/g;
+
+/**
+ * Escape the five HTML metacharacters so arbitrary text is safe to place in
+ * an innerHTML sink. Task text comes from a file that other processes and
+ * agents can write, so it must never be treated as trusted markup.
+ */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Render a task description as HTML with @contexts and +projects wrapped in
+ * highlight spans. The text is escaped *before* the tags are inserted, so
+ * crafted task content (e.g. `<img onerror=…>`) cannot inject markup.
+ */
+export function highlightTags(text: string): string {
+  return escapeHtml(text).replace(TAG_RE, '<span class="todotxt-tag">$1</span>');
+}
+
 /**
  * Parse todo.txt file contents into a task list. Blank lines are dropped
  * (matching the panel's own serialization, which joins raws with \n).
