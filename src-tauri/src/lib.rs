@@ -459,19 +459,86 @@ fn dir_exists(path: String) -> bool {
     std::path::Path::new(&path).is_dir()
 }
 
+/// Resolve `requested` to a path that is guaranteed to stay inside `root`.
+///
+/// The webview is trusted today, but `file_read` / `file_write` are the two
+/// commands a future XSS or compromised-webview bug would weaponize, so they
+/// refuse arbitrary paths. `root` is the invoking window's launch directory.
+///
+/// The parent directory is canonicalized first (following symlinked parents)
+/// and the file name is appended, so a not-yet-created file (a write creating
+/// `todo.txt`) can still be scoped. When the target itself exists it is
+/// canonicalized too, so a final symlink pointing outside the workspace is
+/// rejected instead of followed. Relative paths and paths naming no file are
+/// rejected outright.
+fn resolve_scoped_path(root: &Path, requested: &str) -> Result<PathBuf, String> {
+    let requested = Path::new(requested);
+    if requested.as_os_str().is_empty() {
+        return Err("refusing file access: empty path".to_string());
+    }
+    if !requested.is_absolute() {
+        return Err(format!(
+            "refusing file access outside the workspace: {} is not an absolute path",
+            requested.display()
+        ));
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to resolve workspace root {}: {e}", root.display()))?;
+    let Some(file_name) = requested.file_name() else {
+        return Err(format!(
+            "refusing file access: {} does not name a file",
+            requested.display()
+        ));
+    };
+    let Some(parent) = requested.parent() else {
+        return Err(format!(
+            "refusing file access: {} has no parent directory",
+            requested.display()
+        ));
+    };
+    let parent = parent.canonicalize().map_err(|e| {
+        format!(
+            "failed to resolve parent directory of {}: {e}",
+            requested.display()
+        )
+    })?;
+    let candidate = parent.join(file_name);
+    // A missing target is allowed (a write may create it); its parent is
+    // already canonicalized, so the candidate is as scoped as the directory.
+    let resolved = candidate.canonicalize().unwrap_or(candidate);
+    if !resolved.starts_with(&root) {
+        return Err(format!(
+            "refusing file access outside the workspace: {} is outside {}",
+            resolved.display(),
+            root.display()
+        ));
+    }
+    Ok(resolved)
+}
+
 /// IPC command: read the entire contents of a file at `path` as a UTF-8
 /// string. Used by the todo.txt renderer and other custom panels that need
-/// direct file access without spawning a shell.
+/// direct file access without spawning a shell. `path` must resolve inside the
+/// invoking window's launch directory (see [`resolve_scoped_path`]).
 #[tauri::command]
-fn file_read(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| format!("failed to read {path}: {e}"))
+fn file_read(window: tauri::WebviewWindow, path: String) -> Result<String, String> {
+    let root = window_cwd(&window).map(PathBuf::from)?;
+    let resolved = resolve_scoped_path(&root, &path)?;
+    std::fs::read_to_string(&resolved)
+        .map_err(|e| format!("failed to read {}: {e}", resolved.display()))
 }
 
 /// IPC command: write `content` into the file at `path`, overwriting it.
 /// Creates the file if it does not exist; parent directories must exist.
+/// `path` must resolve inside the invoking window's launch directory (see
+/// [`resolve_scoped_path`]).
 #[tauri::command]
-fn file_write(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, &content).map_err(|e| format!("failed to write {path}: {e}"))
+fn file_write(window: tauri::WebviewWindow, path: String, content: String) -> Result<(), String> {
+    let root = window_cwd(&window).map(PathBuf::from)?;
+    let resolved = resolve_scoped_path(&root, &path)?;
+    std::fs::write(&resolved, &content)
+        .map_err(|e| format!("failed to write {}: {e}", resolved.display()))
 }
 
 /// Only schemes the terminal should ever hand to the OS opener.
@@ -730,6 +797,85 @@ mod tests {
                 "{url:?} should be rejected"
             );
         }
+    }
+
+    // ---- resolve_scoped_path (file_read / file_write path scoping) ----
+
+    #[test]
+    fn scoped_path_allows_files_inside_root() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().canonicalize().expect("canonical root");
+        std::fs::write(root.join("todo.txt"), "task").expect("seed file");
+        let requested = root.join("todo.txt").to_string_lossy().into_owned();
+        let resolved = resolve_scoped_path(&root, &requested).expect("inside root");
+        assert_eq!(resolved, root.join("todo.txt"));
+    }
+
+    #[test]
+    fn scoped_path_allows_new_file_inside_root() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().canonicalize().expect("canonical root");
+        let requested = root.join("todo.txt").to_string_lossy().into_owned();
+        let resolved = resolve_scoped_path(&root, &requested).expect("new file inside root");
+        assert_eq!(resolved, root.join("todo.txt"));
+    }
+
+    #[test]
+    fn scoped_path_rejects_outside_root() {
+        let root_dir = tempfile::tempdir().expect("root");
+        let other_dir = tempfile::tempdir().expect("other");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::write(other_dir.path().join("secret"), "s").expect("seed secret");
+        let requested = other_dir
+            .path()
+            .join("secret")
+            .to_string_lossy()
+            .into_owned();
+        assert!(resolve_scoped_path(&root, &requested).is_err());
+    }
+
+    #[test]
+    fn scoped_path_rejects_parent_traversal() {
+        let root_dir = tempfile::tempdir().expect("root");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        let parent = root.parent().expect("root has a parent");
+        let outside = tempfile::NamedTempFile::new_in(parent).expect("outside file");
+        let requested = root
+            .join("..")
+            .join(outside.path().file_name().expect("file name"));
+        assert!(resolve_scoped_path(&root, &requested.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn scoped_path_rejects_relative_and_empty_paths() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().canonicalize().expect("canonical root");
+        assert!(resolve_scoped_path(&root, "todo.txt").is_err());
+        assert!(resolve_scoped_path(&root, "").is_err());
+        // A path ending in `..` names no file and must be rejected.
+        let dotdot = root.join("..").to_string_lossy().into_owned();
+        assert!(resolve_scoped_path(&root, &dotdot).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scoped_path_rejects_symlinks_escaping_root() {
+        use std::os::unix::fs::symlink;
+
+        let root_dir = tempfile::tempdir().expect("root");
+        let other_dir = tempfile::tempdir().expect("other");
+        let root = root_dir.path().canonicalize().expect("canonical root");
+        std::fs::write(other_dir.path().join("secret"), "s").expect("seed secret");
+
+        // A symlinked parent directory pointing outside the workspace.
+        symlink(other_dir.path(), root.join("link-dir")).expect("symlink dir");
+        let via_dir = root.join("link-dir/secret").to_string_lossy().into_owned();
+        assert!(resolve_scoped_path(&root, &via_dir).is_err());
+
+        // A final symlink whose target is outside the workspace.
+        symlink(other_dir.path().join("secret"), root.join("link-file")).expect("symlink file");
+        let via_file = root.join("link-file").to_string_lossy().into_owned();
+        assert!(resolve_scoped_path(&root, &via_file).is_err());
     }
 
     // ---- GitDiffReportState (re-armed "changes since launch" delivery) ----
