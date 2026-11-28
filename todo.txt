@@ -21,7 +21,7 @@ x 2026-11-27 2026-11-27 add "Open Directory…" (Ctrl+Shift+O + File menu) to st
 x 2026-11-27 2026-11-27 fix lag with many terminals when output streams at once
 x 2026-11-28 2026-11-28 security: escape todo.txt task text before HTML tag highlighting (src/todotxt.ts) + XSS test
 x 2026-11-28 2026-11-28 tests: add bun preload stub for window.__TAURI_INTERNALS__ to stop invoke ReferenceError noise
-2026-11-28 tests: add frontend tests for untested modules (settings-ui, sidebar, palette, context-menu, search, titles, menus, keyboard, bell, status-bar, splash, updater, main)
+x 2026-11-28 2026-11-28 tests: add frontend tests for untested modules (settings-ui, sidebar, palette, context-menu, search, titles, menus, keyboard, bell, status-bar, splash, updater, main)
 x 2026-11-28 2026-11-28 docs: refresh INFRA_PLAN status block (items 1-7 done; 8-9 and hook open)
 x 2026-11-28 2026-11-28 docs: refresh FEATURE_PLAN status (broadcast shipped; zoom/reopen/transcript/regex search open)
 x 2026-11-28 2026-11-28 refactor: split src/settings-ui.ts (1210 lines) into per-section modules

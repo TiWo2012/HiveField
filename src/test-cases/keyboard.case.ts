@@ -48,7 +48,15 @@ let contextMenuOpen = false;
 let pasteText = "pasted";
 let selection: string | null = "selected";
 
-mock.module("@tauri-apps/api/core", () => ({ invoke: async () => undefined }));
+// `@tauri-apps/api/dpi` (loaded via file-drop -> @tauri-apps/api/webview) imports
+// helpers like `transformCallback` and `SERIALIZE_TO_IPC_FN` from core, so a
+// bare `{ invoke }` mock breaks the import graph. Keep the real exports.
+import * as actualCore from "@tauri-apps/api/core";
+
+mock.module("@tauri-apps/api/core", () => ({
+  ...actualCore,
+  invoke: async () => undefined,
+}));
 mock.module("@tauri-apps/plugin-clipboard-manager", () => ({
   readText: async () => {
     calls.readText++;
