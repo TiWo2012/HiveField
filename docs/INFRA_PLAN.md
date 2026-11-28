@@ -14,7 +14,12 @@ and names the concrete files it touches.
 > **Update (2026-11-27):** items **6** (version single-source + sync check)
 > and **7** (release `workflow_dispatch` + git-cliff changelog) are now
 > implemented — see `scripts/version.ts`, `cliff.toml`, `docs/RELEASING.md`,
-> and `.github/workflows/release.yml`. The remaining items are still open.
+> and `.github/workflows/release.yml`.
+>
+> **Update (2026-11-28):** item **8** (coverage reporting + CI gate) is
+> implemented — see `bunfig.toml`, `scripts/coverage-gate.ts`, and the
+> coverage steps in `.github/workflows/test.yml`. The remaining items are
+> still open.
 
 Ordered roughly by impact-per-effort: **1 → 2 → 3** are cheap and fix real
 gaps today; **4 → 7** harden CI and the release pipeline; **8 → 10** are
@@ -241,22 +246,33 @@ frontend modules have no test file at all (`sessions.ts`, `sidebar.ts`,
 `bell.ts`, `status-bar.ts`, `settings-ui.ts`, `updater.ts`, `windows.ts`,
 `git-toast.ts`, `modal.ts`, `main.ts`).
 
+**Status (2026-11-28): implemented.** CI now produces lcov reports for both
+halves and fails below the current coverage floors.
+
 **Design.**
-- Rust: `cargo llvm-cov` (or `cargo-tarpaulin`) as a CI job uploading to
-  Codecov/coveralls; gate at a floor (e.g. never below the current % minus
-  slack) rather than an absolute target, so it ratchets up.
-- Frontend: `bun test --coverage` (bun has built-in coverage via `--coverage`)
-  in the frontend CI job.
+- Rust: `cargo llvm-cov` on the Linux backend job, gated with
+  `--fail-under-lines` / `--fail-under-functions` at a floor just below the
+  measured baseline (56% lines, 51% functions). Raise the floors as tests
+  land; never lower them to unblock a PR.
+- Frontend: `bun test --coverage` writes text + lcov reports (`bunfig.toml`).
+  Bun's built-in `coverageThreshold` is per-file, which the intentionally
+  untested modules would always fail, so `scripts/coverage-gate.ts` enforces
+  the weighted project-wide floors instead (48% lines, 55% functions).
+- Both jobs upload their `lcov.info` as a CI artifact, so the numbers are
+  visible without an external service.
 - Use the numbers to drive new tests for the untested modules, prioritizing
   ones with real logic (sessions, workspace, sidebar, search, terminal).
 
 **Changes.**
-- `.github/workflows/test.yml` — coverage jobs.
+- `.github/workflows/test.yml` — coverage runs, gates, and artifact uploads.
+- `bunfig.toml`, `scripts/coverage-gate.ts` — frontend report + gate.
 - New test files for the untested modules (separate branch per module, per
   the repo's unit-of-work convention).
 
-**Verification.** Coverage % visible in CI; the gate fails on regression
-below the floor.
+**Verification.** `bun run test:coverage` and
+`cargo llvm-cov --lib --features test-manifest --fail-under-lines 56
+--fail-under-functions 51` pass locally; CI uploads both lcov reports and
+fails on a regression below the floors.
 
 ---
 

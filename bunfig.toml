@@ -1,0 +1,7 @@
+[test]
+# `bun test --coverage` writes text + lcov reports to ./coverage (gitignored).
+# The project-wide gate lives in scripts/coverage-gate.ts: Bun's own
+# `coverageThreshold` is per-file, which intentionally-untested modules would
+# always fail, so CI runs the script after the tests instead.
+coverageReporter = ["text", "lcov"]
+coverageSkipTestFiles = true

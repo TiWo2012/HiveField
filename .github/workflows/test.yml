@@ -49,8 +49,16 @@ jobs:
       - name: Lint + format check (Biome)
         run: bunx biome check --error-on-warnings .
 
-      - name: Frontend unit tests + docs-drift guards
-        run: bun test
+      - name: Frontend unit tests + docs-drift guards (with coverage gate)
+        run: bun run test:coverage
+
+      - name: Upload frontend coverage (lcov)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-frontend
+          path: coverage/lcov.info
+          if-no-files-found: ignore
 
   backend:
     name: Backend (cargo test) — ${{ matrix.os }}
@@ -87,12 +95,23 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
+      - name: Install LLVM coverage tools (Linux only)
+        if: runner.os == 'Linux'
+        run: rustup component add llvm-tools-preview
+
+      - name: Install cargo-llvm-cov (Linux only)
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Run Rust tests
+      - name: Run Rust tests with coverage (Linux)
+        if: runner.os == 'Linux'
         working-directory: src-tauri
         # `--lib` + the `test-manifest` feature: tauri-build only embeds the
         # Windows app manifest into the main binary (rustc-link-arg-bins), so
@@ -100,6 +119,32 @@ jobs:
         # manifest and die with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139).
         # build.rs links the resource into all artifacts when the feature is
         # on; `--lib` keeps bins out so nothing gets it twice (CVT1100).
+        #
+        # The fail-under floors are a ratchet just below the measured
+        # baseline (lines 56.29%, functions 51.85% at the time of writing).
+        # Raise them when coverage climbs; never lower them to go green.
+        run: |
+          cargo llvm-cov --lib --features test-manifest \
+            --lcov --output-path lcov.info \
+            --fail-under-lines 56 --fail-under-functions 51
+
+      - name: Show Rust coverage summary (Linux)
+        if: always() && runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo llvm-cov report --summary-only || true
+
+      - name: Upload Rust coverage (lcov)
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-rust
+          path: src-tauri/lcov.info
+          if-no-files-found: ignore
+
+      - name: Run Rust tests (macOS / Windows)
+        if: runner.os != 'Linux'
+        working-directory: src-tauri
+        # Same flags as the Linux coverage run, minus instrumentation.
         run: cargo test --lib --features test-manifest
 
       - name: Check Rust formatting
