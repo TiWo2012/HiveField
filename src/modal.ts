@@ -100,3 +100,92 @@ export function openPromptModal(opts: PromptModalOptions): Promise<string | null
     });
   });
 }
+
+export interface ConfirmModalOptions {
+  title: string;
+  /** Explanatory body text (supports plain text; inserted with textContent). */
+  body: string;
+  confirmText?: string;
+  /** Render the confirm button in the danger style. */
+  danger?: boolean;
+}
+
+/**
+ * Destructive-action confirmation. Resolves `true` only when the user clicks
+ * the confirm button; Escape, Cancel, and clicking the backdrop resolve false.
+ */
+export function openConfirmModal(opts: ConfirmModalOptions): Promise<boolean> {
+  document.querySelector(".settings-backdrop")?.remove();
+
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "settings-backdrop";
+
+    const modal = document.createElement("div");
+    modal.className = "settings-modal prompt-modal";
+
+    const header = document.createElement("div");
+    header.className = "settings-header";
+    const title = document.createElement("h1");
+    title.className = "settings-title";
+    title.textContent = opts.title;
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "settings-close";
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => {
+      backdrop.remove();
+      resolve(false);
+    });
+    header.append(title, closeBtn);
+    modal.appendChild(header);
+
+    const body = document.createElement("div");
+    body.className = "settings-body";
+    const text = document.createElement("div");
+    text.className = "settings-hint";
+    text.textContent = opts.body;
+    body.appendChild(text);
+    modal.appendChild(body);
+
+    const footer = document.createElement("div");
+    footer.className = "settings-footer";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "settings-reset";
+    cancelBtn.type = "button";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", () => {
+      backdrop.remove();
+      resolve(false);
+    });
+    const confirmBtn = document.createElement("button");
+    confirmBtn.className = `settings-done${opts.danger ? " danger" : ""}`;
+    confirmBtn.type = "button";
+    confirmBtn.textContent = opts.confirmText ?? "Confirm";
+    confirmBtn.addEventListener("click", () => {
+      backdrop.remove();
+      resolve(true);
+    });
+    footer.append(cancelBtn, confirmBtn);
+    modal.appendChild(footer);
+
+    backdrop.appendChild(modal);
+    document.body.appendChild(backdrop);
+    confirmBtn.focus();
+
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) {
+        backdrop.remove();
+        resolve(false);
+      }
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        backdrop.remove();
+        resolve(false);
+      }
+    };
+    backdrop.addEventListener("keydown", onKey);
+  });
+}

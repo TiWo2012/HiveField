@@ -457,6 +457,294 @@ fn dir_exists(path: String) -> bool {
     std::path::Path::new(&path).is_dir()
 }
 
+/// IPC command: working-tree status of the repo containing the invoking
+/// window's launch directory (branch, upstream, ahead/behind, and the changed
+/// paths grouped into staged / unstaged / untracked / conflicted).
+#[tauri::command]
+async fn git_status(window: tauri::WebviewWindow) -> git::GitStatus {
+    let Ok(dir) = window_cwd(&window).map(PathBuf::from) else {
+        return git::GitStatus {
+            root: None,
+            branch: None,
+            detached: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            staged: Vec::new(),
+            unstaged: Vec::new(),
+            untracked: Vec::new(),
+            conflicted: Vec::new(),
+        };
+    };
+    tauri::async_runtime::spawn_blocking(move || git::status(&dir))
+        .await
+        .unwrap_or(git::GitStatus {
+            root: None,
+            branch: None,
+            detached: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            staged: Vec::new(),
+            unstaged: Vec::new(),
+            untracked: Vec::new(),
+            conflicted: Vec::new(),
+        })
+}
+
+/// IPC command: recent commits (newest first) for the right sidebar's graph.
+#[tauri::command]
+async fn git_log(window: tauri::WebviewWindow, limit: Option<usize>) -> Vec<git::GitCommit> {
+    let Ok(dir) = window_cwd(&window).map(PathBuf::from) else {
+        return Vec::new();
+    };
+    tauri::async_runtime::spawn_blocking(move || git::log(&dir, limit.unwrap_or(120)))
+        .await
+        .unwrap_or_default()
+}
+
+/// IPC command: local + remote branches of the launch directory's repo.
+#[tauri::command]
+async fn git_branches(window: tauri::WebviewWindow) -> git::GitBranches {
+    let Ok(dir) = window_cwd(&window).map(PathBuf::from) else {
+        return git::GitBranches {
+            current: None,
+            local: Vec::new(),
+            remote: Vec::new(),
+        };
+    };
+    tauri::async_runtime::spawn_blocking(move || git::branches(&dir))
+        .await
+        .unwrap_or(git::GitBranches {
+            current: None,
+            local: Vec::new(),
+            remote: Vec::new(),
+        })
+}
+
+/// Invalidate the cache after a mutation so worktree/diff info refreshes.
+fn invalidate_git_cache(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    if let Ok(dir) = window_cwd(window) {
+        app.state::<git::GitCache>()
+            .invalidate(std::path::Path::new(&dir));
+    }
+}
+
+/// IPC command: stage the given repo-relative paths.
+#[tauri::command]
+async fn git_stage(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    tauri::async_runtime::spawn_blocking(move || git::stage(&dir, &paths))
+        .await
+        .map_err(|e| format!("git stage task failed: {e}"))?
+        .map(|_| invalidate_git_cache(&app, &window))
+}
+
+/// IPC command: unstage the given repo-relative paths.
+#[tauri::command]
+async fn git_unstage(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    tauri::async_runtime::spawn_blocking(move || git::unstage(&dir, &paths))
+        .await
+        .map_err(|e| format!("git unstage task failed: {e}"))?
+        .map(|_| invalidate_git_cache(&app, &window))
+}
+
+/// IPC command: discard changes to the given paths (destructive; the UI
+/// confirms first). Untracked paths are cleaned, tracked paths restored.
+#[tauri::command]
+async fn git_discard(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+    untracked: Option<bool>,
+) -> Result<(), String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        git::discard(&dir, &paths, untracked.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| format!("git discard task failed: {e}"))?
+    .map(|_| invalidate_git_cache(&app, &window))
+}
+
+/// IPC command: commit the index, optionally staging all changes and/or
+/// amending the previous commit.
+#[tauri::command]
+async fn git_commit(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    message: String,
+    amend: Option<bool>,
+    stage_all: Option<bool>,
+) -> Result<String, String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        git::commit(
+            &dir,
+            &message,
+            amend.unwrap_or(false),
+            stage_all.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(|e| format!("git commit task failed: {e}"))?;
+    invalidate_git_cache(&app, &window);
+    result
+}
+
+/// IPC command: reset the current branch to `commit` using `soft`, `mixed`,
+/// or `hard` mode (the sidebar's rollback action).
+#[tauri::command]
+async fn git_rollback(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    commit: String,
+    mode: String,
+) -> Result<String, String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    let result = tauri::async_runtime::spawn_blocking(move || git::rollback(&dir, &commit, &mode))
+        .await
+        .map_err(|e| format!("git rollback task failed: {e}"))?;
+    invalidate_git_cache(&app, &window);
+    result
+}
+
+/// IPC command: check out a branch or commit; `create` makes a new branch.
+#[tauri::command]
+async fn git_checkout(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    target: String,
+    create: Option<bool>,
+) -> Result<String, String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        git::checkout(&dir, &target, create.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| format!("git checkout task failed: {e}"))?;
+    invalidate_git_cache(&app, &window);
+    result
+}
+
+/// IPC command: delete a local branch (`force` maps to `-D`).
+#[tauri::command]
+async fn git_branch_delete(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    name: String,
+    force: Option<bool>,
+) -> Result<(), String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        git::delete_branch(&dir, &name, force.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| format!("git branch delete task failed: {e}"))?;
+    invalidate_git_cache(&app, &window);
+    result
+}
+
+/// IPC command: fetch, pull (fast-forward only), or push. Returns git's
+/// stdout/stderr summary so the sidebar can show what happened.
+#[tauri::command]
+async fn git_remote(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    action: String,
+) -> Result<String, String> {
+    let dir = window_cwd(&window).map(PathBuf::from)?;
+    let result = tauri::async_runtime::spawn_blocking(move || git::remote(&dir, &action))
+        .await
+        .map_err(|e| format!("git remote task failed: {e}"))?;
+    invalidate_git_cache(&app, &window);
+    result
+}
+
+/// One entry in the right sidebar's file explorer.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileEntry {
+    /// File or directory name (no path).
+    name: String,
+    /// Absolute path, suitable for `file_list` / `file_read`.
+    path: String,
+    is_dir: bool,
+    is_symlink: bool,
+    /// Dotfile / dot-directory.
+    hidden: bool,
+}
+
+/// Resolve `requested` (or the workspace root) to a canonical directory inside
+/// `root`. Refuses paths outside the launch directory, matching the scoping of
+/// `file_read` / `file_write`.
+fn resolve_scoped_dir(root: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("failed to resolve workspace root {}: {e}", root.display()))?;
+    let raw = requested.map(str::trim).filter(|p| !p.is_empty());
+    let dir = match raw {
+        Some(path) => std::path::Path::new(path)
+            .canonicalize()
+            .map_err(|e| format!("failed to resolve directory {path}: {e}"))?,
+        None => root.clone(),
+    };
+    if !dir.starts_with(&root) {
+        return Err(format!(
+            "refusing file access outside the workspace: {} is outside {}",
+            dir.display(),
+            root.display()
+        ));
+    }
+    if !dir.is_dir() {
+        return Err(format!("not a directory: {}", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// IPC command: list the immediate children of a directory inside the
+/// invoking window's launch directory (`path` omitted = the workspace root).
+/// Directories come first, then files, case-insensitively. Symlinks are
+/// reported but never followed while listing.
+#[tauri::command]
+fn file_list(window: tauri::WebviewWindow, path: Option<String>) -> Result<Vec<FileEntry>, String> {
+    let root = window_cwd(&window).map(PathBuf::from)?;
+    let dir = resolve_scoped_dir(&root, path.as_deref())?;
+    let read = std::fs::read_dir(&dir)
+        .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?;
+    let mut entries = Vec::new();
+    for entry in read.flatten().take(5000) {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        entries.push(FileEntry {
+            hidden: name.starts_with('.'),
+            path: entry.path().to_string_lossy().into_owned(),
+            is_dir: file_type.is_dir(),
+            is_symlink: file_type.is_symlink(),
+            name,
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
 /// Resolve `requested` to a path that is guaranteed to stay inside `root`.
 ///
 /// The webview is trusted today, but `file_read` / `file_write` are the two
@@ -662,7 +950,19 @@ pub fn run() {
             git_worktree_remove,
             git_worktree_auto_create,
             git_diff_report,
+            git_status,
+            git_log,
+            git_branches,
+            git_stage,
+            git_unstage,
+            git_discard,
+            git_commit,
+            git_rollback,
+            git_checkout,
+            git_branch_delete,
+            git_remote,
             dir_exists,
+            file_list,
             file_read,
             file_write,
             open_url,

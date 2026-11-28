@@ -22,6 +22,14 @@
         flex: 0 0 auto;
         height: 100%;
       }
+      #right-sidebar {
+        width: 300px;
+        flex: 0 0 auto;
+        height: 100%;
+      }
+      #right-sidebar.collapsed {
+        width: 30px;
+      }
       #terminal-area {
         flex: 1 1 auto;
         min-width: 0;
@@ -58,6 +66,7 @@
         <div id="terminal"></div>
         <div id="status-bar"></div>
       </div>
+      <aside id="right-sidebar"></aside>
     </div>
     <script type="module" src="/main.js"></script>
   </body>

@@ -18,6 +18,7 @@ export type KeybindAction =
   | "copy"
   | "find"
   | "palette"
+  | "toggleSidebar"
   | "settings"
   | "focusLeft"
   | "focusDown"
@@ -58,6 +59,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "copy", label: "Copy selection", group: "Clipboard", default: "Ctrl+Shift+C" },
   { id: "find", label: "Find in terminal", group: "Navigation", default: "Ctrl+Shift+F" },
   { id: "palette", label: "Command palette", group: "Navigation", default: "Ctrl+Shift+P" },
+  {
+    id: "toggleSidebar",
+    label: "Toggle right sidebar",
+    group: "Navigation",
+    default: "Ctrl+Shift+E",
+  },
   { id: "settings", label: "Open settings", group: "Navigation", default: "Ctrl+," },
   { id: "focusLeft", label: "Focus pane left", group: "Pane focus", default: "Ctrl+H" },
   { id: "focusDown", label: "Focus pane down", group: "Pane focus", default: "Ctrl+J" },

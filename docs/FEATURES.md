@@ -121,6 +121,15 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   shows a dismissible toast with the files changed and added/deleted line counts
   for each new change set
 - **Keyboard shortcut reminders** at the bottom of the sidebar
+- **Right sidebar** (`Ctrl+Shift+E` toggles it) — a **Git** tab with the current
+  branch/upstream and ahead/behind counts, fetch/pull/push, a commit box,
+  per-file stage/unstage/discard controls, local/remote branch switching,
+  branch creation/deletion, and a visual commit graph. Select any commit in
+  the graph to reset the branch to it (soft/mixed/hard rollback) or check it
+  out in detached HEAD. A **Files** tab shows a lazy-loading tree of the launch
+  directory (hidden files toggle); clicking a file inserts its shell-quoted
+  path into the active terminal. The sidebar collapses to a thin strip with
+  the » button
 - **Right-click context menu** — right-click a terminal pane for a styled,
   keyboard-navigable menu: New session (every agent + raw term), New split
   (all four directions relative to the clicked pane), Copy/Paste, Find,
@@ -239,6 +248,7 @@ Default bindings, as shipped (all rebindable):
 | Copy selection | `Ctrl+Shift+C` |
 | Find in terminal | `Ctrl+Shift+F` |
 | Command palette | `Ctrl+Shift+P` |
+| Toggle right sidebar | `Ctrl+Shift+E` |
 | Open settings | `Ctrl+,` |
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
