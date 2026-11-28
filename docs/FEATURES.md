@@ -191,7 +191,8 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   Gruvbox, Solarized Light, GitHub Dark/Light, and Abyss. Drives both the
   terminal palette and window chrome (sidebar, tabs, modals, search bar)
 - **Background opacity** — below 1 makes the terminal translucent with a
-  backdrop blur (requires a compositor with transparent window support)
+  backdrop blur (requires a compositor with transparent window support; see
+  [TRANSPARENCY.md](TRANSPARENCY.md) for the per-platform status)
 - **Font** — configurable family, size, weight, line height, letter spacing
 - **Font ligatures** — DOM renderer merges cells into spans with the `calt`
   OpenType feature enabled, so programming fonts (Fira Code, Maple Mono,

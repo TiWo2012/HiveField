@@ -110,14 +110,11 @@ pub fn new_window(
         .min_inner_size(400.0, 300.0)
         .resizable(true)
         .focused(true);
-    // `WebviewWindowBuilder::transparent` is cfg-gated off on macOS (it only
-    // exists behind the `macos-private-api` feature there), so only request
-    // transparency on Windows/Linux. The main window's config asks for it too
-    // and macOS simply ignores it, so this keeps extra windows consistent.
-    #[cfg(not(target_os = "macos"))]
-    {
-        builder = builder.transparent(true);
-    }
+    // Match the main window's `transparent: true` so the opacity setting works
+    // in extra windows too. On macOS the builder method only exists when the
+    // `macos-private-api` feature is enabled; it is, because `tauri.conf.json`
+    // sets `app.macOSPrivateApi` (see the note in Cargo.toml).
+    builder = builder.transparent(true);
 
     // On Windows/Linux the menu is per-window, so a programmatically created
     // window does not inherit the app menu automatically — attach it so File →

@@ -183,6 +183,7 @@ and local release builds. Releases are cut by CI — see
 | [docs/FEATURES.md](docs/FEATURES.md) | Full feature reference, keybind table, configuration, diagnostics, logs |
 | [docs/INSTALL.md](docs/INSTALL.md) | Per-platform install, updating, launcher entries, checksums |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Frontend/backend layout, Rust modules, IPC command & event reference |
+| [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md) | Transparency wiring and per-platform status |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Requirements, dev setup, checks, release builds, contributing |
 | [docs/RELEASING.md](docs/RELEASING.md) | Version model, tags, changelog generation |
 | [AGENTS.md](AGENTS.md) | Agent workflow conventions used in this repo |
