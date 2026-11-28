@@ -6,6 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   addTask,
+  escapeHtml,
+  highlightTags,
   parseLine,
   serializeTask,
   type TodoTask,
@@ -84,6 +86,61 @@ describe("parseLine", () => {
   test("keeps context and project tags in the text", () => {
     const t = parseLine("x (A) 2024-01-02 2024-01-01 Ship @home +release");
     expect(t.text).toBe("Ship @home +release");
+  });
+});
+
+describe("escapeHtml", () => {
+  test("escapes every HTML metacharacter", () => {
+    expect(escapeHtml(`<a href="x">'&'</a>`)).toBe(
+      "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;",
+    );
+  });
+
+  test("leaves plain text and unicode untouched", () => {
+    expect(escapeHtml("Ship it 🚀 @home +release")).toBe("Ship it 🚀 @home +release");
+  });
+});
+
+describe("highlightTags", () => {
+  test("wraps @contexts and +projects in highlight spans", () => {
+    expect(highlightTags("Ship it @home +release")).toBe(
+      'Ship it <span class="todotxt-tag">@home</span> <span class="todotxt-tag">+release</span>',
+    );
+  });
+
+  test("wraps adjacent tags separately", () => {
+    expect(highlightTags("@home+release")).toBe(
+      '<span class="todotxt-tag">@home</span><span class="todotxt-tag">+release</span>',
+    );
+  });
+
+  test("XSS: script/event-handler markup in a task is escaped, not injected", () => {
+    // A todo.txt file can be written by other processes (or an agent), so a
+    // crafted task line must render as inert text rather than executable
+    // HTML once it reaches the panel's innerHTML sink.
+    const payload = '<img src=x onerror="alert(1)">@evil';
+    const html = highlightTags(payload);
+
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain('onerror="alert(1)"');
+    expect(html).toBe(
+      '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;<span class="todotxt-tag">@evil</span>',
+    );
+  });
+
+  test("XSS: closing-tag breakout is neutralized and only the highlight span remains", () => {
+    const html = highlightTags('</span><script>alert("xss")</script>+pwn');
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("</span><script");
+    // The literal `</span>` from the payload is escaped, so the only real
+    // closing tag is the one generated for the highlighted +pwn tag.
+    expect(html.match(/<\/span>/g)).toHaveLength(1);
+    expect(html).toContain("&lt;/span&gt;&lt;script&gt;");
+  });
+
+  test("XSS: entity-encoded tags cannot rebuild markup", () => {
+    const html = highlightTags("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toBe("&amp;lt;img src=x onerror=alert(1)&amp;gt;");
   });
 });
 
