@@ -27,5 +27,5 @@ x 2026-11-28 2026-11-28 docs: refresh FEATURE_PLAN status (broadcast shipped; zo
 x 2026-11-28 2026-11-28 refactor: split src/settings-ui.ts (1210 lines) into per-section modules
 2026-11-28 refactor: shared contract test for install asset names across updater.rs, install.sh, install.ps1
 x 2026-11-28 2026-11-28 cleanup: remove #[allow(dead_code)] in net.rs and too_many_arguments allows in lib.rs/pty.rs
-2026-11-28 docs: trim README (~30KB) and move detail into docs/
+x 2026-11-28 2026-11-28 docs: trim README (~30KB) and move detail into docs/
 2026-11-28 ui: verify transparent window across themes and platforms
