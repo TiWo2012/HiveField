@@ -582,8 +582,8 @@ launch directory or on app-wide state.
 | JS → Rust   | `git_worktree_create`               | legacy named-branch creation command (kept for compatibility) |
 | JS → Rust   | `git_diff_report`                   | () → `{ changed, insertions, deletions }` since launch, or `null` when not in a repo; each change set is reported once |
 | JS → Rust   | `dir_exists`                        | `{ path }` → whether the path exists (validates restored worktree paths) |
-| JS → Rust   | `file_read`                         | `{ path }` → UTF-8 file contents (used by the todo.txt panel) |
-| JS → Rust   | `file_write`                        | `{ path, content }` — overwrite or create a UTF-8 file |
+| JS → Rust   | `file_read`                         | `{ path }` → UTF-8 file contents (used by the todo.txt panel). `path` must resolve inside the invoking window's launch directory |
+| JS → Rust   | `file_write`                        | `{ path, content }` — overwrite or create a UTF-8 file. `path` must resolve inside the invoking window's launch directory |
 | JS → Rust   | `open_url`                          | `{ url }` — open `http`/`https`/`mailto` URLs in the system browser |
 | JS → Rust   | `list_system_fonts`                 | () → sorted, deduplicated system font family names |
 | JS → Rust   | `notify_desktop`                    | `{ title, body }` — show a native desktop notification |
