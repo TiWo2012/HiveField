@@ -1,0 +1,295 @@
+# Feature Reference
+
+Detailed guide to everything hiveField Terminal can do. For install and
+updating instructions see [INSTALL.md](INSTALL.md), for the code layout and
+IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from
+source see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+- [Sessions & Agents](#sessions--agents)
+- [Tabs, Splits & Navigation](#tabs-splits--navigation)
+- [Workspaces & Persistence](#workspaces--persistence)
+- [Sidebar & Session Info](#sidebar--session-info)
+- [Multiple Windows](#multiple-windows)
+- [Search, Copy & Paste](#search-copy--paste)
+- [Notifications & Terminal Bell](#notifications--terminal-bell)
+- [Appearance & Themes](#appearance--themes)
+- [Prompt Snippets](#prompt-snippets)
+- [Drag & Drop](#drag--drop)
+- [Keybindings](#keybindings)
+- [Keybind reference](#keybind-reference)
+- [Configuration](#configuration)
+- [Diagnostics](#diagnostics)
+- [Logs](#logs)
+
+---
+
+## Sessions & Agents
+
+- **Real PTY sessions** — your default `$SHELL` runs in a PTY, one per tab/pane
+- **Coding-agent launcher** — drag an agent from the sidebar into the terminal
+  area to open it as a split; `Ctrl+Shift+T` opens a new tab with the default
+  agent
+- **Built-in agents** — opencode, pi, Codex, GitHub Copilot, Claude Code,
+  Gemini CLI, Aider, Cursor, Amp, Qwen Code, Goose, Crush, Cody, OpenHands,
+  an Editor mode that runs `$EDITOR`, and a todotxt mode for task management
+- **Raw shell sessions** — plain terminal with no agent auto-run, always available
+- **Broadcast input** (`Ctrl+Shift+B`) — mirror every keystroke and paste from
+  the active pane into every other visible pane in the workspace. Background
+  workspaces are never included. A status bar below the terminal area shows
+  the toggle and the active session while it is on
+- **Custom agents** — define your own in **Settings → Agents** with a name and
+  full command line (e.g. `opencode --model gpt-5`); they appear in the
+  sidebar, palette, and context menu just like built-ins
+- **Isolated worktrees** — every agent session gets its own throwaway git
+  worktree under the **Worktree base dir** setting (default `/tmp`), so
+  parallel agents never share a checkout. Raw terms and the Editor agent run
+  in the launch directory instead. Closing a tab force-deletes the worktree
+- **Editor agent** — `$EDITOR` resolved at spawn (honors `.bashrc`/`.zshrc`
+  profiles, falls back to `vi`/`notepad`), and runs in the launch directory
+  so edited files are never swallowed by a throwaway worktree
+- **todotxt agent** — opens `todo.txt` in the resolved editor for task
+  management. Select a task and right-click → "Send selection to" to
+  delegate it to any coding agent
+
+## Tabs, Splits & Navigation
+
+- **Tabbed & split-pane interface** via [dockview](https://dockview.dev)
+- `Ctrl+Shift+T` — new tab with the default agent (a plain shell when no
+  default agent is configured)
+- **Drag a tab** out of the tab bar to split it into its own pane group
+- **Drag tabs between groups**, drag splitter handles to resize
+- `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` — move focus left/down/up/right
+  (vim-style); if no pane exists in that direction the key passes through to
+  the shell (so `Ctrl+L` still clears the screen)
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` — cycle to the next/previous tab (panel) in
+  the workspace, wrapping around; panels cycle in layout order (group by
+  group, then left to right within a group)
+- `Ctrl+F` — **fullscreen** the active split or tab: its group fills the whole
+  terminal area (other splits/tabs hide); press again to restore the layout
+- Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
+- `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
+- **Double-click a tab** (or `Ctrl+Shift+R`) to rename it; a custom name is
+  never overwritten by program/OSC titles. Clearing the name reverts to
+  automatic titles
+- **Tab activity indicators** — a background tab whose session prints output
+  gets a `●` prefix, flipping to `✓` once output goes quiet. Switching to the
+  tab clears the indicator
+
+## Workspaces & Persistence
+
+- **Per-directory workspace restore** — the tab/split layout is saved per
+  launch directory and restored the next time you start hiveField from that
+  directory. A wiped layout falls back to a fresh session
+- **Ten workspace slots** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — keep up to ten
+  independent layouts per launch directory. Switching slots saves the current
+  layout and restores the target slot's layout
+- **Background sessions** — sessions in hidden slots keep running; their agents
+  continue working and terminals retain scrollback. Switching back re-attaches
+  them exactly as you left them. A finished background agent fires the usual
+  completion notification
+- **Splash screen** — every launch shows a welcome screen with:
+  - **Continue latest** — resumes the saved layout for this directory
+  - Quick-start session buttons for the current directory
+  - **Recent projects** — every directory with a saved workspace, sorted by
+    most recently opened
+  - Click a project to open the default agent there; ✕ forgets a project
+  - Drop a folder anywhere to dismiss the splash and continue
+- **Default agent** (Settings → Agents) — the session that auto-opens on a
+  fresh start (splash Skip / Continue with no saved layout), for the **New
+  agent tab** shortcut (`Ctrl+Shift+T`), and when opening a recent project.
+  Pick any built-in or custom agent, the raw shell, or **Nothing** to start
+  with an empty workspace and choose a session yourself
+- **Workspaces sidebar** — shows every non-empty workspace slot (active
+  highlighted, green dot for saved layouts); click to switch, double-click to
+  rename. A workspace that is completely empty — no open panels and no
+  user-assigned name — goes away: it vanishes from the sidebar and command
+  palette, its saved layout is dropped from disk, and pressing its digit
+  again starts a fresh workspace there. Naming a workspace keeps it around
+  even when all its panels are closed
+
+## Sidebar & Session Info
+
+- **Agent palette** — drag an agent or raw term into the terminal area to spawn
+  it as a split (drop near an edge for split direction, middle for right-split)
+- **Running sessions** — every open session listed with mode icon, tab title,
+  working directory, and status glyph (active / `●` producing output / `✓`
+  finished). Click to focus, hover to close
+- **Workspace info** — shows the launch directory, git branch, number of repo
+  worktrees, and open session count
+- **Change summary toast** — when launched inside a git repository, hiveField
+  periodically compares the working tree with the commit it started from and
+  shows a dismissible toast with the files changed and added/deleted line counts
+  for each new change set
+- **Keyboard shortcut reminders** at the bottom of the sidebar
+- **Right-click context menu** — right-click a terminal pane for a styled,
+  keyboard-navigable menu: New session (every agent + raw term), New split
+  (all four directions relative to the clicked pane), Copy/Paste, Find,
+  Rename tab, and Close panel. Right-click a tab for split/rename/close.
+  `↑`/`↓` navigate, `→`/`Enter` open, `←`/`Esc` go back
+- **Command palette** (`Ctrl+Shift+P`) — fuzzy-find over every open pane and
+  common actions (new agent/raw tab or split, find, focus panes, rename,
+  close, send SIGINT to all panes, close all panes, settings). Live match
+  highlighting, `↑`/`↓` or `Ctrl+P`/`Ctrl+N` to move, `Enter` to run, `Esc`
+  to close
+
+## Multiple Windows
+
+- `Ctrl+Shift+O` (also **File → Open Directory…** and the command palette)
+  opens a native folder picker and starts a session in the chosen directory
+- `Ctrl+Shift+N` (also **File → New Window** and the command palette) opens a
+  new app window
+- Every window is fully independent: its own tabs/splits, sessions, workspace
+  slots, and saved layout
+- A new window opens in the same launch directory as the one that created it
+- Each window's workspace is keyed by its own directory — run several projects
+  side by side
+- Closing a window ends the sessions it spawned
+
+## Search, Copy & Paste
+
+- **Terminal search** (`Ctrl+Shift+F`) — searches the current pane's
+  scrollback. Matches highlight live as you type; `Enter`/`Shift+Enter` jump
+  next/previous match, `Alt+C` toggles case sensitivity, `Esc` closes.
+  Match counter shows `current/total` and turns red on no matches
+- **Copy** (`Ctrl+Shift+C`) — copies the active terminal's selection to the
+  system clipboard. Falls through when nothing is selected, so it never
+  clobbers `Ctrl+C`'s SIGINT
+- **Paste** (`Ctrl+Shift+V`) — pastes the clipboard into the active terminal
+  (bracketed-paste aware)
+- **Copy on select** and **middle-click paste** — both enabled by default and
+  toggleable in **Settings → General → Mouse**
+- `Ctrl+V`/`Ctrl+C` keep their native webview behavior
+- **Hyperlinks** — URLs in output are underlined; `Ctrl+click` (Cmd+click on
+  macOS) opens them in your system browser. Hover shows a hint tooltip
+
+## Notifications & Terminal Bell
+
+- **Agent-done notifications** — when a background agent finishes (or the
+  window is unfocused), hiveField fires a desktop notification and/or an ntfy
+  push notification (configurable in Settings)
+- **ntfy push** — supports a custom server (default `https://ntfy.sh`), topic,
+  and optional access-token auth. A "Test" button in Settings verifies each
+  channel
+- **Terminal bell** — when a session prints the BEL character, hiveField plays
+  a synthesized bell tone (Web Audio, no audio files) and optionally raises a
+  desktop notification naming the ringing tab. Both halves are togglable in
+  **Settings → Terminal bell**. Notification bursts (e.g. `echo -e '\a\a\a'`)
+  are throttled to one per few seconds
+
+## Appearance & Themes
+
+- **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
+  Gruvbox, Solarized Light, GitHub Dark/Light, and Abyss. Drives both the
+  terminal palette and window chrome (sidebar, tabs, modals, search bar)
+- **Background opacity** — below 1 makes the terminal translucent with a
+  backdrop blur (requires a compositor with transparent window support)
+- **Font** — configurable family, size, weight, line height, letter spacing
+- **Font ligatures** — DOM renderer merges cells into spans with the `calt`
+  OpenType feature enabled, so programming fonts (Fira Code, Maple Mono,
+  JetBrains Mono, etc.) render `->`, `=>`, `!=` as joined glyphs. Toggle in
+  Settings
+- **Font-size zoom** — `Ctrl+=`/`Ctrl+-` adjust live (persisted); `Ctrl+0`
+  resets to the configured default
+- **Cursor blink** (on by default, toggle in Settings)
+- Full **Unicode / UTF-8** support — incremental UTF-8 decoding on the Rust
+  side, xterm.js Unicode 11 on the UI
+
+## Prompt Snippets
+
+- `Ctrl+Shift+P` → **Insert prompt…** opens a picker of named prompt snippets
+- Picking one pastes its text into the active terminal (bracketed-paste aware)
+- Ships with defaults (explain code, review changes, write/fix tests, debug,
+  summarize changes) — all editable in **Settings → Snippets**
+- Add, edit, and remove your own snippets; persisted in `settings.json`
+
+## Drag & Drop
+
+- **File/folder drop** — drop from your file manager onto a terminal pane. The
+  pane lights up with a *release to insert path* hint, and paths are
+  shell-quoted (single quotes with `'\''` escaping) at the cursor. Drops that
+  miss every pane go to the active session
+- **Splash screen drop** — dropping a folder anywhere dismisses the splash and
+  continues (the folder lands in the resumed shell, or becomes the session
+  directory when nothing is saved here)
+
+## Keybindings
+
+- Every keyboard shortcut is rebindable in **Settings → Keybinds** — click a
+  binding and press the new keys, `Backspace` unbinds, `Esc` cancels
+- **Search keybindings** — the Keybinds tab has a live filter: type any part of
+  an action name, group, or key combo (`ctrl t` finds `Ctrl+Shift+T`).
+  **Command palette → Keybindings…** jumps straight there with the search field
+  focused
+- Changes apply instantly and persist
+- Sidebar shortcuts, palette details, and context-menu hints follow the
+  configured bindings
+
+## Keybind reference
+
+Default bindings, as shipped (all rebindable):
+
+| Action | Default |
+| --- | --- |
+| New agent tab | `Ctrl+Shift+T` |
+| Open directory… | `Ctrl+Shift+O` |
+| New window | `Ctrl+Shift+N` |
+| Close active panel | `Ctrl+Shift+W` |
+| Rename active tab | `Ctrl+Shift+R` |
+| Paste clipboard | `Ctrl+Shift+V` |
+| Copy selection | `Ctrl+Shift+C` |
+| Find in terminal | `Ctrl+Shift+F` |
+| Command palette | `Ctrl+Shift+P` |
+| Open settings | `Ctrl+,` |
+| Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Fullscreen active pane | `Ctrl+F` |
+| Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
+| Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
+| Toggle broadcast input | `Ctrl+Shift+B` |
+
+## Configuration
+
+All settings are persisted in the app's config directory (`settings.json`)
+with a `localStorage` fallback:
+
+| Category | Options |
+|----------|---------|
+| **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
+| **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
+| **Theme** | 11 built-in themes, background opacity |
+| **Rendering** | Cursor blink, minimum contrast ratio |
+| **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
+| **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
+| **Mouse** | Copy on select, middle-click paste |
+| **Notifications** | Desktop notifications on/off, ntfy server/topic/token |
+| **Terminal Bell** | Sound on/off, notification on/off |
+| **Keybinds** | Remap any shortcut |
+| **Snippets** | Prompt snippet library |
+
+## Diagnostics
+
+- **Copy diagnostics** (command palette) — copies a flat environment context
+  blob to the clipboard for pasting into bug reports: app version, OS/arch,
+  install dir, launch dir, git repo/commit (when inside one), settings schema
+  version, worktree base dir, and the log file path
+- `hivefield --doctor` prints the same blob as pretty JSON to stdout and
+  exits without opening the app (on Windows release builds the console is
+  hidden, so use the palette action there)
+
+## Logs
+
+Backend logs go to `<app log dir>/hivefield.log` (the exact path is in the
+diagnostics blob):
+
+- Linux: `~/.local/share/dev.hivefield.terminal/logs/hivefield.log`
+- macOS: `~/Library/Logs/dev.hivefield.terminal/hivefield.log`
+- Windows: `%LOCALAPPDATA%\dev.hivefield.terminal\logs\hivefield.log`
+
+The file rotates at 2 MB, keeping up to 3 timestamped archives. Debug builds
+also mirror log output to stderr. Set `HF_LOG` (or `RUST_LOG`) to control the
+level, e.g. `HF_LOG=debug`, `HF_LOG=hivefield_lib=debug` or
+`HF_LOG=info,hivefield_lib::pty=trace`.
+
+Panics are captured by a hook that appends the thread name, location, panic
+payload and a backtrace to the same log before the unchanged default hook
+prints to stderr.

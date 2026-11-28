@@ -1,0 +1,84 @@
+# Architecture & IPC Contract
+
+How the frontend and Rust backend fit together, and the exact command/event
+surface between them.
+
+- [Overview](#overview)
+- [Backend modules](#backend-modules)
+- [IPC contract](#ipc-contract)
+
+## Overview
+
+```
+┌──────────────────────────────────┐        IPC events / commands         ┌──────────────────────────────┐
+│  Frontend  (dockview + xterm.js) │   pty://output / pty://exit          │  Backend  (Rust)             │
+│  one xterm per sessionId, tabs/  │ ◄────────────────────────────────►   │  session registry:          │
+│  splits managed by dockview      │   pty_spawn / pty_write /            │  HashMap<sessionId, Pty>    │
+└──────────────────────────────────┘   pty_resize / pty_kill              └──────────────────────────────┘
+```
+
+The frontend (TypeScript, dockview + xterm.js) manages the UI: tabs, split
+panes, the sidebar, command palette, and settings. Each terminal pane
+corresponds to a PTY session on the Rust backend, addressed by a numeric
+`sessionId`. Communication happens over Tauri IPC commands and events.
+
+## Backend modules
+
+The Rust backend (`src-tauri/src/`) owns:
+
+- **PTY lifecycle** — spawn, write, resize, kill (`pty.rs`)
+- **Window management** — multi-window support (`windows.rs`)
+- **Workspace persistence** — per-directory layout save/restore (`workspace.rs`)
+- **Git integration** — throwaway worktrees for agent isolation plus
+  changes-since-launch summaries (`git.rs`)
+- **Settings** — read/write `settings.json` in the app config dir
+  (`settings.rs`)
+- **Notifications** — desktop and ntfy push notifications (`notifications.rs`)
+- **Font discovery** — system font enumeration (`fonts.rs`)
+- **Diagnostics** — environment blob for bug reports and `--doctor`
+  (`diagnostics.rs`)
+
+## IPC contract
+
+PTY commands and events are addressed by a `sessionId` (a number allocated by
+the backend for each spawned shell). The other commands operate on a window's
+launch directory or on app-wide state.
+
+| Direction | Name | Payload |
+|-----------|------|---------|
+| Rust → JS   | `pty://output`                      | `{ sessionId, data }` (UTF-8 string) |
+| Rust → JS   | `pty://exit`                        | `{ sessionId, code }` |
+| Rust → JS   | `menu://open-directory`, `menu://new-window` | no payload — the native File menu asks the focused window to act |
+| Rust → JS   | `updater://progress`                | `{ percent, total }` — update download progress |
+| Rust → JS   | `updater://done`                    | `{ version, path }` — update installed |
+| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id → returns `sessionId` |
+| JS → Rust   | `editor_command`                    | () → the command the built-in Editor agent auto-runs: `$EDITOR` resolved with per-platform fallback (`${EDITOR:-vi}` on unix, `%EDITOR%`/`notepad` on Windows) |
+| JS → Rust   | `pty_write`                         | `{ sessionId, data }` |
+| JS → Rust   | `pty_resize`                        | `{ sessionId, cols, rows }` |
+| JS → Rust   | `pty_kill`                          | `{ sessionId }` |
+| JS → Rust   | `settings_get`                      | () → the stored `settings.json` as JSON (an empty object when none exists yet) |
+| JS → Rust   | `settings_set`                      | `{ settings }` — persist the full settings object |
+| JS → Rust   | `workspace_cwd`                     | () → canonicalized launch directory of the *invoking window* — keys the window's workspace persistence |
+| JS → Rust   | `window_new`                        | `{ cwd? }` — open a new app window scoped to `cwd` (default: process cwd) → returns the new window's label |
+| JS → Rust   | `workspace_get`                     | `{ cwd }` → saved dockview layout (JSON) or `null` |
+| JS → Rust   | `workspace_set`                     | `{ cwd, layout }` — persist the dockview layout (`null` clears it) |
+| JS → Rust   | `projects_list`                     | () → recent projects: every cwd with a saved workspace as `{ cwd, lastOpened, exists }`, newest first |
+| JS → Rust   | `project_touch`                     | `{ cwd }` — bump a project's `lastOpened` stamp without touching its saved layout |
+| JS → Rust   | `git_worktree_auto_create`          | `{ name, baseDir }` → `{ path, branch }` — sanitize `name` into a branch, add a timestamp suffix, and check it out under `baseDir`. Called for every new agent session |
+| JS → Rust   | `git_worktree_remove`               | `{ path, force? }` — remove a worktree; `force` runs `--force` |
+| JS → Rust   | `git_worktrees`                     | legacy listing command (kept for compatibility) |
+| JS → Rust   | `git_worktree_create`               | legacy named-branch creation command (kept for compatibility) |
+| JS → Rust   | `git_diff_report`                   | () → `{ changed, insertions, deletions }` since launch, or `null` when not in a repo; each change set is reported once |
+| JS → Rust   | `dir_exists`                        | `{ path }` → whether the path exists (validates restored worktree paths) |
+| JS → Rust   | `file_read`                         | `{ path }` → UTF-8 file contents (used by the todo.txt panel). `path` must resolve inside the invoking window's launch directory |
+| JS → Rust   | `file_write`                        | `{ path, content }` — overwrite or create a UTF-8 file. `path` must resolve inside the invoking window's launch directory |
+| JS → Rust   | `open_url`                          | `{ url }` — open `http`/`https`/`mailto` URLs in the system browser |
+| JS → Rust   | `list_system_fonts`                 | () → sorted, deduplicated system font family names |
+| JS → Rust   | `notify_desktop`                    | `{ title, body }` — show a native desktop notification |
+| JS → Rust   | `ntfy_send`                         | `{ title, body }` — publish a push notification to the configured ntfy server/topic (no-op when disabled) |
+| JS → Rust   | `updater_check`                     | () → latest release info from TiWo2012/HiveField (`{ currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }`) |
+| JS → Rust   | `updater_install`                   | () → download the latest release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
+| JS → Rust   | `diagnostics`                       | () → flat diagnostics blob for bug reports: `{ app, version, os, arch, installDir, launchDir, gitRepo, gitCommit, settingsSchemaVersion, worktreeBaseDir, logFile }` (same data as `hivefield --doctor`) |
+
+Workspace persistence commands are keyed by the canonicalized launch directory
+(`cwd`), not by session.
