@@ -49,6 +49,21 @@ impl WindowState {
 /// Unique label source for programmatically created windows (`win-1`, ...).
 static WINDOW_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// Base window title, shared by the main window and every extra window.
+pub const BASE_TITLE: &str = "hiveField Terminal";
+
+/// The title shown in the OS title bar. Debug builds (which is what
+/// `tauri dev` and an unoptimized `cargo build` produce) are marked with a
+/// `(Dev)` suffix so they are never mistaken for a release build when both are
+/// installed side by side. Release builds keep the plain title.
+pub fn window_title() -> String {
+    if cfg!(debug_assertions) {
+        format!("{BASE_TITLE} (Dev)")
+    } else {
+        BASE_TITLE.to_string()
+    }
+}
+
 /// Resolve the directory a window should launch in: the explicitly requested
 /// `cwd` when given (canonicalized, like the main window's launch directory),
 /// otherwise the process working directory (falling back to the home
@@ -105,7 +120,7 @@ pub fn new_window(
     };
 
     let mut builder = WebviewWindowBuilder::new(app, &label, url)
-        .title("hiveField Terminal")
+        .title(window_title())
         .inner_size(960.0, 600.0)
         .min_inner_size(400.0, 300.0)
         .resizable(true)
@@ -144,6 +159,16 @@ pub fn window_cwd<R: tauri::Runtime>(window: &WebviewWindow<R>) -> Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_title_marks_debug_builds() {
+        let title = window_title();
+        if cfg!(debug_assertions) {
+            assert_eq!(title, format!("{BASE_TITLE} (Dev)"));
+        } else {
+            assert_eq!(title, BASE_TITLE);
+        }
+    }
 
     #[test]
     fn window_state_roundtrips_cwd() {

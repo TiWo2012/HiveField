@@ -924,6 +924,14 @@ pub fn run() {
                 Ok(path) => log::info!("logging to {}", path.display()),
                 Err(e) => log::warn!("failed to resolve the app log directory: {e}"),
             }
+            // `tauri.conf.json` can only carry one static title; mark debug
+            // builds here so `tauri dev` is distinguishable from a release
+            // install in the title bar too.
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = window.set_title(&windows::window_title()) {
+                    log::warn!("failed to set the main window title: {e}");
+                }
+            }
             Ok(())
         })
         .manage(PtyState::<tauri::Wry>::default())
