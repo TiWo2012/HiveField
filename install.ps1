@@ -133,6 +133,8 @@ $arch = Resolve-Arch
 $installDir = Resolve-InstallDir
 $version = Resolve-Version
 
+# Canonical Windows asset name from the repo-root install-assets.json contract
+# (asserted by scripts/install-assets.test.ts).
 $asset = "hivefield-windows-$arch.exe"
 $url = "$downloadBase/v$version/$asset"
 Write-Step "Downloading $asset..."

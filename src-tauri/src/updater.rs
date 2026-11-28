@@ -11,6 +11,13 @@
 //! binary is accepted as a fallback. The `.github/workflows/release.yml`
 //! workflow publishes exactly these assets.
 //!
+//! The names themselves live in the repo-root `install-assets.json` — the
+//! single source of truth shared with `install.sh` and `install.ps1`. This
+//! module embeds that manifest at compile time (`include_str!`), and
+//! `scripts/install-assets.test.ts` asserts the shell installers still match
+//! it. Update the manifest, not the hard-coded names, when the convention
+//! changes.
+//!
 //! Every release also ships `checksums.txt` (SHA-256 per asset, `sha256sum`
 //! format). `install_blocking` downloads it, looks up the selected asset's
 //! digest, and refuses to install on a missing entry or a mismatch — the same
@@ -75,7 +82,75 @@ pub const INSTALL_DIR_ENV: &str = "HF_INSTALL_DIR";
 /// Env override to pin a release tag (shared with `install.sh`).
 pub const VERSION_ENV: &str = "HF_VERSION";
 /// Name of the installed executable (`.exe` suffix added on Windows).
+/// Mirrors `install-assets.json`'s `binary` field; the contract test below
+/// asserts the two agree.
 pub const BIN_NAME: &str = "hivefield";
+
+/// The checked-in release-asset naming contract, embedded at compile time so
+/// the binary can never disagree with the manifest it was built from.
+const ASSET_CONTRACT_JSON: &str = include_str!("../../install-assets.json");
+
+/// Release-asset name templates from `install-assets.json`. `{os}`, `{arch}`,
+/// and `{bin}` are substituted by `render_asset_template`.
+#[derive(serde::Deserialize)]
+struct AssetTemplates {
+    #[serde(rename = "unixArchive")]
+    unix_archive: String,
+    #[serde(rename = "unixBinary")]
+    unix_binary: String,
+    #[serde(rename = "windowsBinary")]
+    windows_binary: String,
+    #[serde(rename = "fallbackBinary")]
+    fallback_binary: String,
+}
+
+/// The platform keys release assets use. Only the contract tests read these;
+/// runtime name construction needs just the templates.
+#[derive(serde::Deserialize)]
+struct PlatformKeys {
+    #[allow(dead_code)]
+    os: Vec<String>,
+    #[allow(dead_code)]
+    arch: Vec<String>,
+}
+
+/// The canonical release-asset naming contract (repo-root
+/// `install-assets.json`).
+#[derive(serde::Deserialize)]
+struct AssetContract {
+    repo: String,
+    binary: String,
+    #[serde(rename = "windowsBinarySuffix")]
+    windows_binary_suffix: String,
+    checksums: String,
+    #[allow(dead_code)] // contract tests only
+    platforms: PlatformKeys,
+    templates: AssetTemplates,
+}
+
+/// Parse and cache the embedded contract. Panics only if the checked-in
+/// manifest is malformed, which the unit tests catch at build time.
+fn asset_contract() -> &'static AssetContract {
+    static CONTRACT: std::sync::OnceLock<AssetContract> = std::sync::OnceLock::new();
+    CONTRACT.get_or_init(|| {
+        let contract: AssetContract = serde_json::from_str(ASSET_CONTRACT_JSON)
+            .expect("install-assets.json is embedded and must be valid JSON");
+        // Keep the public constants in lockstep with the manifest even in a
+        // non-test build; the unit tests assert the same thing.
+        debug_assert_eq!(contract.repo, REPO);
+        debug_assert_eq!(contract.binary, BIN_NAME);
+        debug_assert_eq!(contract.checksums, CHECKSUMS_NAME);
+        contract
+    })
+}
+
+/// Substitute the manifest placeholders in an asset-name template.
+fn render_asset_template(template: &str, os: &str, arch: &str) -> String {
+    template
+        .replace("{os}", os)
+        .replace("{arch}", arch)
+        .replace("{bin}", &asset_contract().binary)
+}
 
 /// Resolve the install directory: `HF_INSTALL_DIR` env override, else the
 /// platform default. Mirrors `install.sh`'s `install_dir()`.
@@ -423,21 +498,39 @@ fn platform() -> Result<(&'static str, &'static str), String> {
     Ok((os, arch))
 }
 
-/// The asset file name for a platform (must match `install.sh`'s `asset_name`).
+/// The canonical asset file name for a platform (from `install-assets.json`;
+/// must match `install.sh`'s `asset_candidates` and `install.ps1`'s `$asset`).
 fn asset_name(os: &str, arch: &str) -> String {
-    if os == "windows" {
-        format!("hivefield-windows-{arch}.exe")
+    let templates = &asset_contract().templates;
+    let template = if os == "windows" {
+        &templates.windows_binary
     } else {
-        format!("hivefield-{os}-{arch}.tar.gz")
-    }
+        &templates.unix_archive
+    };
+    render_asset_template(template, os, arch)
+}
+
+/// Asset names to try for a platform, in preference order: the canonical
+/// asset first, then a bare `hivefield-<os>-<arch>` binary, then the plain
+/// `hivefield` binary older releases publish. Must mirror install.sh's
+/// `asset_candidates` (install.ps1 only downloads the canonical Windows
+/// asset).
+fn asset_candidates(os: &str, arch: &str) -> Vec<String> {
+    let templates = &asset_contract().templates;
+    vec![
+        asset_name(os, arch),
+        render_asset_template(&templates.unix_binary, os, arch),
+        render_asset_template(&templates.fallback_binary, os, arch),
+    ]
 }
 
 /// The installed executable's file name for a platform.
-fn bin_name(os: &str) -> &'static str {
+fn bin_name(os: &str) -> String {
+    let contract = asset_contract();
     if os == "windows" {
-        "hivefield.exe"
+        format!("{}{}", contract.binary, contract.windows_binary_suffix)
     } else {
-        BIN_NAME
+        contract.binary.clone()
     }
 }
 
@@ -537,13 +630,10 @@ struct Asset {
 /// repo's earlier releases publish). Must mirror install.sh's `asset_candidates`.
 fn select_asset(release: &serde_json::Value, os: &str, arch: &str) -> Option<Asset> {
     let assets = release.get("assets")?.as_array()?;
-    let mut wanted = vec![
-        asset_name(os, arch),
-        format!("hivefield-{os}-{arch}"),
-        BIN_NAME.to_string(),
-    ];
-    // De-duplicate in case a fallback equals the primary (never for the
-    // current convention, but cheap insurance).
+    // `asset_candidates` already returns distinct names for the current
+    // convention; `dedup` keeps the search correct if a future manifest
+    // makes a fallback equal the primary.
+    let mut wanted = asset_candidates(os, arch);
     wanted.dedup();
     for name in wanted {
         for asset in assets {
@@ -970,6 +1060,59 @@ mod tests {
         assert_eq!(bin_name("windows"), "hivefield.exe");
         assert_eq!(bin_name("linux"), "hivefield");
         assert_eq!(bin_name("macos"), "hivefield");
+    }
+
+    #[test]
+    fn embedded_contract_matches_the_public_constants() {
+        let contract = asset_contract();
+        assert_eq!(contract.repo, REPO);
+        assert_eq!(contract.binary, BIN_NAME);
+        assert_eq!(contract.checksums, CHECKSUMS_NAME);
+        assert_eq!(contract.templates.fallback_binary, BIN_NAME);
+        assert_eq!(
+            format!("{}{}", contract.binary, contract.windows_binary_suffix),
+            "hivefield.exe"
+        );
+    }
+
+    #[test]
+    fn asset_candidates_match_the_manifest_for_every_platform() {
+        let contract = asset_contract();
+        for os in &contract.platforms.os {
+            for arch in &contract.platforms.arch {
+                let candidates = asset_candidates(os, arch);
+                let expected = vec![
+                    asset_name(os, arch),
+                    render_asset_template(&contract.templates.unix_binary, os, arch),
+                    contract.templates.fallback_binary.clone(),
+                ];
+                assert_eq!(candidates, expected, "{os}-{arch}");
+                // The canonical name is always first and platform-correct.
+                assert_eq!(candidates[0], asset_name(os, arch));
+                if os == "windows" {
+                    assert_eq!(
+                        candidates[0],
+                        render_asset_template(&contract.templates.windows_binary, os, arch)
+                    );
+                    assert!(candidates[0].ends_with(".exe"));
+                } else {
+                    assert!(candidates[0].ends_with(".tar.gz"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn manifest_covers_every_supported_platform_key() {
+        // The runtime platform() only emits these keys; an asset name for a
+        // key outside the manifest would fail to render meaningfully.
+        let contract = asset_contract();
+        for os in ["linux", "macos", "windows"] {
+            assert!(contract.platforms.os.iter().any(|k| k == os), "{os}");
+        }
+        for arch in ["x86_64", "aarch64"] {
+            assert!(contract.platforms.arch.iter().any(|k| k == arch), "{arch}");
+        }
     }
 
     #[test]
