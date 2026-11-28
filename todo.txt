@@ -12,10 +12,20 @@ x 2026-11-27 2026-08-09 single-source app version + CI sync check (scripts/versi
 x 2026-11-27 2026-08-09 release workflow_dispatch + changelog generation (git-cliff)
 2026-08-09 coverage reporting with CI gate (cargo llvm-cov, bun --coverage)
 2026-08-09 security: set CSP + scope file_read/file_write paths
-2026-08-09 dev-experience glue: pre-commit hook, .editorconfig, CHANGELOG.md
+2026-08-09 dev-experience glue: add pre-commit hook (.editorconfig + CHANGELOG.md already landed)
 x 2026-08-09 2026-08-09 add fullscreen support for splits/tabs via Ctrl+F
 x 2026-08-09 2026-08-09 add a configurable default agent (Settings → Agents) with an option to open nothing
 x 2026-08-09 2026-08-09 install a .desktop menu entry (and icon) on Linux in install.sh + built-in updater
 x 2026-08-09 2026-08-09 register launcher entries on Windows (Start Menu) and macOS (Launchpad) in install.sh/install.ps1 + built-in updater
 x 2026-11-27 2026-11-27 add "Open Directory…" (Ctrl+Shift+O + File menu) to start a session in a chosen folder
 x 2026-11-27 2026-11-27 fix lag with many terminals when output streams at once
+2026-11-28 security: escape todo.txt task text before HTML tag highlighting (src/todotxt.ts) + XSS test
+2026-11-28 tests: add bun preload stub for window.__TAURI_INTERNALS__ to stop invoke ReferenceError noise
+2026-11-28 tests: add frontend tests for untested modules (settings-ui, sidebar, palette, context-menu, search, titles, menus, keyboard, bell, status-bar, splash, updater, main)
+2026-11-28 docs: refresh INFRA_PLAN status block (items 1-7 done; 8-9 and hook open)
+2026-11-28 docs: refresh FEATURE_PLAN status (broadcast shipped; zoom/reopen/transcript/regex search open)
+2026-11-28 refactor: split src/settings-ui.ts (1210 lines) into per-section modules
+2026-11-28 refactor: shared contract test for install asset names across updater.rs, install.sh, install.ps1
+2026-11-28 cleanup: remove #[allow(dead_code)] in net.rs and too_many_arguments allows in lib.rs/pty.rs
+2026-11-28 docs: trim README (~30KB) and move detail into docs/
+2026-11-28 ui: verify transparent window across themes and platforms
