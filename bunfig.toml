@@ -1,7 +1,13 @@
 [test]
+# Install a minimal `window.__TAURI_INTERNALS__` so importing backend-calling
+# modules does not throw ReferenceError in Bun's DOM-less environment.
+preload = ["./src/test-preload.ts"]
+
 # `bun test --coverage` writes text + lcov reports to ./coverage (gitignored).
 # The project-wide gate lives in scripts/coverage-gate.ts: Bun's own
 # `coverageThreshold` is per-file, which intentionally-untested modules would
 # always fail, so CI runs the script after the tests instead.
 coverageReporter = ["text", "lcov"]
 coverageSkipTestFiles = true
+# The preload is test infrastructure, not app code; keep it out of the gate.
+coveragePathIgnorePatterns = ["src/test-preload.ts"]
