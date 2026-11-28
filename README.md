@@ -427,6 +427,9 @@ The Rust backend (`src-tauri/src/`) owns:
 # Install frontend dependencies
 bun install
 
+# One-time: install the repository Git hooks (core.hooksPath -> .githooks)
+bun run setup
+
 # Build the Rust backend
 (cd src-tauri && cargo build)
 
@@ -448,6 +451,11 @@ bun run check          # Biome lint + format check (no writes)
 
 `bun run format` rewrites TypeScript/CSS/JSON with Biome; `cargo fmt` does the
 same for the Rust sources.
+
+`bun run setup` installs the checked-in `.githooks/pre-commit` hook, which runs
+`bun run build`, the TypeScript typecheck, and `cargo test` when the commit
+touches frontend or Rust files. Use `git commit --no-verify` (or
+`HF_SKIP_PRECOMMIT=1`) to bypass it for a work-in-progress commit.
 
 ---
 
@@ -592,10 +600,11 @@ Workspace persistence commands are keyed by the canonicalized launch directory
 
 1. Create a feature branch from `dev`
 2. Make your changes, commit early and often
-3. Run `bun run build`, `bunx tsc --noEmit`, `bun test`, `bun run check`, and
+3. Run `bun run setup` once to install the pre-commit hook
+4. Run `bun run build`, `bunx tsc --noEmit`, `bun test`, `bun run check`, and
    `cargo test` / `cargo fmt --check` / `cargo clippy` in `src-tauri/` before
    opening a PR
-4. Open a pull request against `dev`
+5. Open a pull request against `dev`
 
 See [AGENTS.md](AGENTS.md) for agent workflow conventions used in this repo.
 
