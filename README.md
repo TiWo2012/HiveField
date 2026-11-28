@@ -443,6 +443,7 @@ Run checks before committing:
 bun run build          # bundle frontend
 bunx tsc --noEmit      # typecheck
 bun test               # frontend tests + docs drift guards
+bun run test:coverage  # same tests + project-wide coverage floors (./coverage)
 bun run check          # Biome lint + format check (no writes)
 (cd src-tauri && cargo test)  # Rust tests
 (cd src-tauri && cargo fmt --check)                          # Rust formatting
