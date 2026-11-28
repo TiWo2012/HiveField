@@ -184,11 +184,7 @@ fn window_cwd(window: &tauri::WebviewWindow) -> Result<String, String> {
 /// launch directory (see [`window_cwd`]), which is the directory the app was
 /// launched from for the main window.
 #[tauri::command]
-// The arguments map directly onto the frontend's `pty_spawn` payload; keeping
-// them flat avoids a wrapper struct that would only repeat the same fields.
-#[allow(clippy::too_many_arguments)]
 fn pty_spawn(
-    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: State<'_, PtyState>,
     mode: Option<String>,
@@ -206,14 +202,16 @@ fn pty_spawn(
         .or_else(|| windows::window_cwd(&window));
     let window_label = window.label().to_string();
     pty::spawn(
-        &app,
+        window.app_handle(),
         session_id,
-        &mode,
-        cwd,
-        autorun,
-        cols,
-        rows,
-        Some(window_label),
+        pty::SpawnParams {
+            mode,
+            start_dir: cwd,
+            autorun_override: autorun,
+            cols,
+            rows,
+            window_label: Some(window_label),
+        },
     )
     .map_err(|e| e.to_string())?;
     Ok(session_id)

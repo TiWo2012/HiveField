@@ -228,6 +228,23 @@ impl Utf8StreamDecoder {
     }
 }
 
+/// Parameters for [`spawn`]: the session type, where it starts, the command it
+/// auto-runs, its initial size, and the window that owns it.
+pub struct SpawnParams {
+    /// Session type: any coding-agent id, or `"raw"` for a plain shell.
+    pub mode: String,
+    /// Directory the shell should launch in; `None` uses the launch directory.
+    pub start_dir: Option<PathBuf>,
+    /// Exact command to auto-run, overriding `mode` (see [`spawn`]).
+    pub autorun_override: Option<String>,
+    /// Initial PTY columns; `None` uses a default until the first resize.
+    pub cols: Option<u16>,
+    /// Initial PTY rows; `None` uses a default until the first resize.
+    pub rows: Option<u16>,
+    /// Label of the window that owns the session, if known.
+    pub window_label: Option<String>,
+}
+
 /// Spawn a shell in a fresh PTY, store the session in Tauri state under
 /// `session_id`, and start a reader thread that forwards output to the frontend.
 ///
@@ -254,19 +271,20 @@ impl Utf8StreamDecoder {
 ///
 /// `window_label` records which window spawned this session (its label), so
 /// closing that window can tear the session down with it.
-// The positional parameters mirror the IPC payload one-for-one; grouping them
-// into a struct would just move the same fields behind another name.
-#[allow(clippy::too_many_arguments)]
 pub fn spawn<R: Runtime>(
     app: &AppHandle<R>,
     session_id: u64,
-    mode: &str,
-    start_dir: Option<PathBuf>,
-    autorun_override: Option<String>,
-    cols: Option<u16>,
-    rows: Option<u16>,
-    window_label: Option<String>,
+    params: SpawnParams,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let SpawnParams {
+        mode,
+        start_dir,
+        autorun_override,
+        cols,
+        rows,
+        window_label,
+    } = params;
+
     let shell = if cfg!(windows) {
         std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
     } else {
@@ -393,7 +411,7 @@ pub fn spawn<R: Runtime>(
     // so quitting the agent returns to the prompt. Writes go through the same
     // sessions mutex as `pty_write`, so input cannot interleave. `raw` sessions
     // skip this entirely.
-    if let Some(cmd) = autorun_command(mode, autorun_override.as_deref()) {
+    if let Some(cmd) = autorun_command(&mode, autorun_override.as_deref()) {
         let bytes = format!("{cmd}\r\n").into_bytes();
         let autorun_app = app.clone();
         std::thread::spawn(move || {
