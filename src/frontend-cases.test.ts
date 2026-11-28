@@ -20,6 +20,7 @@ const CASES = [
   "main",
   "menus",
   "palette",
+  "right-sidebar",
   "search",
   "settings-ui",
   "sidebar",

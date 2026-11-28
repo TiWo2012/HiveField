@@ -1,0 +1,90 @@
+/**
+ * Tests for the right sidebar (right-sidebar.ts): shell construction and the
+ * class separation between the commit box's action row and the absolutely
+ * positioned commit-graph history rows.
+ */
+
+import { describe, expect, mock, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { Window as HappyWindow } from "happy-dom";
+
+const win = new HappyWindow({ url: "http://localhost/" }) as unknown as Window;
+const g = globalThis as Record<string, unknown>;
+for (const key of [
+  "window",
+  "document",
+  "navigator",
+  "localStorage",
+  "HTMLElement",
+  "HTMLInputElement",
+  "HTMLButtonElement",
+  "HTMLTextAreaElement",
+  "Node",
+  "Event",
+  "KeyboardEvent",
+  "MouseEvent",
+  "CustomEvent",
+  "getComputedStyle",
+]) {
+  g[key] = (win as unknown as Record<string, unknown>)[key];
+}
+
+const emptyStatus = {
+  root: "/home/me/project",
+  branch: "dev",
+  detached: false,
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  staged: [],
+  unstaged: [],
+  untracked: [],
+  conflicted: [],
+};
+
+mock.module("@tauri-apps/api/core", () => ({
+  // Imported transitively by @tauri-apps/api/webview (via file-drop).
+  SERIALIZE_TO_IPC_FN: "__TAURI_TO_IPC_KEY__",
+  transformCallback: () => 0,
+  Resource: class {},
+  Channel: class {},
+  invoke: async (cmd: string) => {
+    if (cmd === "git_status") return emptyStatus;
+    if (cmd === "git_log") return [];
+    if (cmd === "git_branches") return { current: "dev", local: [], remote: [] };
+    if (cmd === "workspace_cwd") return "/home/me/project";
+    if (cmd === "file_list") return [];
+    return undefined;
+  },
+}));
+
+const rightSidebar = await import("../right-sidebar");
+
+function setupDom(): HTMLElement {
+  document.body.replaceChildren();
+  const aside = document.createElement("aside");
+  aside.id = "right-sidebar";
+  document.body.appendChild(aside);
+  return aside as unknown as HTMLElement;
+}
+
+describe("right sidebar shell", () => {
+  test("commit box controls use their own row class, not the history row class", () => {
+    const aside = setupDom();
+    rightSidebar.initRightSidebar();
+
+    const commitBox = aside.querySelector(".rs-commit-box");
+    expect(commitBox).not.toBeNull();
+    expect(commitBox?.querySelector(".rs-commit-bar")).not.toBeNull();
+    // History rows are position:absolute; if the commit box reused their
+    // class its controls get pinned to the left edge of the window.
+    expect(commitBox?.querySelector(".rs-commit-row")).toBeNull();
+  });
+
+  test("the commit bar rule stays in normal flow", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const match = /\.rs-commit-bar\s*\{([^}]*)\}/.exec(css);
+    expect(match).not.toBeNull();
+    expect(match?.[1]).not.toContain("position: absolute");
+  });
+});
