@@ -31,3 +31,4 @@ x 2026-11-28 2026-11-28 docs: trim README (~30KB) and move detail into docs/
 2026-11-28 ui: verify transparent window across themes and platforms
 x 2026-11-28 2026-11-28 add right sidebar with git status/commit graph/rollback + file explorer
 x 2026-11-28 2026-11-28 fix git controls pinned to the left edge of the window (class collision with commit rows)
+x 2026-11-28 2026-11-28 add startup update check with a prominent update prompt

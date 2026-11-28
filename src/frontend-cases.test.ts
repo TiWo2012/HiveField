@@ -27,6 +27,7 @@ const CASES = [
   "splash",
   "status-bar",
   "titles",
+  "update-prompt",
   "updater",
 ];
 

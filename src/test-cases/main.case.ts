@@ -49,6 +49,7 @@ const calls = {
   rerunSearch: 0,
   refreshStatusBar: 0,
   scheduleGitReport: 0,
+  updateCheck: 0,
   splashMounted: 0,
   splashHidden: 0,
   setupDndFallback: 0,
@@ -232,6 +233,11 @@ mock.module("../titles", () => ({
   panelForTabElement: () => undefined,
   renamePanel: async () => {},
 }));
+mock.module("../update-prompt", () => ({
+  checkForUpdatesOnStartup: async () => {
+    calls.updateCheck++;
+  },
+}));
 mock.module("../windows", () => ({
   openNewWindow: () => calls.openNewWindow++,
 }));
@@ -295,6 +301,7 @@ describe("startup wiring", () => {
     expect(startupCalls.loadSettings).toBe(1);
     expect(startupCalls.scheduleGitReport).toBe(1);
     expect(startupCalls.registerListeners).toBe(1);
+    expect(startupCalls.updateCheck).toBe(1);
   });
 
   test("builds dockview with the terminal component and edge-drop overlay", () => {

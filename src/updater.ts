@@ -5,8 +5,9 @@
  * release, downloads it, and installs it to the same location the repo's
  * `install.sh` (curl | sh) installer uses — see src-tauri/src/updater.rs.
  *
- * The Settings → Updates tab is the only consumer today; keep the wiring here
- * so a startup check / status badge can reuse it later.
+ * The Settings → Updates tab and the startup check in update-prompt.ts both
+ * consume this client; keep the wiring here so a status badge can reuse it
+ * later too.
  */
 
 import { invoke } from "@tauri-apps/api/core";

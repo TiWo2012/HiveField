@@ -71,6 +71,7 @@ import {
 } from "./terminal";
 import { getTheme } from "./themes";
 import { clearIndicator, panelForTabElement, renamePanel } from "./titles";
+import { checkForUpdatesOnStartup } from "./update-prompt";
 import { openNewWindow } from "./windows";
 import {
   bindWorkspaceSave,
@@ -449,6 +450,10 @@ async function init() {
   // or split marks the current slot as having a layout immediately).
   getApi().onDidLayoutChange(() => renderWorkspaceStrip());
   renderWorkspaceStrip();
+
+  // Ask GitHub for a newer release in the background (never blocks startup).
+  // A hit shows the prominent update prompt; failures are silent.
+  void checkForUpdatesOnStartup();
 }
 
 init().catch((err) => console.error("failed to initialize terminal layout", err));

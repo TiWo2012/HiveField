@@ -78,8 +78,10 @@ integration, update behavior, and checksum verification.
 
 ## Updating
 
-Open **Settings → Updates** to see your current version and the latest release
-with its changelog, then **Check for updates** and **Download & install**.
+On startup hiveField checks GitHub for a newer release and, when one exists,
+shows a prominent prompt with the changelog and a **Download & install**
+button. Open **Settings → Updates** to see your current version and the latest
+release at any time, then **Check for updates** and **Download & install**.
 Restart hiveField to run the new version. You can also re-run the install
 one-liner for your platform; it installs to the same location the in-app
 updater uses.
