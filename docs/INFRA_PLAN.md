@@ -6,21 +6,47 @@ and supply-chain gaps an audit of the current tree found. Each item is
 independent, lands as its own branch merged back to `dev` per `AGENTS.md`,
 and names the concrete files it touches.
 
-> **Status (audited 2026-08, HEAD `4c23894`):** all items are **unstarted**.
-> This is a forward-looking backlog, not a changelog. Nothing here is
-> required to ship features; it is the work that makes the project
+> **Status (audited 2026-08, HEAD `4c23894`):** all items were **unstarted**
+> at the time. This is a forward-looking backlog, not a changelog. Nothing
+> here is required to ship features; it is the work that makes the project
 > *maintainable and diagnosable* at scale.
 >
 > **Update (2026-11-27):** items **6** (version single-source + sync check)
-> and **7** (release `workflow_dispatch` + git-cliff changelog) are now
+> and **7** (release `workflow_dispatch` + git-cliff changelog) were
 > implemented — see `scripts/version.ts`, `cliff.toml`, `docs/RELEASING.md`,
+> and `.github/workflows/release.yml`.
+>
 > **Update (2026-11-28):** items **8** (coverage reporting + CI gate) and
-> **10** (dev-experience glue) are now implemented — coverage lives in
+> **10** (dev-experience glue) were implemented — coverage lives in
 > `bunfig.toml`, `scripts/coverage-gate.ts`, and
 > `.github/workflows/test.yml`; `.editorconfig` and `CHANGELOG.md` landed
 > earlier, and the pre-commit hook ships as `.githooks/pre-commit`, installed
-> by `bun run setup` (`scripts/setup.ts`). Item **9** (CSP + path scoping)
-> remains open.
+> by `bun run setup` (`scripts/setup.ts`).
+>
+> **Update (2026-11-28, HEAD `5ceb8e3`):** the remaining items landed too, so
+> **all ten items are done**. Items **1-2** (logging + panic hook,
+> diagnostics/`--doctor`) live in `src-tauri/src/logging.rs`,
+> `src-tauri/src/diagnostics.rs`, and `src-tauri/src/main.rs`; item **3**
+> (cargo fmt/clippy + Biome gates) and item **4** (Linux/macOS/Windows test
+> matrix and release builds) are in `.github/workflows/`; item **5** (updater
+> checksums + dependabot) is in `release.yml`, `updater.rs`,
+> `install.sh`/`install.ps1`, and `.github/dependabot.yml`; item **9** (CSP +
+> `file_read`/`file_write` path scoping) landed in `src-tauri/tauri.conf.json`
+> and `src-tauri/src/lib.rs`. Nothing in this plan remains open.
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Logging + panic hook | Done |
+| 2 | Diagnostics (`--doctor`) | Done |
+| 3 | Lint + format gates | Done |
+| 4 | Cross-platform matrix + release platforms | Done |
+| 5 | Updater checksums + dependabot | Done |
+| 6 | Version single-source + sync check | Done |
+| 7 | Release `workflow_dispatch` + changelog | Done |
+| 8 | Coverage reporting + CI gate | Done |
+| 9 | CSP + IPC path scoping | Done |
+| 10 | Dev-experience glue (editorconfig, changelog) | Done |
+| — | Pre-commit hook (part of 10) | Done |
 
 Ordered roughly by impact-per-effort: **1 → 2 → 3** are cheap and fix real
 gaps today; **4 → 7** harden CI and the release pipeline; **8 → 10** are
