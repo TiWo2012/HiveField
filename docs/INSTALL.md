@@ -133,7 +133,10 @@ the Start Menu shortcut (mirroring `HF_NO_PATH`).
 `hivefield-<os>-<arch>.tar.gz` (containing the `hivefield` binary) on unix and
 `hivefield-windows-<arch>.exe` on Windows; the release workflow publishes them
 automatically for Linux, macOS (x86_64 + aarch64), and Windows. If a release
-lacks the tarball, a bare `hivefield-<os>-<arch>` binary is used instead.
+lacks the tarball, a bare `hivefield-<os>-<arch>` binary is used instead. The
+naming patterns live in the repo-root `install-assets.json`, which the updater
+embeds and `scripts/install-assets.test.ts` checks against both installers —
+change the manifest, not the hard-coded copies.
 
 Every release also publishes a `checksums.txt` (SHA-256 in `sha256sum`
 format). The built-in updater, `install.sh`, and `install.ps1` download it and

@@ -271,9 +271,11 @@ verify_checksum() {
     say "Checksum verified."
 }
 
-# Asset candidates for this platform, in order of preference. Must mirror
-# updater.rs `select_asset()`: canonical tarball, bare platform binary, then
-# the plain `hivefield` binary older releases publish.
+# Asset candidates for this platform, in order of preference. Must mirror the
+# repo-root `install-assets.json` contract (updater.rs embeds that file) and
+# updater.rs `asset_candidates()`: canonical tarball, bare platform binary,
+# then the plain `hivefield` binary older releases publish. The names are
+# asserted by scripts/install-assets.test.ts.
 asset_candidates() {
     if [ "$os_key" = "windows" ]; then
         printf '%s\n' "hivefield-windows-$arch.exe"

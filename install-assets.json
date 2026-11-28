@@ -1,0 +1,24 @@
+{
+  "$comment": [
+    "Canonical release-asset naming contract for hiveField Terminal.",
+    "Three consumers must agree on these names: the built-in updater",
+    "(src-tauri/src/updater.rs, which embeds this file at compile time),",
+    "install.sh, and install.ps1. scripts/install-assets.test.ts asserts",
+    "that all three match; no test needs bash, PowerShell, or the network.",
+    "Templates may contain {os}, {arch}, and {bin}; render them per platform."
+  ],
+  "repo": "TiWo2012/HiveField",
+  "binary": "hivefield",
+  "windowsBinarySuffix": ".exe",
+  "checksums": "checksums.txt",
+  "platforms": {
+    "os": ["linux", "macos", "windows"],
+    "arch": ["x86_64", "aarch64"]
+  },
+  "templates": {
+    "unixArchive": "hivefield-{os}-{arch}.tar.gz",
+    "unixBinary": "hivefield-{os}-{arch}",
+    "windowsBinary": "hivefield-windows-{arch}.exe",
+    "fallbackBinary": "hivefield"
+  }
+}
