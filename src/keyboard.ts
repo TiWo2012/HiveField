@@ -13,6 +13,7 @@ import { type KeybindAction, matchesKeybind } from "./keybinds";
 import { defaultMode } from "./modes";
 import { openDirectory } from "./open-directory";
 import { isPaletteOpen } from "./palette";
+import { toggleRightSidebar } from "./right-sidebar";
 import { isSearchOpen } from "./search";
 import {
   activeSessionEntry,
@@ -77,6 +78,10 @@ export function setupKeyboard() {
     if (matchesKeybind(kb.settings, e)) {
       e.preventDefault();
       toggleSettings();
+    }
+    if (matchesKeybind(kb.toggleSidebar, e)) {
+      e.preventDefault();
+      toggleRightSidebar();
     }
     // Broadcast toggle: send the shortcut to every pane.
     if (matchesKeybind(kb.broadcastToggle, e)) {

@@ -69,6 +69,12 @@ launch directory or on app-wide state.
 | JS → Rust   | `git_worktrees`                     | legacy listing command (kept for compatibility) |
 | JS → Rust   | `git_worktree_create`               | legacy named-branch creation command (kept for compatibility) |
 | JS → Rust   | `git_diff_report`                   | () → `{ changed, insertions, deletions }` since launch, or `null` when not in a repo; each change set is reported once |
+| JS → Rust   | `git_status`                        | () → branch/upstream/ahead-behind plus staged, unstaged, untracked, and conflicted paths (right sidebar) |
+| JS → Rust   | `git_log` / `git_branches`          | `{ limit? }` → recent commits for the graph / local+remote branches |
+| JS → Rust   | `git_stage` / `git_unstage` / `git_discard` | `{ paths }` — stage/unstage/restore paths (`git_discard` takes `untracked` for clean) |
+| JS → Rust   | `git_commit` / `git_rollback`       | `{ message, amend?, stageAll? }` / `{ commit, mode }` — commit and soft/mixed/hard reset |
+| JS → Rust   | `git_checkout` / `git_branch_delete` / `git_remote` | switch or create branches, delete branches, and fetch/pull/push |
+| JS → Rust   | `file_list`                         | `{ path? }` → immediate children of a directory inside the launch dir (file explorer) |
 | JS → Rust   | `dir_exists`                        | `{ path }` → whether the path exists (validates restored worktree paths) |
 | JS → Rust   | `file_read`                         | `{ path }` → UTF-8 file contents (used by the todo.txt panel). `path` must resolve inside the invoking window's launch directory |
 | JS → Rust   | `file_write`                        | `{ path, content }` — overwrite or create a UTF-8 file. `path` must resolve inside the invoking window's launch directory |

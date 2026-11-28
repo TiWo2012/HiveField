@@ -35,6 +35,7 @@ import { customs, defaultMode, sessionModes } from "./modes";
 import { openDirectory } from "./open-directory";
 import { initPalette } from "./palette";
 import { buildPaletteItems } from "./palette-items";
+import { initRightSidebar } from "./right-sidebar";
 import { initSearch, isSearchOpen, rerunSearch } from "./search";
 import { activeSessionEntry, addPanelWithMode, createTerminalComponent } from "./sessions";
 import { getSettings, loadSettings, subscribe } from "./settings";
@@ -178,6 +179,9 @@ async function init() {
     }),
   );
   applyUiTheme(getSettings());
+
+  // Right sidebar: git status/history graph, branches, and a file explorer.
+  initRightSidebar();
 
   // Accept our sidebar drags so dockview shows the drop-target overlay.
   getApi().onUnhandledDragOver((event) => {
