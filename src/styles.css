@@ -2562,7 +2562,7 @@ body {
   flex-wrap: wrap;
 }
 
-.rs-commit-row {
+.rs-commit-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -279,7 +279,7 @@ function buildGitPane(pane: HTMLElement): void {
     }
   });
 
-  const commitRow = el("div", "rs-commit-row");
+  const commitRow = el("div", "rs-commit-bar");
   commitRow.append(commitOptions, commitButton);
   commitBox.append(commitInput, commitRow);
   pane.appendChild(commitBox);
