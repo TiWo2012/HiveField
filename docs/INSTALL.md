@@ -82,7 +82,9 @@ release, and installs it. There are two ways to update:
 **In-app (Settings → Updates)** — shows your current version, the latest
 release with its changelog, and the install location; *Check for updates*
 queries GitHub and *Download & install* fetches the release (with a progress
-bar) and installs it. Restart hiveField to run the new version.
+bar) and installs it. The **Update source** dropdown follows either **Stable
+(master)** releases or **Dev (dev branch)** prereleases. Restart hiveField to
+run the new version.
 
 **Terminal** — the same install, from a shell:
 

@@ -45,6 +45,11 @@ Two kinds of tags exist:
   every push to `master`. The CI run number is embedded in the binary through
   `HF_BUILD_NUMBER`, so the built-in updater compares the exact build it came
   from (`0.1.2-build.12`) with the release tag.
+- **Dev releases** — `v<version>-dev.<run_number>`, minted automatically on
+  every push to `dev`. They are published as GitHub **prereleases** and are
+  never marked "latest", so users on the Stable update source don't see them.
+  The same run number is embedded in the binary, so a dev build compares equal
+  to its own tag.
 - **Clean releases** — `v<version>` (for example `v0.2.0`), used for a
   deliberate, manually triggered release. No build number is embedded, so the
   binary reports exactly `0.2.0` and matches its tag.
@@ -66,6 +71,15 @@ Merge to `master`. The workflow:
 
 No manual tagging is required. `HF_BUILD_NUMBER` is set to the run number.
 
+## Cutting a dev release automatically
+
+Merge to `dev`. The same workflow publishes a dev prerelease tagged
+`v<version>-dev.<run_number>` (for example `v0.1.2-dev.42`) with the full
+Linux/macOS/Windows artifact set. It is marked as a prerelease and is never
+GitHub's "latest" release, so it only appears to users who set
+**Settings → Updates → Update source** to **Dev (dev branch)**. The stable
+`/releases/latest` query ignores it.
+
 ## Cutting a release manually
 
 Use **Actions → Release → Run workflow**. Inputs:
@@ -74,9 +88,9 @@ Use **Actions → Release → Run workflow**. Inputs:
 | --- | --- |
 | `version` | Exact version to release (e.g. `0.2.0`). Must match the checked-in version. Setting it produces a clean `v<version>` tag. |
 | `bump` | `patch`, `minor`, or `major`: bumps the version, commits it, pushes it, and releases the result. Mutually exclusive with `version`. |
-| `tag` | Explicit tag override (useful for re-running a release or using a prerelease tag). Must match the version, optionally with `-build.<n>`. |
+| `tag` | Explicit tag override (useful for re-running a release or using a prerelease tag). Must match the version, optionally with `-build.<n>` or `-dev.<n>`. |
 | `dry_run` | Builds and tests everything but skips publishing. Cannot be combined with `bump`. |
-| `prerelease` | Marks the published GitHub release as a prerelease (excluded from the updater's `latest` query). |
+| `prerelease` | Marks the published GitHub release as a prerelease (excluded from the stable updater source; visible to **Dev**). |
 
 The `bump` input commits with `chore(release): v<version> [skip release]`.
 That push triggers the workflow again, but the `[skip release]` marker makes

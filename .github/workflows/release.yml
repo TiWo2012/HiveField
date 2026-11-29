@@ -3,7 +3,9 @@ name: Release
 # Builds Linux, macOS, and Windows executables and publishes a GitHub release.
 #
 # Triggers:
-#   - push to `master`   -> a build release tagged `v<version>-build.<run>`
+#   - push to `master`   -> a stable build release tagged `v<version>-build.<run>`
+#   - push to `dev`      -> a dev prerelease tagged `v<version>-dev.<run>`
+#                           (never marked "latest", so stable users don't see it)
 #   - push of a `v*` tag -> a release for that exact tag
 #   - workflow_dispatch  -> a manual release; optionally bump the version first
 #                           (`bump` input), cut a clean `v<version>` tag
@@ -27,7 +29,7 @@ name: Release
 # artifacts, so the tag always carries the full cross-platform set.
 on:
   push:
-    branches: [master]
+    branches: [master, dev]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -146,7 +148,19 @@ jobs:
             fi
           fi
 
-          if [[ -n "$INPUT_TAG" ]]; then
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "branch" && "$REF_NAME" == "dev" ]]; then
+            IS_DEV_PUSH="true"
+          else
+            IS_DEV_PUSH="false"
+          fi
+
+          if [[ "$IS_DEV_PUSH" == "true" ]]; then
+            # Dev pushes publish prereleases; stable `/releases/latest` keeps
+            # pointing at the newest master build for users on the Stable
+            # update source.
+            TAG="v${VERSION}-dev.${GITHUB_RUN_NUMBER}"
+            PRERELEASE="true"
+          elif [[ -n "$INPUT_TAG" ]]; then
             TAG="$INPUT_TAG"
           elif [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
             TAG="$REF_NAME"
@@ -158,18 +172,18 @@ jobs:
 
           bun scripts/version.ts verify-tag "$TAG"
 
-          # Build-style tags embed the CI run number in the binary, so the
+          # Build/dev tags embed the CI run number in the binary, so the
           # updater sees the exact release it came from. Clean semver tags
           # (v0.2.0) leave it empty: a binary reporting 0.2.0-build.42 would
           # always sort below its own v0.2.0 release.
-          if [[ "$TAG" =~ -build\.([0-9]+)$ ]]; then
-            BUILD_NUMBER="${BASH_REMATCH[1]}"
+          if [[ "$TAG" =~ -(build|dev)\.([0-9]+)$ ]]; then
+            BUILD_NUMBER="${BASH_REMATCH[2]}"
           else
             BUILD_NUMBER=""
           fi
 
-          # Tags are minted by CI on master pushes; for manual runs make sure
-          # the requested tag is free before building anything.
+          # Tags are minted by CI on master/dev pushes; for manual runs make
+          # sure the requested tag is free before building anything.
           if [[ "$REF_TYPE" != "tag" ]]; then
             if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
               echo "::error::tag ${TAG} already exists. Pass an explicit 'tag' input or bump the version."

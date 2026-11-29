@@ -29,6 +29,7 @@ for (const key of [
 }
 
 interface Info {
+  source: "stable" | "dev";
   currentVersion: string;
   latestVersion: string;
   publishedAt: string;
@@ -42,6 +43,7 @@ interface Info {
 }
 
 const baseInfo: Info = {
+  source: "stable",
   currentVersion: "1.0.0",
   latestVersion: "1.1.0",
   publishedAt: "2026-11-28T00:00:00Z",
