@@ -6,6 +6,7 @@ IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from
 source see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 - [Sessions & Agents](#sessions--agents)
+- [Inline Images](#inline-images)
 - [Tabs, Splits & Navigation](#tabs-splits--navigation)
 - [Workspaces & Persistence](#workspaces--persistence)
 - [Sidebar & Session Info](#sidebar--session-info)
@@ -50,6 +51,21 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **todotxt agent** — opens `todo.txt` in the resolved editor for task
   management. Select a task and right-click → "Send selection to" to
   delegate it to any coding agent
+
+## Inline Images
+
+- **Kitty graphics protocol** — terminals understand kitty's APC image
+  sequences (`ESC _ G … ESC \`), so tools like `kitty +kitten icat`,
+  `chafa --format kitty`, and programs that render plots inline show real
+  images instead of escape-sequence garbage
+- Direct transmission of RGB, RGBA and PNG data, including chunked transfers;
+  placement options (`a=p`) for positioning, scaling (`c`/`r`), offsets,
+  z-order and `C=1` (don't move the cursor) are honored
+- Images are anchored to their buffer line, so they scroll with the
+  scrollback, and are re-laid out on resize/font changes
+- File and shared-memory transmission are rejected (`ENOTSUP`) on purpose:
+  a terminal escape sequence must not be able to read arbitrary local files
+- Sixel and iTerm2 inline-image protocols are not implemented (kitty only)
 
 ## Tabs, Splits & Navigation
 
