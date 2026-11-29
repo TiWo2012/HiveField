@@ -63,6 +63,16 @@ function shellFunction(source: string, name: string): string {
   return source.slice(start, end);
 }
 
+/** Base64 body of the PNG install.sh embeds for the Linux .desktop entry. */
+function embeddedIconBlob(): string {
+  const body = shellFunction(installSh, "install_bundled_icon");
+  const match = body.match(
+    /<<'HIVEIELD_ICON_PNG'\n([A-Za-z0-9+/=\n]+)\nHIVEIELD_ICON_PNG/,
+  );
+  expect(match).not.toBeNull();
+  return match?.[1].replaceAll("\n", "") ?? "";
+}
+
 describe("install asset contract", () => {
   test("the manifest covers the supported os/arch keys", () => {
     expect(contract.platforms.os).toContain("linux");
@@ -111,6 +121,13 @@ describe("install asset contract", () => {
     expect(installPs1).toContain(
       `$asset = "${psRender(contract.templates.windowsBinary)}"`,
     );
+  });
+
+  test("install.sh embeds the current app icon", () => {
+    // The Linux .desktop entry falls back to this blob when a release ships
+    // no hivefield.png, so it must track src-tauri/icons/128x128.png.
+    const png = readFileSync(join(ROOT, "src-tauri", "icons", "128x128.png"));
+    expect(embeddedIconBlob()).toBe(png.toString("base64"));
   });
 
   test("every rendered asset name is unique and platform-shaped", () => {
