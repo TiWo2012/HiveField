@@ -42,8 +42,9 @@ hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
 curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
 ```
 
-Installs `hivefield` to `~/.local/bin` (or `$HF_INSTALL_DIR`). `.deb`, `.rpm`,
-and AppImage packages are also attached to each
+Installs `hivefield` to `~/.local/bin` (or `$HF_INSTALL_DIR`) and registers a
+`.desktop` menu entry, icon included, so it shows up in your application
+launcher. `.deb`, `.rpm`, and AppImage packages are also attached to each
 [release](https://github.com/TiWo2012/HiveField/releases).
 
 ### macOS

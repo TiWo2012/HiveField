@@ -17,7 +17,10 @@
 #
 # On Linux the installer also registers a .desktop menu entry (and app
 # icon) under $XDG_DATA_HOME (default ~/.local/share) so hiveField shows up
-# in the application launcher — see install_desktop_entry(). On macOS it
+# in the application launcher — see install_desktop_entry(). The project
+# icon ships inside this script (install_bundled_icon), so the entry gets a
+# real icon even when the release asset is a bare binary or an older release
+# without one. On macOS it
 # registers a minimal .app bundle in ~/Applications (Launchpad/Spotlight) —
 # see install_app_bundle(). Both are best-effort and rewritten on every
 # install/update.
@@ -42,6 +45,88 @@ install_dir() {
     fi
 }
 
+# Write the project icon that is bundled inside this script to $1. The blob
+# is src-tauri/icons/128x128.png (base64), so no network access or release
+# asset is needed; it is the fallback when the release ships no hivefield.png.
+# Only used on Linux (the .desktop entry), where `base64 -d` is available.
+install_bundled_icon() {
+    command -v base64 >/dev/null 2>&1 || return 1
+    base64 -d > "$1" <<'HIVEIELD_ICON_PNG'
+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
+HIVEIELD_ICON_PNG
+}
+
 # Linux only: install the app icon (when the release ships one) and write a
 # .desktop menu entry so hiveField shows up in the application launcher. The
 # entry lives in $XDG_DATA_HOME/applications (default
@@ -62,9 +147,9 @@ install_desktop_entry() {
         data_home="$HOME/.local/share"
     fi
 
-    # New releases ship hivefield.png in the tarball next to the binary;
-    # older releases / bare-binary assets have none, so fall back to a stock
-    # terminal icon in the entry.
+    # Prefer the hivefield.png shipped in the release tarball; older releases
+    # and bare-binary assets have none, so fall back to the icon bundled in
+    # this script. Only if that also fails use a stock terminal icon.
     icon_src=""
     for candidate in "$stagedir/hivefield.png" "$stagedir/128x128.png"; do
         [ -f "$candidate" ] && icon_src="$candidate" && break
@@ -72,18 +157,21 @@ install_desktop_entry() {
     if [ -z "$icon_src" ]; then
         icon_src="$(find "$stagedir" -type f \( -name 'hivefield.png' -o -name '128x128.png' \) 2>/dev/null | head -n1)"
     fi
-    if [ -n "$icon_src" ]; then
-        icon_dir="$data_home/icons/hicolor/128x128/apps"
-        mkdir -p "$icon_dir" || return 1
-        cp "$icon_src" "$icon_dir/hivefield.png" || return 1
+    icon_dir="$data_home/icons/hicolor/128x128/apps"
+    if [ -n "$icon_src" ] && mkdir -p "$icon_dir" && cp "$icon_src" "$icon_dir/hivefield.png"; then
         icon_name="hivefield"
+    elif mkdir -p "$icon_dir" && install_bundled_icon "$icon_dir/hivefield.png"; then
+        icon_name="hivefield"
+    else
+        rm -f "$icon_dir/hivefield.png" 2>/dev/null || true
+        icon_name="utilities-terminal"
+    fi
+    if [ "$icon_name" = "hivefield" ]; then
         # Refresh icon caches when the tooling exists (best-effort) so the
         # launcher picks the icon up immediately.
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             gtk-update-icon-cache -f -t "$data_home/icons/hicolor" >/dev/null 2>&1 || true
         fi
-    else
-        icon_name="utilities-terminal"
     fi
 
     apps_dir="$data_home/applications"
