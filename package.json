@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc --noEmit && bun build src/main.ts --outdir dist && cp index.html dist/",
     "test": "bun test",
-    "test:coverage": "bun test --coverage && bun scripts/coverage-gate.ts",
+    "test:coverage": "bun scripts/test-coverage.ts",
     "setup": "bun scripts/setup.ts",
     "typecheck": "bunx tsc --noEmit",
     "version:show": "bun scripts/version.ts show",

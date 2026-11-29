@@ -2,11 +2,15 @@
 /**
  * Frontend coverage gate.
  *
- * `bun test --coverage` writes an lcov report, but Bun's built-in
- * `coverageThreshold` is enforced *per file* — with intentionally untested
- * modules (main.ts, window chrome, etc.) that would fail no matter what the
- * overall number is. This script enforces the project-wide floors instead:
- * a regression in total line or function coverage fails the build.
+ * `scripts/test-coverage.ts` runs the normal suites and the isolated
+ * `*.case.ts` suites in one coverage session, so this report covers app code
+ * only (test files and the case fixtures are excluded in `bunfig.toml`).
+ *
+ * Bun's built-in `coverageThreshold` is enforced *per file* — with
+ * intentionally untested modules (main.ts, window chrome, etc.) that would
+ * fail no matter what the overall number is. This script enforces the
+ * project-wide floors instead: a regression in total line or function
+ * coverage fails the build.
  *
  * Note: the "All files" row in Bun's text reporter is the *unweighted* mean
  * of per-file percentages, so it reads higher than the weighted total this
@@ -28,8 +32,8 @@ export interface Thresholds {
 
 /** Floors are percentages in the 0–100 range, matching `bun test` output. */
 export const DEFAULT_THRESHOLDS: Thresholds = {
-  lines: 48,
-  functions: 55,
+  lines: 80,
+  functions: 79,
 };
 
 const pct = (hit: number, found: number) => (found === 0 ? 100 : (hit / found) * 100);

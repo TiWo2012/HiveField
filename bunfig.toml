@@ -3,11 +3,15 @@
 # modules does not throw ReferenceError in Bun's DOM-less environment.
 preload = ["./src/test-preload.ts"]
 
-# `bun test --coverage` writes text + lcov reports to ./coverage (gitignored).
+# `bun run test:coverage` writes text + lcov reports to ./coverage (gitignored).
+# It runs scripts/test-coverage.ts, which drives the normal tests *and* the
+# `--isolate` case suites in one process so both contribute to the report.
 # The project-wide gate lives in scripts/coverage-gate.ts: Bun's own
 # `coverageThreshold` is per-file, which intentionally-untested modules would
 # always fail, so CI runs the script after the tests instead.
 coverageReporter = ["text", "lcov"]
 coverageSkipTestFiles = true
 # The preload is test infrastructure, not app code; keep it out of the gate.
-coveragePathIgnorePatterns = ["src/test-preload.ts"]
+# The DOM/Tauri-mocking case files are tests too (`coverageSkipTestFiles` only
+# knows the `*.test.ts` naming convention), so exclude them explicitly.
+coveragePathIgnorePatterns = ["src/test-preload.ts", "src/test-cases/**"]

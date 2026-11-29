@@ -38,3 +38,4 @@ x 2026-11-29 2026-11-29 add full-blown regex search to the Ctrl+Shift+F search b
 x 2026-11-29 2026-11-29 add pane maximize/zoom back (Ctrl+Shift+M)
 x 2026-11-29 2026-11-29 add an option to reopen the last session (Ctrl+Shift+Z)
 x 2026-11-29 2026-11-29 upgrade all dependencies to latest compatible versions
+x 2026-11-29 2026-11-29 improve coverage and measure isolated suites accurately
