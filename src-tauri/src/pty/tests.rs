@@ -1,6 +1,16 @@
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use crate::PtyState;
 use tauri::test::MockRuntime;
+
+use crate::pty::OUTPUT_FRAME_MAX_BYTES;
+use crate::{PtyState, Unpoisoned};
+
+use super::decoder::*;
+use super::output::*;
+use super::session::*;
+use super::spawn::*;
 
 // ---- PTY session registry (error paths, no real PTY needed) ----
 

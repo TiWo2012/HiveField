@@ -28,6 +28,7 @@ const CASES = [
   "right-sidebar",
   "search",
   "settings-ui",
+  "settings-ui-general",
   "sidebar",
   "splash",
   "status-bar",
