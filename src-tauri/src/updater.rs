@@ -1,6 +1,13 @@
 //! Built-in updater: checks the `TiWo2012/HiveField` GitHub repository for
-//! releases, downloads the latest one, and installs it to the same location
+//! releases, downloads the selected one, and installs it to the same location
 //! the repo's `install.sh` installer uses (`curl | sh`, see the repo root).
+//!
+//! Two release sources are supported (`UpdateSource`):
+//!   - `stable` — `/releases/latest`, i.e. the newest non-prerelease release
+//!     built from `master`.
+//!   - `dev` — the newest `v<version>-dev.<run>` prerelease built from `dev`.
+//!     GitHub's `/latest` endpoint skips prereleases, so this lists releases
+//!     and picks the newest dev tag itself.
 //!
 //! The install-location logic MUST stay in sync with `install.sh` — both
 //! honor the `HF_INSTALL_DIR` environment variable and otherwise fall back to
@@ -25,9 +32,10 @@
 //!
 //! IPC surface:
 //!
-//!   - `updater_check()`  — query the latest release; return the version,
-//!     changelog, matching asset, and the install directory (no download).
-//!   - `updater_install()` — download the latest release and install it,
+//!   - `updater_check(source)`  — query the latest release for `stable` or
+//!     `dev`; return the version, changelog, matching asset, and the install
+//!     directory (no download).
+//!   - `updater_install(source)` — download that release and install it,
 //!     emitting `updater://progress` while the download advances and
 //!     `updater://done` once it is in place.
 //!
@@ -53,12 +61,15 @@
 //! Both honor the `HF_VERSION` env var to pin a specific release tag (used by
 //! tests/CI and matching install.sh).
 //!
-//! Version comparison: release tags are `v<version>-build.<run_number>` (see
+//! Version comparison: stable release tags are `v<version>-build.<run_number>`
+//! and dev tags are `v<version>-dev.<run_number>` (see
 //! `.github/workflows/release.yml`), so the running binary embeds its own CI
 //! build number at compile time (build.rs reads `HF_BUILD_NUMBER`) and reports
 //! e.g. `0.1.1-build.9` as its version. Without the build number a freshly
 //! installed release would compare as older than its own tag and the updater
-//! would claim an update is available forever.
+//! would claim an update is available forever. Dev tags parse to the same
+//! numeric components as the matching build tag, so a dev binary also compares
+//! equal to its own release.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -669,14 +680,47 @@ fn select_asset(release: &serde_json::Value, os: &str, arch: &str) -> Option<Ass
     None
 }
 
-/// Fetch the release JSON: the latest release, or the release for a pinned
-/// tag when `version` is set (`v` prefix optional).
-fn fetch_release(client: &HttpClient, version: Option<&str>) -> Result<serde_json::Value, String> {
+/// Whether a release tag is a CI dev build (`v<version>-dev.<run>`).
+fn is_dev_tag(tag: &str) -> bool {
+    tag.contains("-dev.")
+}
+
+/// Pick the newest dev release from the GitHub releases list response
+/// (newest first), ignoring stable releases.
+fn select_dev_release(releases: Vec<serde_json::Value>) -> Option<serde_json::Value> {
+    releases.into_iter().find(|release| {
+        release
+            .get("tag_name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(is_dev_tag)
+    })
+}
+
+/// Fetch the release JSON: the latest release for the selected source, or the
+/// release for a pinned tag when `version` is set (`v` prefix optional).
+fn fetch_release(
+    client: &HttpClient,
+    version: Option<&str>,
+    source: UpdateSource,
+) -> Result<serde_json::Value, String> {
     let url = match version {
         Some(v) => format!("{API_BASE}/tags/{}", v.trim_start_matches('v')),
-        None => format!("{API_BASE}/latest"),
+        None => match source {
+            UpdateSource::Stable => format!("{API_BASE}/latest"),
+            // `/latest` only sees non-prereleases, so list releases and pick
+            // the newest tag minted by the dev-branch release run.
+            UpdateSource::Dev => format!("{API_BASE}?per_page=100"),
+        },
     };
     let text = client.get_text(&url)?;
+    if version.is_none() && source == UpdateSource::Dev {
+        let releases: Vec<serde_json::Value> = serde_json::from_str(&text)
+            .map_err(|e| format!("failed to parse GitHub releases JSON: {e}"))?;
+        return select_dev_release(releases).ok_or_else(|| {
+            "no dev release found; pushing to the dev branch publishes one automatically"
+                .to_string()
+        });
+    }
     serde_json::from_str(&text).map_err(|e| format!("failed to parse GitHub release JSON: {e}"))
 }
 
@@ -719,11 +763,42 @@ fn current_version() -> String {
     full_version(env!("CARGO_PKG_VERSION"), option_env!("HF_BUILD_NUMBER"))
 }
 
+/// Which release stream the updater should follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateSource {
+    /// Latest non-prerelease release (built from `master`).
+    Stable,
+    /// Newest prerelease tagged `-dev.<run>` (built from `dev`).
+    Dev,
+}
+
+impl UpdateSource {
+    /// Parse the IPC argument. Missing/blank defaults to stable for
+    /// compatibility; `main`/`master` are accepted aliases for stable.
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("stable") | Some("main") | Some("master") => Ok(Self::Stable),
+            Some("dev") => Ok(Self::Dev),
+            Some(other) => Err(format!(
+                "unknown update source \"{other}\" (expected \"stable\" or \"dev\")"
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Dev => "dev",
+        }
+    }
+}
+
 /// The `updater_check` result: what the latest release is, which asset
 /// matches this platform, and where it would be installed.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
+    pub source: String,
     pub current_version: String,
     pub latest_version: String,
     pub published_at: String,
@@ -758,16 +833,17 @@ pub struct UpdateDone {
 /// anything. Async + `spawn_blocking`: the GitHub query is a network call and
 /// must not block the webview's IPC thread.
 #[tauri::command]
-pub async fn updater_check() -> Result<UpdateInfo, String> {
-    tauri::async_runtime::spawn_blocking(check_blocking)
+pub async fn updater_check(source: Option<String>) -> Result<UpdateInfo, String> {
+    let source = UpdateSource::parse(source.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || check_blocking(source))
         .await
         .map_err(|e| format!("update check task failed: {e}"))?
 }
 
-fn check_blocking() -> Result<UpdateInfo, String> {
+fn check_blocking(source: UpdateSource) -> Result<UpdateInfo, String> {
     let client = HttpClient::default();
     let pinned = pinned_version();
-    let release = fetch_release(&client, pinned.as_deref())?;
+    let release = fetch_release(&client, pinned.as_deref(), source)?;
     let (os, arch) = platform()?;
     let asset = select_asset(&release, os, arch).ok_or_else(|| {
         format!(
@@ -784,6 +860,7 @@ fn check_blocking() -> Result<UpdateInfo, String> {
     let current = current_version();
     let update_available = version_cmp(&latest, &current) == Ordering::Greater;
     Ok(UpdateInfo {
+        source: source.as_str().to_string(),
         current_version: current,
         latest_version: latest,
         published_at: release
@@ -814,8 +891,9 @@ fn check_blocking() -> Result<UpdateInfo, String> {
 /// `updater://done` once the binary is in place. Runs on a background thread;
 /// the frontend must not invoke a second install while one is running.
 #[tauri::command]
-pub async fn updater_install(app: AppHandle) -> Result<UpdateDone, String> {
-    tauri::async_runtime::spawn_blocking(move || install_blocking(&app))
+pub async fn updater_install(app: AppHandle, source: Option<String>) -> Result<UpdateDone, String> {
+    let source = UpdateSource::parse(source.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || install_blocking(&app, source))
         .await
         .map_err(|e| format!("update install task failed: {e}"))?
 }
@@ -828,10 +906,10 @@ fn pinned_version() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn install_blocking(app: &AppHandle) -> Result<UpdateDone, String> {
+fn install_blocking(app: &AppHandle, source: UpdateSource) -> Result<UpdateDone, String> {
     let client = HttpClient::default();
     let pinned = pinned_version();
-    let release = fetch_release(&client, pinned.as_deref())?;
+    let release = fetch_release(&client, pinned.as_deref(), source)?;
     let version = release
         .get("tag_name")
         .and_then(serde_json::Value::as_str)
@@ -1127,10 +1205,56 @@ mod tests {
     }
 
     #[test]
+    fn update_source_parses_aliases_and_rejects_unknown_values() {
+        assert_eq!(UpdateSource::parse(None), Ok(UpdateSource::Stable));
+        assert_eq!(UpdateSource::parse(Some("")), Ok(UpdateSource::Stable));
+        assert_eq!(
+            UpdateSource::parse(Some("stable")),
+            Ok(UpdateSource::Stable)
+        );
+        assert_eq!(
+            UpdateSource::parse(Some("master")),
+            Ok(UpdateSource::Stable)
+        );
+        assert_eq!(UpdateSource::parse(Some("MAIN")), Ok(UpdateSource::Stable));
+        assert_eq!(UpdateSource::parse(Some(" dev ")), Ok(UpdateSource::Dev));
+        assert!(UpdateSource::parse(Some("nightly")).is_err());
+    }
+
+    #[test]
+    fn dev_tags_are_recognized() {
+        assert!(is_dev_tag("v0.2.0-dev.42"));
+        assert!(!is_dev_tag("v0.2.0"));
+        assert!(!is_dev_tag("v0.2.0-build.42"));
+    }
+
+    #[test]
+    fn select_dev_release_skips_stable_releases() {
+        let releases = serde_json::json!([
+            {"tag_name": "v0.2.0"},
+            {"tag_name": "v0.2.0-build.99"},
+            {"tag_name": "v0.2.0-dev.42"},
+            {"tag_name": "v0.2.0-dev.41"},
+        ]);
+        let selected = select_dev_release(releases.as_array().unwrap().clone()).unwrap();
+        assert_eq!(selected["tag_name"], "v0.2.0-dev.42");
+    }
+
+    #[test]
+    fn select_dev_release_returns_none_when_no_dev_build_exists() {
+        let releases = serde_json::json!([{"tag_name": "v0.2.0"}]);
+        assert!(select_dev_release(releases.as_array().unwrap().clone()).is_none());
+    }
+
+    #[test]
     fn checksums_url_points_at_the_release_manifest() {
         assert_eq!(
             checksums_url("0.2.0-build.9"),
             "https://github.com/TiWo2012/HiveField/releases/download/v0.2.0-build.9/checksums.txt"
+        );
+        assert_eq!(
+            checksums_url("0.2.0-dev.42"),
+            "https://github.com/TiWo2012/HiveField/releases/download/v0.2.0-dev.42/checksums.txt"
         );
     }
 

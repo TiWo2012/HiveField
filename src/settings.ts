@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { AGENT_MODES, AGENTS, type CustomAgentDef, RAW_MODE } from "./agents";
 import { DEFAULT_KEYBINDS, KEYBIND_ACTIONS, type KeybindAction, parseKeybind } from "./keybinds";
 import { DEFAULT_THEME_ID, getTheme } from "./themes";
+import type { UpdateSource } from "./updater";
 
 export type FontWeightValue = "normal" | "bold";
 export type UnicodeVersion = "6" | "11";
@@ -83,6 +84,11 @@ export interface AppSettings {
   theme: string;
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
+  /**
+   * Which release stream to update from: `stable` tracks releases built from
+   * master, `dev` tracks prereleases built from the dev branch.
+   */
+  updateSource: UpdateSource;
   /** Base directory for auto-created worktree sessions (default /tmp). */
   worktreeBaseDir: string;
   /** Show a native desktop notification when an agent session finishes. */
@@ -157,6 +163,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: true,
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
+  updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
   terminalBellSound: true,
@@ -369,6 +376,7 @@ function normalize(value: unknown): AppSettings {
       OPACITY_MIN,
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
+    updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),
     terminalBellSound: pickBool("terminalBellSound", DEFAULT_SETTINGS.terminalBellSound),

@@ -116,6 +116,14 @@ describe("settings normalization", () => {
     expect(getSettings().theme).toBe(DEFAULT_SETTINGS.theme);
   });
 
+  test("the update source accepts dev and falls back to stable", async () => {
+    expect(getSettings().updateSource).toBe("stable");
+    await updateSettings({ updateSource: "dev" } as never);
+    expect(getSettings().updateSource).toBe("dev");
+    await updateSettings({ updateSource: "nightly" } as never);
+    expect(getSettings().updateSource).toBe(DEFAULT_SETTINGS.updateSource);
+  });
+
   test("visibleAgents drops ids that are no longer in the registry", async () => {
     await updateSettings({ visibleAgents: ["stale-agent", "codex"] } as never);
     const s = getSettings();

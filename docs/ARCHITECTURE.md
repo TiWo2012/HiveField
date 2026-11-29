@@ -91,8 +91,8 @@ launch directory or on app-wide state.
 | JS → Rust   | `list_system_fonts`                 | () → sorted, deduplicated system font family names |
 | JS → Rust   | `notify_desktop`                    | `{ title, body }` — show a native desktop notification |
 | JS → Rust   | `ntfy_send`                         | `{ title, body }` — publish a push notification to the configured ntfy server/topic (no-op when disabled) |
-| JS → Rust   | `updater_check`                     | () → latest release info from TiWo2012/HiveField (`{ currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }`) |
-| JS → Rust   | `updater_install`                   | () → download the latest release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
+| JS → Rust   | `updater_check`                     | `{ source? }` → release info from TiWo2012/HiveField for `stable` (latest master release) or `dev` (newest dev-branch prerelease): `{ source, currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }` |
+| JS → Rust   | `updater_install`                   | `{ source? }` → download that release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
 | JS → Rust   | `diagnostics`                       | () → flat diagnostics blob for bug reports: `{ app, version, os, arch, installDir, launchDir, gitRepo, gitCommit, settingsSchemaVersion, worktreeBaseDir, logFile }` (same data as `hivefield --doctor`) |
 
 Workspace persistence commands are keyed by the canonicalized launch directory
