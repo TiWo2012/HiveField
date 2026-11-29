@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::{PtyState, Unpoisoned};
 
+use super::log::OutputLog;
 use super::{
     OUTPUT_FRAME_INTERVAL, OUTPUT_FRAME_MAX_BYTES, OUTPUT_HIGH_WATER, OUTPUT_PENDING_MAX,
     OUTPUT_WAIT_TIMEOUT,
@@ -14,6 +15,8 @@ use super::{
 pub(crate) struct SessionOutput {
     /// The window that owns this session (never broadcast), if known.
     pub(crate) window_label: Option<String>,
+    /// Bounded transcript shared with the HTTP API.
+    pub(crate) output: Arc<OutputLog>,
     /// Set once the frontend has contacted the backend for this session (first
     /// write/resize). Until then, output is buffered so the initial prompt is
     /// not lost while the webview is still registering its event listeners.
@@ -89,11 +92,17 @@ impl<R: Runtime> OutputHub<R> {
 
     /// Start tracking a freshly spawned session. Output pushed before
     /// [`mark_ready`](Self::mark_ready) is buffered but not emitted.
-    pub(crate) fn register(&self, session_id: u64, window_label: Option<String>) {
+    pub(crate) fn register(
+        &self,
+        session_id: u64,
+        window_label: Option<String>,
+        output: Arc<OutputLog>,
+    ) {
         self.state.lock_unpoisoned().sessions.insert(
             session_id,
             SessionOutput {
                 window_label,
+                output,
                 ready: false,
                 pending: String::new(),
                 sent: 0,
@@ -134,6 +143,10 @@ impl<R: Runtime> OutputHub<R> {
         }
         if let Some(session) = state.sessions.get_mut(&session_id) {
             session.pending.push_str(&data);
+            // The HTTP transcript is independent of the frontend's ack state:
+            // it records everything the PTY produced, even while backpressure
+            // holds delivery back.
+            session.output.append(&data);
         }
     }
 

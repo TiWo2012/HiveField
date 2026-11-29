@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 
 use tauri::test::MockRuntime;
 
-use crate::pty::OUTPUT_FRAME_MAX_BYTES;
+use crate::pty::{OUTPUT_FRAME_MAX_BYTES, OUTPUT_LOG_MAX_BYTES};
 use crate::{PtyState, Unpoisoned};
 
 use super::decoder::*;
+use super::log::*;
 use super::output::*;
 use super::session::*;
 use super::spawn::*;
@@ -16,6 +17,55 @@ use super::spawn::*;
 
 fn empty_state() -> PtyState<MockRuntime> {
     PtyState::<MockRuntime>::default()
+}
+
+// ---- output log (bounded transcript for the local HTTP API) ----
+
+#[test]
+fn output_log_reads_incrementally() {
+    let log = OutputLog::new();
+    log.append("hello ");
+    log.append("world");
+    let chunk = log.read(Some(0), None);
+    assert_eq!(chunk.start, 0);
+    assert_eq!(chunk.next, 11);
+    assert_eq!(chunk.data, "hello world");
+    assert!(!chunk.truncated);
+    assert_eq!(log.read(Some(6), None).data, "world");
+    assert_eq!(log.end(), 11);
+}
+
+#[test]
+fn output_log_evicts_old_bytes_and_reports_truncation() {
+    let log = OutputLog::new();
+    let big = "x".repeat(OUTPUT_LOG_MAX_BYTES + 10);
+    log.append(&big);
+    let chunk = log.read(Some(0), Some(16));
+    assert!(chunk.truncated, "reader behind the buffer must be told");
+    assert_eq!(chunk.start, 10);
+    assert_eq!(chunk.data, "x".repeat(16));
+    assert_eq!(log.read(None, Some(4)).data, "xxxx");
+}
+
+#[test]
+fn output_log_never_splits_a_utf8_character() {
+    let log = OutputLog::new();
+    log.append("aé");
+    // "a" is 1 byte, "é" is 2; a 2-byte window must stop after "a".
+    let chunk = log.read(Some(0), Some(2));
+    assert_eq!(chunk.data, "a");
+    assert_eq!(chunk.next, 1);
+    assert_eq!(log.read(Some(1), Some(2)).data, "é");
+}
+
+#[test]
+fn output_log_offset_past_end_is_empty_not_a_panic() {
+    let log = OutputLog::new();
+    log.append("abc");
+    let chunk = log.read(Some(99), None);
+    assert_eq!(chunk.data, "");
+    assert_eq!(chunk.next, 3);
+    assert!(!chunk.truncated);
 }
 
 #[test]
@@ -353,7 +403,7 @@ fn mock_hub() -> (
 #[test]
 fn hub_buffers_until_ready_then_emits_one_batch() {
     let (hub, events) = mock_hub();
-    hub.register(1, None);
+    hub.register(1, None, Arc::new(OutputLog::new()));
     hub.push(1, "hello".into());
     hub.flush_frame();
     assert!(
@@ -375,7 +425,7 @@ fn hub_buffers_until_ready_then_emits_one_batch() {
 fn hub_batches_every_streaming_session_into_one_event() {
     let (hub, events) = mock_hub();
     for id in [1, 2, 3] {
-        hub.register(id, None);
+        hub.register(id, None, Arc::new(OutputLog::new()));
         hub.mark_ready(id);
         hub.push(id, format!("pane-{id}"));
         hub.push(id, "!".into());
@@ -411,7 +461,7 @@ fn hub_batches_every_streaming_session_into_one_event() {
 #[test]
 fn hub_acks_release_flow_control() {
     let (hub, _events) = mock_hub();
-    hub.register(1, None);
+    hub.register(1, None, Arc::new(OutputLog::new()));
     hub.mark_ready(1);
     hub.push(1, "abcdef".into());
     hub.flush_frame();
@@ -427,7 +477,7 @@ fn hub_acks_release_flow_control() {
 #[test]
 fn hub_close_flushes_the_last_chunk_and_forgets_the_session() {
     let (hub, events) = mock_hub();
-    hub.register(1, None);
+    hub.register(1, None, Arc::new(OutputLog::new()));
     hub.mark_ready(1);
     hub.push(1, "last words".into());
     hub.close(1);
@@ -442,7 +492,7 @@ fn hub_close_flushes_the_last_chunk_and_forgets_the_session() {
 #[test]
 fn hub_remove_drops_buffered_output() {
     let (hub, events) = mock_hub();
-    hub.register(1, None);
+    hub.register(1, None, Arc::new(OutputLog::new()));
     hub.mark_ready(1);
     hub.push(1, "gone".into());
     hub.remove(1);

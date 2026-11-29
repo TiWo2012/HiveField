@@ -83,6 +83,7 @@ pub(crate) const AUTORUN_DELAY_MS: u64 = 500;
 /// Get (creating on first use) the app-wide output hub, starting its dispatcher
 /// thread. All windows share one hub; events are still routed per window.
 mod decoder;
+mod log;
 mod output;
 mod session;
 mod spawn;
@@ -90,7 +91,8 @@ mod spawn;
 #[cfg(test)]
 mod tests;
 
+pub use log::{OutputChunk, OutputLog, SessionInfo};
 pub(crate) use output::OutputHub;
 pub use output::{ack, OutputAck};
-pub use session::{kill, kill_window_sessions, resize, write};
+pub use session::{kill, kill_window_sessions, output_log, resize, sessions_info, write};
 pub use spawn::{editor_command, spawn, PtySession, SpawnParams};

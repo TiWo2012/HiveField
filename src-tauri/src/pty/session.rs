@@ -1,9 +1,12 @@
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use portable_pty::PtySize;
 use tauri::Runtime;
 
 use crate::{PtyState, Unpoisoned};
+
+use super::log::{OutputLog, SessionInfo};
 
 /// Send input from the frontend into the session's PTY.
 pub fn write<R: Runtime>(state: &PtyState<R>, session_id: u64, data: &str) -> io::Result<()> {
@@ -46,6 +49,28 @@ pub fn resize<R: Runtime>(
     session.hub.mark_ready(session_id);
     Ok(())
 }
+/// Metadata for every live PTY session (sorted by id).
+pub fn sessions_info<R: Runtime>(state: &PtyState<R>) -> Vec<SessionInfo> {
+    let guard = state.sessions.lock_unpoisoned();
+    let mut out: Vec<SessionInfo> = guard.iter().map(|(id, s)| s.info(*id)).collect();
+    out.sort_by_key(|s| s.id);
+    out
+}
+
+/// Clone the output log of a session, or `NotFound` when it is gone.
+pub fn output_log<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<Arc<OutputLog>> {
+    let guard = state.sessions.lock_unpoisoned();
+    guard
+        .get(&session_id)
+        .map(|s| s.output.clone())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no pty session with id {session_id}"),
+            )
+        })
+}
+
 /// Kill the session's shell process and remove the session. Idempotent: a
 /// session that is already gone (or was never created) is not an error.
 pub fn kill<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<()> {

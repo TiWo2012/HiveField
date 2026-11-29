@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -8,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::Unpoisoned;
 
 use super::decoder::Utf8StreamDecoder;
+use super::log::{OutputLog, SessionInfo};
 use super::output::{output_hub, ExitPayload, OutputHub};
 use super::{AUTORUN_DELAY_MS, INITIAL_PTY_COLS, INITIAL_PTY_ROWS, READ_BUF_SIZE};
 
@@ -18,11 +20,40 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     /// window can tear the session down. `None` for sessions from before
     /// multi-window support (should not happen at runtime).
     pub(crate) window_label: Option<String>,
+    /// The session type the PTY was spawned as (agent id or `"raw"`).
+    mode: String,
+    /// Directory the shell was started in, when it differed from the default.
+    start_dir: Option<PathBuf>,
+    /// Wall-clock spawn time (epoch ms), for `GET /v1/sessions`.
+    started_at_ms: u64,
+    /// Bounded copy of everything the session printed, for the HTTP API.
+    pub(crate) output: Arc<OutputLog>,
     pub(crate) master: Box<dyn MasterPty + Send>,
     pub(crate) child: Box<dyn Child + Send + Sync>,
     pub(crate) writer: Box<dyn Write + Send>,
     /// The process-wide output hub this session feeds.
     pub(crate) hub: Arc<OutputHub<R>>,
+}
+
+impl<R: Runtime> PtySession<R> {
+    /// Metadata for `GET /v1/sessions`.
+    pub fn info(&self, id: u64) -> SessionInfo {
+        SessionInfo {
+            id,
+            mode: self.mode.clone(),
+            cwd: self
+                .start_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            window: self.window_label.clone(),
+            started_at_ms: self.started_at_ms,
+        }
+    }
+
+    /// The session's bounded output log.
+    pub fn output(&self) -> &Arc<OutputLog> {
+        &self.output
+    }
 }
 /// Parameters for [`spawn`]: the session type, where it starts, the command it
 /// auto-runs, its initial size, and the window that owns it.
@@ -122,9 +153,17 @@ pub fn spawn<R: Runtime>(
     // Events go only to the window that spawned the session (never broadcast),
     // so another window's frontend never buffers output it does not own.
     let hub = output_hub(app);
-    hub.register(session_id, window_label.clone());
+    let output = Arc::new(OutputLog::new());
+    hub.register(session_id, window_label.clone(), output.clone());
     let session = PtySession {
         window_label,
+        mode: mode.clone(),
+        start_dir,
+        started_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        output,
         master,
         child,
         writer,
