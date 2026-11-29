@@ -91,7 +91,6 @@ mod spawn;
 #[cfg(test)]
 mod tests;
 
-pub use log::{OutputChunk, OutputLog, SessionInfo};
 pub(crate) use output::OutputHub;
 pub use output::{ack, OutputAck};
 pub use session::{kill, kill_window_sessions, output_log, resize, sessions_info, write};

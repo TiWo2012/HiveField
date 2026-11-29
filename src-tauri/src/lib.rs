@@ -1,3 +1,4 @@
+mod api;
 mod commands;
 mod diagnostics;
 mod fonts;
@@ -11,6 +12,12 @@ mod state;
 mod updater;
 mod windows;
 mod workspace;
+pub(crate) use commands::files::{resolve_scoped_dir, resolve_scoped_path};
+
+/// The local control API's URL/token for `hivefield --api-info`.
+pub fn api_info_cli() -> serde_json::Value {
+    api::info_cli()
+}
 pub use commands::system::{diagnostics_cli, install_panic_hook};
 pub use state::{PtyState, Unpoisoned};
 
@@ -60,6 +67,8 @@ pub fn run() {
                     log::warn!("failed to set the main window title: {e}");
                 }
             }
+            // Local-only (127.0.0.1) HTTP control API for AI coding agents.
+            api::start(app.handle().clone());
             Ok(())
         })
         .manage(PtyState::<tauri::Wry>::default())
@@ -67,6 +76,7 @@ pub fn run() {
         .manage(git::GitCache::default())
         .manage(launch_state)
         .manage(GitDiffReportState::default())
+        .manage(api::ApiBridge::default())
         .invoke_handler(tauri::generate_handler![
             commands::pty::pty_spawn,
             commands::pty::pty_write,
@@ -109,7 +119,8 @@ pub fn run() {
             notifications::ntfy_send,
             updater::install::updater_check,
             updater::install::updater_install,
-            commands::system::diagnostics
+            commands::system::diagnostics,
+            api::api_respond
         ])
         // A minimal File menu exposing "Open Directory…" and "New Window"
         // (plus the standard app menu on macOS). The menu items ask the
