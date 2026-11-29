@@ -34,6 +34,7 @@ import {
   ensureTerminalFont,
   isAtBottom,
   setFollowing,
+  setKittyResponder,
   syncSize,
   syncTerminalCursorFocus,
   terminalFontReady,
@@ -357,6 +358,11 @@ export function createTerminalComponent(): IContentRenderer {
           }
           sessionId = id;
           terminalSessions.set(terminal!, id);
+          // Kitty graphics replies (transmit/query acknowledgements) go back
+          // to the program running in this PTY.
+          setKittyResponder(terminal!, (data) => {
+            invoke("pty_write", { sessionId: id, data }).catch(() => {});
+          });
           const entry: SessionEntry = {
             mode,
             terminal: terminal!,
