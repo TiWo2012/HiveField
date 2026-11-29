@@ -37,6 +37,10 @@ The Rust backend (`src-tauri/src/`) owns:
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
   (`diagnostics.rs`)
+- **Local control API** — loopback-only HTTP server for AI agents; native
+  endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
+  the frontend over `api://request` / `api_respond` (`api.rs` +
+  `src/api-bridge.ts`). See [API.md](API.md).
 
 ## IPC contract
 
@@ -51,6 +55,8 @@ launch directory or on app-wide state.
 | Rust → JS   | `menu://open-directory`, `menu://new-window` | no payload — the native File menu asks the focused window to act |
 | Rust → JS   | `updater://progress`                | `{ percent, total }` — update download progress |
 | Rust → JS   | `updater://done`                    | `{ version, path }` — update installed |
+| Rust → JS   | `api://request`                     | `{ id, action, params }` — a local HTTP API request for the frontend to execute (panes/workspaces/settings) |
+| JS → Rust   | `api_respond`                       | `{ id, ok, data?, error? }` — completes a bridged `api://request` |
 | JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id → returns `sessionId` |
 | JS → Rust   | `editor_command`                    | () → the command the built-in Editor agent auto-runs: `$EDITOR` resolved with per-platform fallback (`${EDITOR:-vi}` on unix, `%EDITOR%`/`notepad` on Windows) |
 | JS → Rust   | `pty_write`                         | `{ sessionId, data }` |

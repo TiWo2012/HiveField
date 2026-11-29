@@ -205,6 +205,22 @@ export function panelModeLabel(panel: IDockviewPanel): string {
   return modeLabelAll(mode, customs());
 }
 
+/**
+ * Programmatically set a panel's title (used by the local HTTP API and the
+ * palette). Marks it as a user title so OSC/input-line titles stop overriding
+ * it, keeping the same semantics as the rename dialog.
+ */
+export function setPanelTitle(panelId: string, title: string, userTitle = true): void {
+  const st = panelStatus.get(panelId);
+  if (!st) return;
+  if (userTitle) {
+    st.preRenameTitle = st.baseTitle;
+    st.userTitle = true;
+  }
+  st.baseTitle = title;
+  renderTitle(panelId);
+}
+
 /** Map a dockview tab DOM element back to its panel (for double-click rename). */
 export function panelForTabElement(tabEl: HTMLElement): IDockviewPanel | undefined {
   const groupEl = tabEl.closest(".dv-groupview");

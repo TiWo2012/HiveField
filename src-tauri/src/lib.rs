@@ -1,3 +1,4 @@
+mod api;
 mod diagnostics;
 mod fonts;
 mod git;
@@ -687,7 +688,7 @@ struct FileEntry {
 /// Resolve `requested` (or the workspace root) to a canonical directory inside
 /// `root`. Refuses paths outside the launch directory, matching the scoping of
 /// `file_read` / `file_write`.
-fn resolve_scoped_dir(root: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
+pub(crate) fn resolve_scoped_dir(root: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("failed to resolve workspace root {}: {e}", root.display()))?;
@@ -757,7 +758,7 @@ fn file_list(window: tauri::WebviewWindow, path: Option<String>) -> Result<Vec<F
 /// canonicalized too, so a final symlink pointing outside the workspace is
 /// rejected instead of followed. Relative paths and paths naming no file are
 /// rejected outright.
-fn resolve_scoped_path(root: &Path, requested: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_scoped_path(root: &Path, requested: &str) -> Result<PathBuf, String> {
     let requested = Path::new(requested);
     if requested.as_os_str().is_empty() {
         return Err("refusing file access: empty path".to_string());
@@ -885,6 +886,11 @@ pub fn diagnostics_cli() -> serde_json::Value {
     diagnostics::collect_cli()
 }
 
+/// The local control API's URL/token for `hivefield --api-info`.
+pub fn api_info_cli() -> serde_json::Value {
+    api::info_cli()
+}
+
 /// Install the process-wide panic hook (see `logging::install_panic_hook`).
 /// Called by `main()` before the Tauri app boots so panics during startup are
 /// recorded too, not just panics after the logger plugin is initialized.
@@ -932,6 +938,8 @@ pub fn run() {
                     log::warn!("failed to set the main window title: {e}");
                 }
             }
+            // Local-only (127.0.0.1) HTTP control API for AI coding agents.
+            api::start(app.handle().clone());
             Ok(())
         })
         .manage(PtyState::<tauri::Wry>::default())
@@ -939,6 +947,7 @@ pub fn run() {
         .manage(git::GitCache::default())
         .manage(launch_state)
         .manage(GitDiffReportState::default())
+        .manage(api::ApiBridge::default())
         .invoke_handler(tauri::generate_handler![
             pty_spawn,
             pty_write,
@@ -979,7 +988,8 @@ pub fn run() {
             notifications::ntfy_send,
             updater::updater_check,
             updater::updater_install,
-            diagnostics
+            diagnostics,
+            api::api_respond
         ])
         // A minimal File menu exposing "Open Directory…" and "New Window"
         // (plus the standard app menu on macOS). The menu items ask the
