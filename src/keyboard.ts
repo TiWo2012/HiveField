@@ -21,6 +21,7 @@ import {
   cycleTab,
   movePaneFocus,
   toggleFullscreen,
+  togglePaneMaximize,
 } from "./sessions";
 import { FONT_SIZE_MAX, FONT_SIZE_MIN, getSettings, updateSettings } from "./settings";
 import { toggleSettings } from "./settings-ui";
@@ -174,6 +175,15 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         cycleTab(-1);
+        return;
+      }
+      // Maximize the active pane (Ctrl+Shift+M): same dockview group
+      // maximize as fullscreen, but exposed as its own action/keybind so the
+      // pane-zoom shortcut is available alongside Ctrl+F.
+      if (matchesKeybind(kb.maximizePane, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePaneMaximize();
         return;
       }
       // Fullscreen the active split/tab (Ctrl+F): maximize its group so it

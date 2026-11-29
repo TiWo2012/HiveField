@@ -26,6 +26,7 @@ export type KeybindAction =
   | "focusRight"
   | "nextTab"
   | "previousTab"
+  | "maximizePane"
   | "fullscreen"
   | "zoomIn"
   | "zoomOut"
@@ -72,6 +73,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "focusRight", label: "Focus pane right", group: "Pane focus", default: "Ctrl+L" },
   { id: "nextTab", label: "Next tab", group: "Tabs", default: "Ctrl+Tab" },
   { id: "previousTab", label: "Previous tab", group: "Tabs", default: "Ctrl+Shift+Tab" },
+  {
+    id: "maximizePane",
+    label: "Maximize active pane",
+    group: "Pane focus",
+    default: "Ctrl+Shift+M",
+  },
   { id: "fullscreen", label: "Fullscreen active pane", group: "Tabs", default: "Ctrl+F" },
   { id: "zoomIn", label: "Increase font size", group: "Font", default: "Ctrl+=" },
   { id: "zoomOut", label: "Decrease font size", group: "Font", default: "Ctrl+-" },

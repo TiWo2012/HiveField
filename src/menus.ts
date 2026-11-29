@@ -10,7 +10,13 @@ import { copyText, readClipboardText } from "./clipboard";
 import { type ContextMenuItem, showContextMenu } from "./context-menu";
 import { sessionModes } from "./modes";
 import { openSearch } from "./search";
-import { addPanelWithMode, isFullscreen, toggleFullscreen } from "./sessions";
+import {
+  addPanelWithMode,
+  isFullscreen,
+  isPaneMaximized,
+  toggleFullscreen,
+  togglePaneMaximize,
+} from "./sessions";
 import { getSettings } from "./settings";
 import { getApi, panelToSession, sessions } from "./state";
 import { panelForTabElement, renamePanel } from "./titles";
@@ -150,6 +156,12 @@ function buildPaneContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       run: () => openSearch(),
     },
     {
+      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      icon: "⛶",
+      shortcut: getSettings().keybinds.maximizePane,
+      run: () => togglePaneMaximize(),
+    },
+    {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",
       icon: "⛶",
       shortcut: getSettings().keybinds.fullscreen,
@@ -177,6 +189,12 @@ function buildTabContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
   return [
     { label: "New split", icon: "▣", submenu: newSplitMenuItems(panel) },
     { separator: true },
+    {
+      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      icon: "⛶",
+      shortcut: getSettings().keybinds.maximizePane,
+      run: () => togglePaneMaximize(),
+    },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",
       icon: "⛶",

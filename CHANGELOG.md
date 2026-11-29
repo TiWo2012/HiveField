@@ -11,6 +11,8 @@ is part of the release tag rather than the app version.
 
 ### Added
 
+- Pane maximize/zoom (`Ctrl+Shift+M`) to toggle the active pane full-size,
+  also available in the pane/tab context menus and the command palette.
 - Open Directory (`Ctrl+Shift+O` and **File → Open Directory…**) to start a
   session in a chosen folder.
 - Cross-platform CI: tests on Linux, macOS, and Windows, with release

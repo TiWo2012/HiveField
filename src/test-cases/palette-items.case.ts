@@ -39,9 +39,11 @@ mock.module("../sessions", () => ({
   addPanelWithMode: () => {},
   cycleTab: () => {},
   isFullscreen: () => false,
+  isPaneMaximized: () => false,
   movePaneFocus: () => {},
   shortLabel: (value: string) => value,
   toggleFullscreen: () => {},
+  togglePaneMaximize: () => {},
 }));
 mock.module("../settings", () => ({
   getSettings: () => ({

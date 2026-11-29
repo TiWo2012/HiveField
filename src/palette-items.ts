@@ -18,9 +18,11 @@ import {
   addPanelWithMode,
   cycleTab,
   isFullscreen,
+  isPaneMaximized,
   movePaneFocus,
   shortLabel,
   toggleFullscreen,
+  togglePaneMaximize,
 } from "./sessions";
 import { getSettings } from "./settings";
 import { openSettings, toggleSettings } from "./settings-ui";
@@ -155,6 +157,12 @@ export function buildPaletteItems(): PaletteItem[] {
         const panel = getApi().activePanel;
         if (panel) void renamePanel(panel);
       },
+    },
+    {
+      label: isPaneMaximized() ? "Restore pane size" : "Maximize active pane",
+      detail: kb().maximizePane,
+      icon: "⛶",
+      run: () => togglePaneMaximize(),
     },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen active pane",

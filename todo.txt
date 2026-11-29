@@ -35,3 +35,4 @@ x 2026-11-28 2026-11-28 add startup update check with a prominent update prompt
 x 2026-11-28 2026-11-28 add dev-build indicator to the window title bar
 x 2026-11-29 2026-11-29 add a palette entry for broadcasting
 x 2026-11-29 2026-11-29 add full-blown regex search to the Ctrl+Shift+F search bar (Alt+R / Alt+W)
+x 2026-11-29 2026-11-29 add pane maximize/zoom back (Ctrl+Shift+M)

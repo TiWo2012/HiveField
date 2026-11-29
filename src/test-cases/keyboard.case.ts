@@ -36,6 +36,7 @@ const calls = {
   cycleTab: [] as number[],
   movePaneFocus: [] as string[],
   toggleFullscreen: 0,
+  togglePaneMaximize: 0,
   switchToWorkspace: [] as number[],
   renamePanel: [] as string[],
   readText: 0,
@@ -75,6 +76,7 @@ mock.module("../sessions", () => ({
     return moveResult;
   },
   toggleFullscreen: () => calls.toggleFullscreen++,
+  togglePaneMaximize: () => calls.togglePaneMaximize++,
 }));
 mock.module("../broadcast", () => ({
   toggleBroadcast: () => calls.toggleBroadcast++,
@@ -144,6 +146,7 @@ beforeEach(async () => {
   calls.cycleTab = [];
   calls.movePaneFocus = [];
   calls.toggleFullscreen = 0;
+  calls.togglePaneMaximize = 0;
   calls.switchToWorkspace = [];
   calls.renamePanel = [];
   calls.readText = 0;
@@ -246,6 +249,12 @@ describe("capture-phase navigation", () => {
   test("Ctrl+F toggles fullscreen", () => {
     press("F", { ctrlKey: true });
     expect(calls.toggleFullscreen).toBe(1);
+  });
+
+  test("Ctrl+Shift+M toggles maximize on the active pane", () => {
+    const event = press("M", { ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(calls.togglePaneMaximize).toBe(1);
   });
 
   test("focus keys only intercept when an adjacent pane exists", () => {
