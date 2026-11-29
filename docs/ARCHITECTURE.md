@@ -59,6 +59,7 @@ launch directory or on app-wide state.
 | JS → Rust   | `settings_get`                      | () → the stored `settings.json` as JSON (an empty object when none exists yet) |
 | JS → Rust   | `settings_set`                      | `{ settings }` — persist the full settings object |
 | JS → Rust   | `workspace_cwd`                     | () → canonicalized launch directory of the *invoking window* — keys the window's workspace persistence |
+| JS → Rust   | `window_set_cwd`                    | `{ cwd }` → canonical path; re-scopes the invoking window to another project (Open Directory / splash recent projects) so sessions, worktrees, git and workspace docs follow it |
 | JS → Rust   | `window_new`                        | `{ cwd? }` — open a new app window scoped to `cwd` (default: process cwd) → returns the new window's label |
 | JS → Rust   | `workspace_get`                     | `{ cwd }` → saved dockview layout (JSON) or `null` |
 | JS → Rust   | `workspace_set`                     | `{ cwd, layout }` — persist the dockview layout (`null` clears it) |

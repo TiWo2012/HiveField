@@ -32,12 +32,17 @@ import { setupKeyboard } from "./keyboard";
 import { registerGlobalListeners } from "./listeners";
 import { setupContextMenu } from "./menus";
 import { customs, defaultMode, sessionModes } from "./modes";
-import { openDirectory } from "./open-directory";
+import { openDirectory, openDirectoryAt } from "./open-directory";
 import { initPalette } from "./palette";
 import { buildPaletteItems } from "./palette-items";
 import { initRightSidebar } from "./right-sidebar";
 import { initSearch, isSearchOpen, rerunSearch } from "./search";
-import { activeSessionEntry, addPanelWithMode, createTerminalComponent } from "./sessions";
+import {
+  activeSessionEntry,
+  addPanelWithMode,
+  createTerminalComponent,
+  removeSessionWorktree,
+} from "./sessions";
 import { getSettings, loadSettings, subscribe } from "./settings";
 import {
   buildSidebar,
@@ -243,12 +248,7 @@ async function init() {
       } else {
         invoke("pty_kill", { sessionId }).catch(() => {});
         // Auto-created throwaway worktrees are torn down with the session.
-        if (entry.worktreePath) {
-          invoke("git_worktree_remove", {
-            path: entry.worktreePath,
-            force: true,
-          }).catch((err) => console.error("failed to remove session worktree", err));
-        }
+        removeSessionWorktree(entry);
         entry.terminal.dispose();
         sessions.delete(sessionId);
         discardSession(sessionId);
@@ -381,10 +381,9 @@ async function init() {
       } else {
         const isDir = await invoke<boolean>("dir_exists", { path: dropPath }).catch(() => false);
         if (isDir) {
-          // Nothing saved here: open the dropped folder as the session's dir.
-          // The default agent when configured, else a plain shell.
-          addPanelWithMode(defaultMode() ?? RAW_MODE, undefined, dropPath);
-          void invoke("project_touch", { cwd: dropPath }).catch(() => {});
+          // Nothing saved here: the dropped folder becomes this window's
+          // project, exactly like launching hiveField inside it.
+          await openDirectoryAt(dropPath);
         } else {
           addPanelWithMode(defaultMode() ?? RAW_MODE);
           writeIntoActiveSession(shellQuote(dropPath));
@@ -418,10 +417,10 @@ async function init() {
       quickAgents: sessionModes().slice(0, 4),
       onContinue: () => void continueFromSplash(),
       onOpenProject: (path) => {
-        // Open the configured default agent in the chosen directory and mark
-        // it recent; with no default configured, open a plain shell there.
-        addPanelWithMode(defaultMode() ?? RAW_MODE, undefined, path);
-        void invoke("project_touch", { cwd: path }).catch(() => {});
+        // Switch this window to the chosen project: its saved workspace is
+        // restored (or the default agent starts there), and every later pane
+        // and worktree belongs to that directory.
+        void openDirectoryAt(path);
       },
       onNewSession: (mode) => addPanelWithMode(mode),
       onSkip: () => {

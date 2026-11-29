@@ -64,11 +64,13 @@ import {
   setBaseTitle,
 } from "./titles";
 import { setupTodoTxtPanel } from "./todotxt";
+import { getWorkspaceCwd } from "./workspace";
 
 /** Result of the `git_worktree_auto_create` IPC command. */
 interface AutoWorktree {
   path: string;
   branch: string;
+  repo: string;
 }
 
 /** Random-ish codename used to label a fresh opencode session's worktree. */
@@ -142,7 +144,7 @@ async function resolveWorktree(
   mode: Mode,
   cwd: string | undefined,
   name: string | undefined,
-): Promise<{ cwd?: string; name?: string; created: boolean }> {
+): Promise<{ cwd?: string; name?: string; created: boolean; repo?: string }> {
   if (!isAgentModeAll(mode, customs())) return { cwd, created: false };
   // Agents that opt out of worktrees (the Editor) run in the launch dir:
   // an editor edits real files, and a throwaway checkout would swallow them.
@@ -164,8 +166,11 @@ async function resolveWorktree(
     const created = await invoke<AutoWorktree>("git_worktree_auto_create", {
       name: sessionName,
       baseDir,
+      // Create the worktree in the project this window is scoped to, even if
+      // a project switch is still settling in the backend.
+      ...(getWorkspaceCwd() ? { cwd: getWorkspaceCwd() } : {}),
     });
-    return { cwd: created.path, name: sessionName, created: true };
+    return { cwd: created.path, name: sessionName, created: true, repo: created.repo };
   } catch {
     // Not inside a git repo (or git unavailable): run in the launch dir.
     return { cwd: undefined, name: undefined, created: false };
@@ -576,6 +581,7 @@ export function createTerminalComponent(): IContentRenderer {
             cwd: resolved.cwd,
             // Only auto-created throwaway worktrees are force-deleted on close.
             ...(resolved.created ? { worktreePath: resolved.cwd } : {}),
+            ...(resolved.repo ? { repoCwd: resolved.repo } : {}),
           };
           sessions.set(id, entry);
           panelToSession.set(panelApi.id, id);
@@ -798,6 +804,21 @@ export function openSessionAtPoint(
 }
 
 /**
+ * Force-delete the throwaway worktree an auto-created agent session owns
+ * (no-op for raw shells, the Editor, and sessions restored into an existing
+ * checkout). Runs git in the repo the worktree came from, so closing a session
+ * still cleans up after the window has switched to another project.
+ */
+export function removeSessionWorktree(entry: SessionEntry): void {
+  if (!entry.worktreePath) return;
+  invoke("git_worktree_remove", {
+    path: entry.worktreePath,
+    force: true,
+    ...(entry.repoCwd ? { cwd: entry.repoCwd } : {}),
+  }).catch((err) => console.error("failed to remove session worktree", err));
+}
+
+/**
  * Kill a session parked in the background (sidebar ✕): the shell dies, the
  * terminal is disposed, and the parked record is dropped. The workspace's
  * saved layout still lists the panel, so restoring it spawns a fresh session.
@@ -807,12 +828,7 @@ export function killParkedSession(sessionId: number): void {
   if (entry) {
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
-    if (entry.worktreePath) {
-      invoke("git_worktree_remove", {
-        path: entry.worktreePath,
-        force: true,
-      }).catch((err) => console.error("failed to remove session worktree", err));
-    }
+    removeSessionWorktree(entry);
     entry.terminal.dispose();
   }
   const parked = parkedSessions.get(sessionId);

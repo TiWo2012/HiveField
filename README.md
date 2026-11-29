@@ -25,9 +25,10 @@ It opens in that directory and remembers your layout per project — the next
 time you launch from `my-project`, your tabs and splits are restored.
 
 To open another project in the current window, press `Ctrl+Shift+O` or use
-**File → Open Directory…** — pick a folder and a session starts there. To open
-a new window for a different project, press `Ctrl+Shift+N` or use
-**File → New Window**.
+**File → Open Directory…** — pick a folder and the window switches to that
+project (its saved layout is restored, new panes spawn there, and agent
+sessions get worktrees in that repo). To open a new window for a different
+project, press `Ctrl+Shift+N` or use **File → New Window**.
 
 ---
 

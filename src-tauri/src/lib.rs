@@ -271,6 +271,32 @@ fn workspace_cwd(window: tauri::WebviewWindow) -> Result<String, String> {
     window_cwd(&window)
 }
 
+/// IPC command: re-scope the invoking window to another project directory.
+///
+/// This is what "Open Directory…" and the splash's recent-projects list use:
+/// the chosen folder becomes the window's launch directory, so every session
+/// started afterwards spawns there, agent worktrees are created in *that*
+/// repo, the git sidebar follows it, and the workspace document is keyed by
+/// it — exactly as if hiveField had been launched from a terminal in that
+/// folder. The path is canonicalized (matching what `workspace_cwd` returns
+/// for the main window) and must exist as a directory. Returns the canonical
+/// path; the frontend reloads that directory's saved workspace.
+#[tauri::command]
+fn window_set_cwd(window: tauri::WebviewWindow, cwd: String) -> Result<String, String> {
+    if cwd.trim().is_empty() {
+        return Err("directory must not be empty".to_string());
+    }
+    let path = PathBuf::from(&cwd);
+    if !path.is_dir() {
+        return Err(format!("not a directory: {cwd}"));
+    }
+    let canonical = path.canonicalize().unwrap_or(path);
+    window
+        .state::<windows::WindowState>()
+        .register(window.label(), canonical.clone());
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
 /// IPC command: read the stored layout for a launch directory (`cwd`), or
 /// `null` when none has been saved.
 #[tauri::command]
@@ -408,17 +434,24 @@ async fn git_worktree_create(
 }
 
 /// IPC command: remove the worktree at `path` from the repo containing the
-/// invoking window's launch directory. Fails (surfacing git's error) when the
-/// worktree has uncommitted or untracked files; pass `force` (default false)
-/// to run `git worktree remove --force`, which also deletes the working tree.
+/// invoking window's launch directory, or from `cwd` when given (used by a
+/// session whose worktree belongs to the project it was created in, even
+/// after the window switched to another project). Fails (surfacing git's
+/// error) when the worktree has uncommitted or untracked files; pass `force`
+/// (default false) to run `git worktree remove --force`, which also deletes
+/// the working tree.
 #[tauri::command]
 async fn git_worktree_remove(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     path: String,
     force: Option<bool>,
+    cwd: Option<String>,
 ) -> Result<(), String> {
-    let dir = window_cwd(&window).map(std::path::PathBuf::from)?;
+    let dir = match cwd {
+        Some(c) if !c.trim().is_empty() => PathBuf::from(c),
+        _ => window_cwd(&window).map(std::path::PathBuf::from)?,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let removed = git::remove(&dir, &path, force.unwrap_or(false));
         app.state::<git::GitCache>().invalidate(&dir);
@@ -431,15 +464,21 @@ async fn git_worktree_remove(
 /// IPC command: auto-create a throwaway worktree for a session. `name` is
 /// sanitized into a branch (with a timestamp suffix so repeats don't collide)
 /// and checked out under `base_dir` (the global "worktree base dir" setting,
-/// defaults to `/tmp`). Returns the new checkout's path and branch.
+/// defaults to `/tmp`). The repo is the one containing the invoking window's
+/// launch directory, or `cwd` when given. Returns the new checkout's path,
+/// branch, and the repo root it belongs to.
 #[tauri::command]
 async fn git_worktree_auto_create(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     name: String,
     base_dir: String,
+    cwd: Option<String>,
 ) -> Result<git::AutoWorktree, String> {
-    let dir = window_cwd(&window).map(std::path::PathBuf::from)?;
+    let dir = match cwd {
+        Some(c) if !c.trim().is_empty() => PathBuf::from(c),
+        _ => window_cwd(&window).map(std::path::PathBuf::from)?,
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let created = git::auto_create(&dir, &name, &base_dir);
         app.state::<git::GitCache>().invalidate(&dir);
@@ -948,6 +987,7 @@ pub fn run() {
             settings_get,
             settings_set,
             workspace_cwd,
+            window_set_cwd,
             workspace_get,
             workspace_set,
             projects_list,
