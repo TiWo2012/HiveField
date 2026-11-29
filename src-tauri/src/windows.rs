@@ -30,7 +30,10 @@ impl Default for WindowState {
 }
 
 impl WindowState {
-    /// Remember the launch directory for a window (idempotent).
+    /// Remember the launch directory for a window (idempotent). Also used when
+    /// a window switches projects at runtime ("Open Directory"): the new path
+    /// replaces the old one, so sessions, git queries and workspace persistence
+    /// all follow the chosen project.
     pub fn register(&self, label: &str, cwd: PathBuf) {
         self.cwds.lock_unpoisoned().insert(label.to_string(), cwd);
     }

@@ -45,6 +45,7 @@ const calls = {
   loadWorkspaces: 0,
   addPanelWithMode: [] as unknown[][],
   openDirectory: 0,
+  openDirectoryAt: [] as string[],
   openNewWindow: 0,
   rerunSearch: 0,
   refreshStatusBar: 0,
@@ -154,6 +155,9 @@ mock.module("../open-directory", () => ({
   openDirectory: async () => {
     calls.openDirectory++;
   },
+  openDirectoryAt: async (path: string) => {
+    calls.openDirectoryAt.push(path);
+  },
 }));
 mock.module("../palette", () => ({
   initPalette: () => {
@@ -179,6 +183,8 @@ mock.module("../sessions", () => ({
     return { id: "new-panel" };
   },
   createTerminalComponent: () => null,
+  reopenLastClosedSession: () => true,
+  removeSessionWorktree: () => {},
 }));
 mock.module("../settings", () => ({
   loadSettings: async () => {
@@ -417,11 +423,12 @@ describe("splash actions", () => {
     expect(calls.addPanelWithMode[0]?.[0]).toBe("opencode");
   });
 
-  test("a dropped folder with no saved workspace opens it as the session dir", async () => {
+  test("a dropped folder with no saved workspace opens it as the project", async () => {
     restoreResult = false;
     (splashOptions!.onDropPath as (path: string) => void)("/tmp/dropped");
     await flush();
-    expect(calls.addPanelWithMode[0]).toEqual(["opencode", undefined, "/tmp/dropped"]);
+    expect(calls.openDirectoryAt).toEqual(["/tmp/dropped"]);
+    expect(calls.addPanelWithMode).toEqual([]);
   });
 
   test("quick-start, new-session and skip actions dispatch", async () => {
@@ -430,7 +437,7 @@ describe("splash actions", () => {
     (splashOptions!.onSkip as () => void)();
     expect(calls.addPanelWithMode).toHaveLength(2);
     (splashOptions!.onOpenProject as (path: string) => void)("/tmp/project");
-    expect(calls.addPanelWithMode.at(-1)?.[2]).toBe("/tmp/project");
+    expect(calls.openDirectoryAt).toEqual(["/tmp/project"]);
     (splashOptions!.onForgetProject as (path: string) => void)("/tmp/project");
   });
 });

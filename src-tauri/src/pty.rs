@@ -5,10 +5,12 @@
 //! 1. Spawning a real shell (e.g. `$SHELL`, `bash`, `pwsh`) inside a
 //!    pseudo-terminal using the `portable-pty` crate.
 //! 2. Reading the shell's output and forwarding it to the frontend as
-//!    `pty://output` events carrying UTF-8 strings. Reads are coalesced into
-//!    short batches before emission: each event evaluates a JS snippet in the
-//!    webview, so one event per read saturated the UI when several terminals
-//!    were flooding output at once (see [`OutputSink`]).
+//!    `pty://output` events carrying UTF-8 strings. All sessions feed one
+//!    [`OutputHub`], which emits at most one event per window per animation
+//!    frame and applies backpressure: output is held back until the frontend
+//!    confirms (acks) that xterm parsed what was already sent. Without the
+//!    frame cap a flooding shell produced thousands of JS evaluations per
+//!    second, and the cost multiplied with every open pane.
 //! 3. Writing user input received from the frontend into the PTY.
 //! 4. Resizing the PTY when the xterm.js viewport changes.
 //! 5. Emitting a `pty://exit` event (with the exit code) when the shell dies.
@@ -16,13 +18,16 @@
 //! # IPC contract (must match the frontend exactly)
 //!
 //! * Events emitted to the frontend:
-//!   - `pty://output` payload: `{ sessionId: u64, data: String }`
+//!   - `pty://output` payload: `{ outputs: [{ sessionId, data, sent }] }`
+//!     (one frame's worth of output, possibly for several sessions; `sent` is
+//!     the cumulative byte count to ack once the chunk has been parsed)
 //!   - `pty://exit`   payload: `{ sessionId: u64, code: i32 }`
 //! * Commands invoked by the frontend (registered in `lib.rs`):
 //!   - `pty_spawn`  () -> sessionId: u64
 //!   - `pty_write`  (sessionId: u64, data: String)
 //!   - `pty_resize` (sessionId: u64, cols: u16, rows: u16)
 //!   - `pty_kill`   (sessionId: u64)
+//!   - `pty_ack`    (acks: [{ sessionId: u64, sent: u64 }])
 //!
 //! # Unicode
 //!
@@ -37,13 +42,11 @@
 //!   CJK, Nerd Font codepoints, etc.).
 
 use crate::{PtyState, Unpoisoned};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -189,8 +192,8 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     writer: Box<dyn Write + Send>,
-    /// Buffering + emission shared with this session's output emitter thread.
-    sink: Arc<OutputSink<R>>,
+    /// The process-wide output hub this session feeds.
+    hub: Arc<OutputHub<R>>,
 }
 
 impl<R: Runtime> PtySession<R> {
@@ -214,101 +217,277 @@ impl<R: Runtime> PtySession<R> {
     }
 }
 
-/// Per-session output buffering and delivery.
+/// Per-session state in the [`OutputHub`].
+struct SessionOutput {
+    /// The window that owns this session (never broadcast), if known.
+    window_label: Option<String>,
+    /// Bounded transcript shared with the HTTP API.
+    output: Arc<OutputLog>,
+    /// Set once the frontend has contacted the backend for this session (first
+    /// write/resize). Until then, output is buffered so the initial prompt is
+    /// not lost while the webview is still registering its event listeners.
+    ready: bool,
+    /// Decoded output not emitted yet.
+    pending: String,
+    /// Cumulative bytes handed to the frontend for this session.
+    sent: u64,
+    /// Cumulative bytes the frontend has confirmed xterm parsed.
+    acked: u64,
+}
+
+impl SessionOutput {
+    /// Bytes sent to the frontend but not parsed yet.
+    fn outstanding(&self) -> u64 {
+        self.sent.saturating_sub(self.acked)
+    }
+}
+
+/// Process-wide output buffering and delivery for every PTY session.
 ///
-/// The reader thread hands decoded chunks to an emitter thread, which coalesces
-/// them into short batches (see [`OUTPUT_COALESCE_WINDOW`]) before emitting
-/// `pty://output`. Each emitted event compiles and evaluates a JS snippet in
-/// the webview, so emitting one event per 4 KiB read made a busy terminal
-/// flooding output saturate the main thread — and the problem multiplied with
-/// every open terminal. Batching caps the event rate per session no matter how
-/// much text the shell produces.
+/// The reader threads push decoded chunks here; one dispatcher thread emits at
+/// most one `pty://output` event per window per [`OUTPUT_FRAME_INTERVAL`],
+/// carrying the output of every session owned by that window. Each emitted
+/// event evaluates a JS snippet in the webview, so the old one-event-per-read
+/// scheme produced thousands of evaluations per second per flooding shell —
+/// and the cost multiplied with every open pane. A fixed frame cadence keeps
+/// the IPC cost constant no matter how many panes stream at once.
 ///
 /// This is also the *single* output-buffering point in the app until the
 /// frontend is ready. The frontend registers its session entry *before* its
 /// first contact (the first `pty_resize` only fires after the session is
-/// registered), so every `pty://output` event is delivered to a terminal that
-/// already exists — the frontend must never re-buffer output on its side, or
-/// it would re-order/drop it across session handoffs.
-struct OutputSink<R: Runtime> {
+/// registered), so every event is delivered to a terminal that already exists —
+/// the frontend must never re-buffer output on its side, or it would
+/// re-order/drop it across session handoffs.
+///
+/// # Flow control
+///
+/// Delivering output faster than xterm can parse it is what makes the UI lag:
+/// the webview's queue grows without bound and every interaction waits behind
+/// it. The frontend therefore acks each chunk's cumulative byte count once
+/// xterm has parsed it, and [`push`](Self::push) blocks its session's reader
+/// while too much output is unacknowledged. The PTY's kernel buffer then fills
+/// and the shell itself is throttled, so latency stays bounded no matter how
+/// fast a pane produces output.
+pub(crate) struct OutputHub<R: Runtime> {
     app: AppHandle<R>,
-    /// The window that owns this session (never broadcast), if known.
-    window_label: Option<String>,
-    session_id: u64,
-    /// Bounded copy of the session output, shared with `PtySession`.
-    log: Arc<OutputLog>,
-    /// Set once the frontend has contacted the backend for this session (first
-    /// write/resize). Until then, shell output is buffered so the initial
-    /// prompt is not lost while the webview is still registering its event
-    /// listeners.
-    ready: AtomicBool,
-    /// Output buffered before the frontend was ready.
-    buffer: Mutex<Vec<String>>,
-    /// Serializes emission so a concurrent `mark_ready` flush and the emitter
-    /// thread can never deliver batches out of order.
+    state: Mutex<HubState>,
+    /// Notified whenever pending output is drained or acked, waking blocked
+    /// readers.
+    drained: Condvar,
+    /// Serializes draining + emission so a session's final flush (on exit) and
+    /// the frame dispatcher can never deliver batches out of order. Never held
+    /// while a reader waits for backpressure.
     emit_lock: Mutex<()>,
 }
 
-impl<R: Runtime> OutputSink<R> {
-    fn new(
-        app: AppHandle<R>,
-        window_label: Option<String>,
-        session_id: u64,
-        log: Arc<OutputLog>,
-    ) -> Self {
+struct HubState {
+    sessions: HashMap<u64, SessionOutput>,
+}
+
+impl<R: Runtime> OutputHub<R> {
+    fn new(app: AppHandle<R>) -> Self {
         Self {
             app,
-            window_label,
-            session_id,
-            log,
-            ready: AtomicBool::new(false),
-            buffer: Mutex::new(Vec::new()),
+            state: Mutex::new(HubState {
+                sessions: HashMap::new(),
+            }),
+            drained: Condvar::new(),
             emit_lock: Mutex::new(()),
         }
     }
 
-    /// Accept one coalesced output batch: buffer it until the frontend is
-    /// ready, then deliver it (and any earlier buffered batches) in order.
-    fn push(&self, data: String) {
-        // Keep the HTTP API's copy in sync before any buffering/emission, so
-        // an agent reading the log sees the same bytes the terminal will.
-        self.log.append(&data);
-        let drain = {
-            let mut pending = self.buffer.lock_unpoisoned();
-            pending.push(data);
-            if self.ready.load(Ordering::Relaxed) {
-                pending.drain(..).collect::<Vec<_>>()
-            } else {
-                Vec::new()
+    /// Start tracking a freshly spawned session. Output pushed before
+    /// [`mark_ready`](Self::mark_ready) is buffered but not emitted.
+    fn register(&self, session_id: u64, window_label: Option<String>, output: Arc<OutputLog>) {
+        self.state.lock_unpoisoned().sessions.insert(
+            session_id,
+            SessionOutput {
+                window_label,
+                output,
+                ready: false,
+                pending: String::new(),
+                sent: 0,
+                acked: 0,
+            },
+        );
+    }
+
+    /// Accept decoded output for a session, blocking while the frontend is too
+    /// far behind. Dropped silently when the session was already removed.
+    fn push(&self, session_id: u64, data: String) {
+        if data.is_empty() {
+            return;
+        }
+        let mut state = self.state.lock_unpoisoned();
+        loop {
+            match state.sessions.get(&session_id) {
+                None => return,
+                Some(session)
+                    if session.outstanding() <= OUTPUT_HIGH_WATER
+                        && session.pending.len() <= OUTPUT_PENDING_MAX =>
+                {
+                    break;
+                }
+                // The frontend (or the dispatcher) will make room; wait for it.
+                Some(_) => {}
             }
-        };
-        // Emit outside the buffer lock: sending IPC to the webview may block
-        // if the webview is busy. The emit lock still keeps batches ordered.
-        let _emit = self.emit_lock.lock_unpoisoned();
-        for s in drain {
-            emit_output(&self.app, &self.window_label, self.session_id, &s);
+            let (next, timeout) = self
+                .drained
+                .wait_timeout(state, OUTPUT_WAIT_TIMEOUT)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+            // A wedged webview must not stall the shell forever: give up
+            // waiting and let the backlog drain as best it can.
+            if timeout.timed_out() {
+                break;
+            }
+        }
+        if let Some(session) = state.sessions.get_mut(&session_id) {
+            session.pending.push_str(&data);
+            // The HTTP transcript is independent of the frontend's ack state:
+            // it records everything the PTY produced, even while backpressure
+            // holds delivery back.
+            session.output.append(&data);
         }
     }
 
-    /// Mark the frontend as ready (first contact) and flush any output that was
-    /// buffered before the webview finished registering its event listeners.
-    fn mark_ready(&self) {
-        if !self.ready.swap(true, Ordering::Relaxed) {
-            let drained: Vec<String> = self.buffer.lock_unpoisoned().drain(..).collect();
-            let _emit = self.emit_lock.lock_unpoisoned();
-            for s in drained {
-                emit_output(&self.app, &self.window_label, self.session_id, &s);
+    /// Mark a session ready (first frontend contact) so its buffered output is
+    /// emitted on the next frame.
+    fn mark_ready(&self, session_id: u64) {
+        if let Some(session) = self.state.lock_unpoisoned().sessions.get_mut(&session_id) {
+            session.ready = true;
+        }
+    }
+
+    /// Record that the frontend parsed output through cumulative byte `sent`.
+    fn ack(&self, acks: &[OutputAck]) {
+        if acks.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.state.lock_unpoisoned();
+            for ack in acks {
+                if let Some(session) = state.sessions.get_mut(&ack.session_id) {
+                    // Acks can arrive out of order across threads; only move
+                    // the mark forward.
+                    session.acked = session.acked.max(ack.sent);
+                }
             }
         }
+        self.drained.notify_all();
+    }
+
+    /// Emit one frame's worth of output for every ready session, grouped per
+    /// window, then wake any readers waiting for room.
+    fn flush_frame(&self) {
+        let _emit = self.emit_lock.lock_unpoisoned();
+        let groups = {
+            let mut state = self.state.lock_unpoisoned();
+            let mut groups: HashMap<Option<String>, Vec<OutputPayload>> = HashMap::new();
+            for (&session_id, session) in state.sessions.iter_mut() {
+                if !session.ready || session.pending.is_empty() {
+                    continue;
+                }
+                let data = take_batch(&mut session.pending);
+                session.sent += data.len() as u64;
+                groups
+                    .entry(session.window_label.clone())
+                    .or_default()
+                    .push(OutputPayload {
+                        session_id,
+                        data,
+                        sent: session.sent,
+                    });
+            }
+            groups
+        };
+        if groups.is_empty() {
+            return;
+        }
+        for (window_label, outputs) in groups {
+            emit_batch(&self.app, &window_label, outputs);
+        }
+        self.drained.notify_all();
+    }
+
+    /// Emit any output still pending for a finished session, then stop
+    /// tracking it. Called before the `pty://exit` event so the last chunk is
+    /// never lost or delivered after the exit notice.
+    fn close(&self, session_id: u64) {
+        let _emit = self.emit_lock.lock_unpoisoned();
+        let removed = self.state.lock_unpoisoned().sessions.remove(&session_id);
+        if let Some(session) = removed {
+            if session.ready && !session.pending.is_empty() {
+                emit_batch(
+                    &self.app,
+                    &session.window_label,
+                    vec![OutputPayload {
+                        session_id,
+                        data: session.pending,
+                        sent: session.sent,
+                    }],
+                );
+            }
+        }
+        self.drained.notify_all();
+    }
+
+    /// Forget a session immediately (killed via `pty_kill`), dropping buffered
+    /// output that belongs to a terminal the user already closed.
+    fn remove(&self, session_id: u64) {
+        self.state.lock_unpoisoned().sessions.remove(&session_id);
+        self.drained.notify_all();
     }
 }
 
-/// Payload for the `pty://output` event emitted to the frontend.
+/// Take at most [`OUTPUT_FRAME_MAX_BYTES`] off the front of `pending`, cutting
+/// only on a UTF-8 character boundary so a multi-byte character is never split
+/// across events.
+fn take_batch(pending: &mut String) -> String {
+    if pending.len() <= OUTPUT_FRAME_MAX_BYTES {
+        return std::mem::take(pending);
+    }
+    let cut = floor_char_boundary(pending, OUTPUT_FRAME_MAX_BYTES);
+    let tail = pending.split_off(cut);
+    std::mem::replace(pending, tail)
+}
+
+/// The largest index `<= index` that is a UTF-8 character boundary of `s`.
+fn floor_char_boundary(s: &str, index: usize) -> usize {
+    if index >= s.len() {
+        return s.len();
+    }
+    let mut i = index;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// One chunk of session output inside a [`OutputBatch`].
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputPayload {
     session_id: u64,
     data: String,
+    /// Cumulative bytes emitted for this session through this chunk. The
+    /// frontend sends it back in `pty_ack` once xterm has parsed the chunk.
+    sent: u64,
+}
+
+/// Payload for the `pty://output` event: one frame of output for a window.
+#[derive(Clone, serde::Serialize)]
+pub struct OutputBatch {
+    outputs: Vec<OutputPayload>,
+}
+
+/// One session's parse acknowledgement in the `pty_ack` command.
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputAck {
+    pub session_id: u64,
+    /// Cumulative bytes parsed, as carried by the chunk's `sent` field.
+    pub sent: u64,
 }
 
 /// Payload for the `pty://exit` event emitted to the frontend.
@@ -489,13 +668,9 @@ pub fn spawn<R: Runtime>(
 
     // Events go only to the window that spawned the session (never broadcast),
     // so another window's frontend never buffers output it does not own.
+    let hub = output_hub(app);
     let output = Arc::new(OutputLog::new());
-    let sink = Arc::new(OutputSink::new(
-        app.clone(),
-        window_label.clone(),
-        session_id,
-        output.clone(),
-    ));
+    hub.register(session_id, window_label.clone(), output.clone());
     let session = PtySession {
         window_label,
         mode: mode.clone(),
@@ -508,7 +683,7 @@ pub fn spawn<R: Runtime>(
         master,
         child,
         writer,
-        sink: sink.clone(),
+        hub: hub.clone(),
     };
     app.state::<crate::PtyState<R>>()
         .sessions
@@ -517,12 +692,9 @@ pub fn spawn<R: Runtime>(
 
     let reader_app = app.clone();
     std::thread::spawn(move || {
-        // Decode on the reader thread, coalesce + emit on a separate thread so
-        // a slow webview never stalls the PTY drain.
-        let (tx, rx) = mpsc::channel::<String>();
-        let emitter_sink = sink.clone();
-        let emitter = std::thread::spawn(move || run_emitter(rx, emitter_sink));
-
+        // Decode on the reader thread; the shared hub coalesces and emits so a
+        // slow webview never stalls the PTY drain. `push` applies backpressure
+        // by blocking this thread while the frontend is too far behind.
         let mut decoder = Utf8StreamDecoder::new();
         let mut buf = [0u8; READ_BUF_SIZE];
         loop {
@@ -530,19 +702,17 @@ pub fn spawn<R: Runtime>(
                 Ok(0) => break,
                 Ok(n) => {
                     let data = decoder.push(&buf[..n]);
-                    if !data.is_empty() && tx.send(data).is_err() {
-                        // The emitter thread is gone; no point continuing.
-                        break;
+                    if !data.is_empty() {
+                        hub.push(session_id, data);
                     }
                 }
                 Err(_) => break,
             }
         }
 
-        // Closing the channel lets the emitter flush its last batch, and
-        // joining guarantees the output is delivered before `pty://exit`.
-        drop(tx);
-        let _ = emitter.join();
+        // Flush the last chunk before `pty://exit` so it can never arrive
+        // after the exit notice.
+        hub.close(session_id);
 
         let session = reader_app
             .state::<crate::PtyState<R>>()
@@ -557,19 +727,13 @@ pub fn spawn<R: Runtime>(
                     .ok()
                     .map(|status| status.exit_code())
                     .unwrap_or(0) as i32;
+                let payload = ExitPayload { session_id, code };
                 match &session.window_label {
                     Some(label) => {
-                        let _ = session.sink.app.emit_to(
-                            label,
-                            "pty://exit",
-                            ExitPayload { session_id, code },
-                        );
+                        let _ = reader_app.emit_to(label, "pty://exit", payload);
                     }
                     None => {
-                        let _ = session
-                            .sink
-                            .app
-                            .emit("pty://exit", ExitPayload { session_id, code });
+                        let _ = reader_app.emit("pty://exit", payload);
                     }
                 }
             }
@@ -606,50 +770,58 @@ const INITIAL_PTY_ROWS: u16 = 30;
 const INITIAL_PTY_COLS: u16 = 120;
 
 /// Size of each raw read from the PTY master. A larger buffer means fewer
-/// read syscalls and fewer channel sends for a flooding shell; it does not add
-/// latency, because `read` returns as soon as any data is available.
+/// read syscalls for a flooding shell; it does not add latency, because `read`
+/// returns as soon as any data is available.
 const READ_BUF_SIZE: usize = 64 * 1024;
 
-/// How long the emitter collects output before sending a batch. Roughly one
-/// frame at 144 Hz: low enough to feel instant, high enough to collapse a
-/// burst of PTY reads into a single `pty://output` event.
-const OUTPUT_COALESCE_WINDOW: Duration = Duration::from_millis(6);
+/// How often the shared output hub flushes. Roughly one frame at 120 Hz: low
+/// enough to feel instant, and it caps the IPC event rate at one per window
+/// per frame no matter how many panes are streaming.
+const OUTPUT_FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
-/// Upper bound on a single coalesced batch. Caps the JS payload size and the
-/// time output is held back when a shell produces data faster than the
-/// coalescing window can absorb it.
-const OUTPUT_COALESCE_MAX_BYTES: usize = 64 * 1024;
+/// Upper bound on the output one session contributes to a single frame. Leftover
+/// data waits for the next frame; this keeps one flooding pane from building
+/// an unbounded JS payload.
+const OUTPUT_FRAME_MAX_BYTES: usize = 128 * 1024;
+
+/// Unacknowledged output (bytes sent to the frontend but not yet parsed by
+/// xterm) above which a session's reader blocks. Bounds how far the terminal
+/// can fall behind, keeping input latency flat.
+const OUTPUT_HIGH_WATER: u64 = 1024 * 1024;
+
+/// Buffered-but-unemitted output above which a session's reader blocks. Keeps
+/// a shell that produces faster than the frame cadence from growing memory
+/// without bound.
+const OUTPUT_PENDING_MAX: usize = 1024 * 1024;
+
+/// Longest a reader waits for room before proceeding anyway. A wedged (or
+/// fully throttled, e.g. minimized) webview must slow the shell down rather
+/// than deadlock it: this bounds the wait while still letting a background
+/// window's acks — which may arrive only once a second — make progress.
+const OUTPUT_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// How long after spawn the agent auto-run command is typed into the shell.
 const AUTORUN_DELAY_MS: u64 = 500;
 
-/// Receive decoded output chunks and emit them in coalesced batches until the
-/// reader closes the channel.
-fn run_emitter<R: Runtime>(rx: Receiver<String>, sink: Arc<OutputSink<R>>) {
-    while let Ok(first) = rx.recv() {
-        sink.push(coalesce(&rx, first));
+/// Get (creating on first use) the app-wide output hub, starting its dispatcher
+/// thread. All windows share one hub; events are still routed per window.
+fn output_hub<R: Runtime>(app: &AppHandle<R>) -> Arc<OutputHub<R>> {
+    let state = app.state::<crate::PtyState<R>>();
+    let mut slot = state.hub.lock_unpoisoned();
+    if let Some(hub) = slot.as_ref() {
+        return hub.clone();
     }
-}
-
-/// Join `first` with any chunks that arrive within [`OUTPUT_COALESCE_WINDOW`]
-/// (or until [`OUTPUT_COALESCE_MAX_BYTES`] is reached).
-fn coalesce(rx: &Receiver<String>, mut batch: String) -> String {
-    let deadline = Instant::now() + OUTPUT_COALESCE_WINDOW;
-    while batch.len() < OUTPUT_COALESCE_MAX_BYTES {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match rx.recv_timeout(deadline - now) {
-            Ok(next) => batch.push_str(&next),
-            // Window elapsed with nothing more queued.
-            Err(RecvTimeoutError::Timeout) => break,
-            // The reader is done; flush what we have and let the caller's
-            // next `recv` observe the disconnect.
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    batch
+    let hub = Arc::new(OutputHub::new(app.clone()));
+    let dispatcher = hub.clone();
+    std::thread::Builder::new()
+        .name("pty-output-hub".into())
+        .spawn(move || loop {
+            std::thread::sleep(OUTPUT_FRAME_INTERVAL);
+            dispatcher.flush_frame();
+        })
+        .expect("failed to spawn the PTY output dispatcher thread");
+    *slot = Some(hub.clone());
+    hub
 }
 
 /// Map a session mode to the command auto-run in its shell.
@@ -754,7 +926,7 @@ pub fn write<R: Runtime>(state: &PtyState<R>, session_id: u64, data: &str) -> io
     })?;
     session.writer.write_all(data.as_bytes())?;
     session.writer.flush()?;
-    session.sink.mark_ready();
+    session.hub.mark_ready(session_id);
     Ok(())
 }
 
@@ -781,22 +953,18 @@ pub fn resize<R: Runtime>(
             pixel_height: 0,
         })
         .map_err(io::Error::other)?;
-    session.sink.mark_ready();
+    session.hub.mark_ready(session_id);
     Ok(())
 }
 
-/// Emit a session's output chunk to the window that owns it (falling back to
-/// a broadcast for sessions without an owner, i.e. pre-multi-window sessions).
-fn emit_output<R: Runtime>(
+/// Emit one frame of output to the window that owns it (falling back to a
+/// broadcast for sessions without an owner, i.e. pre-multi-window sessions).
+fn emit_batch<R: Runtime>(
     app: &AppHandle<R>,
     window_label: &Option<String>,
-    session_id: u64,
-    data: &str,
+    outputs: Vec<OutputPayload>,
 ) {
-    let payload = OutputPayload {
-        session_id,
-        data: data.to_string(),
-    };
+    let payload = OutputBatch { outputs };
     match window_label {
         Some(label) => {
             let _ = app.emit_to(label, "pty://output", payload);
@@ -807,9 +975,24 @@ fn emit_output<R: Runtime>(
     }
 }
 
+/// Record the frontend's parse acknowledgements (see [`OutputAck`]), releasing
+/// throttled readers.
+pub fn ack<R: Runtime>(state: &PtyState<R>, acks: &[OutputAck]) {
+    let hub = state.hub.lock_unpoisoned().clone();
+    if let Some(hub) = hub {
+        hub.ack(acks);
+    }
+}
+
 /// Kill the session's shell process and remove the session. Idempotent: a
 /// session that is already gone (or was never created) is not an error.
 pub fn kill<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<()> {
+    // Drop buffered output first: the user closed the pane, so nothing queued
+    // for it should still be delivered.
+    let hub = state.hub.lock_unpoisoned().clone();
+    if let Some(hub) = hub {
+        hub.remove(session_id);
+    }
     let mut guard = state.sessions.lock_unpoisoned();
     if let Some(mut session) = guard.remove(&session_id) {
         let _ = session.child.kill();
@@ -1184,36 +1367,198 @@ mod tests {
         assert_eq!(decode_bytewise(fam.as_bytes()), fam);
     }
 
-    // ---- output coalescing ----
+    // ---- output frame batching ----
 
     #[test]
-    fn coalesce_joins_queued_chunks_in_order() {
-        let (tx, rx) = mpsc::channel::<String>();
-        for chunk in ["one", "-", "two"] {
-            tx.send(chunk.into()).unwrap();
+    fn take_batch_takes_everything_below_the_cap() {
+        let mut pending = "hello".to_string();
+        assert_eq!(take_batch(&mut pending), "hello");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn take_batch_leaves_the_remainder_for_the_next_frame() {
+        let mut pending = "x".repeat(OUTPUT_FRAME_MAX_BYTES + 5);
+        let batch = take_batch(&mut pending);
+        assert_eq!(batch.len(), OUTPUT_FRAME_MAX_BYTES);
+        assert_eq!(pending.len(), 5);
+    }
+
+    #[test]
+    fn take_batch_never_splits_a_multibyte_character() {
+        // Fill up to just before the cap with ASCII, then an emoji that would
+        // straddle the cut. The batch must back off to the character boundary.
+        let mut pending = "a".repeat(OUTPUT_FRAME_MAX_BYTES - 1);
+        pending.push('😀'); // 4 bytes
+        pending.push('b');
+
+        let batch = take_batch(&mut pending);
+        assert_eq!(batch.len(), OUTPUT_FRAME_MAX_BYTES - 1);
+        assert!(batch.chars().all(|c| c == 'a'));
+        assert_eq!(pending, "😀b");
+        assert_eq!(
+            batch + &pending,
+            format!("{}😀b", "a".repeat(OUTPUT_FRAME_MAX_BYTES - 1))
+        );
+    }
+
+    #[test]
+    fn floor_char_boundary_snaps_back_to_a_boundary() {
+        let s = "aé"; // 'a' = 1 byte, 'é' = 2 bytes
+        assert_eq!(floor_char_boundary(s, 0), 0);
+        assert_eq!(floor_char_boundary(s, 1), 1);
+        // Byte 2 is inside 'é', so it snaps back to its start.
+        assert_eq!(floor_char_boundary(s, 2), 1);
+        assert_eq!(floor_char_boundary(s, 3), 3);
+        assert_eq!(floor_char_boundary(s, 99), 3);
+    }
+
+    // ---- output hub (frame batching + flow control) ----
+
+    /// Build a hub over a mock app and record every `pty://output` payload.
+    fn mock_hub() -> (
+        Arc<OutputHub<MockRuntime>>,
+        Arc<Mutex<Vec<serde_json::Value>>>,
+    ) {
+        use tauri::Listener;
+
+        let app = tauri::test::mock_app();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        app.listen("pty://output", move |event| {
+            let payload: serde_json::Value =
+                serde_json::from_str(event.payload()).expect("valid output payload");
+            sink.lock().unwrap().push(payload);
+        });
+        (Arc::new(OutputHub::new(app.handle().clone())), events)
+    }
+
+    #[test]
+    fn hub_buffers_until_ready_then_emits_one_batch() {
+        let (hub, events) = mock_hub();
+        hub.register(1, None, Arc::new(OutputLog::new()));
+        hub.push(1, "hello".into());
+        hub.flush_frame();
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "output must stay buffered until the frontend is ready"
+        );
+
+        hub.mark_ready(1);
+        hub.flush_frame();
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1, "one event per frame");
+        let output = &events[0]["outputs"][0];
+        assert_eq!(output["sessionId"], 1);
+        assert_eq!(output["data"], "hello");
+        assert_eq!(output["sent"], 5);
+    }
+
+    #[test]
+    fn hub_batches_every_streaming_session_into_one_event() {
+        let (hub, events) = mock_hub();
+        for id in [1, 2, 3] {
+            hub.register(id, None, Arc::new(OutputLog::new()));
+            hub.mark_ready(id);
+            hub.push(id, format!("pane-{id}"));
+            hub.push(id, "!".into());
         }
-        let first = rx.recv().unwrap();
-        assert_eq!(coalesce(&rx, first), "one-two");
+        hub.flush_frame();
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1, "all panes share one frame event");
+        let outputs = events[0]["outputs"].as_array().unwrap();
+        assert_eq!(outputs.len(), 3);
+        // Per-session order is preserved and the cumulative `sent` counts both
+        // chunks.
+        let mut data: Vec<(u64, String, u64)> = outputs
+            .iter()
+            .map(|o| {
+                (
+                    o["sessionId"].as_u64().unwrap(),
+                    o["data"].as_str().unwrap().to_string(),
+                    o["sent"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        data.sort();
+        assert_eq!(
+            data,
+            vec![
+                (1, "pane-1!".to_string(), 7),
+                (2, "pane-2!".to_string(), 7),
+                (3, "pane-3!".to_string(), 7),
+            ]
+        );
     }
 
     #[test]
-    fn coalesce_stops_at_the_max_batch_size() {
-        let (tx, rx) = mpsc::channel::<String>();
-        let full = "x".repeat(OUTPUT_COALESCE_MAX_BYTES);
-        tx.send(full.clone()).unwrap();
-        tx.send("leftover".into()).unwrap();
-        let first = rx.recv().unwrap();
-        // `first` is already at the cap, so nothing further is consumed.
-        assert_eq!(coalesce(&rx, first).len(), OUTPUT_COALESCE_MAX_BYTES);
-        assert_eq!(rx.try_recv().unwrap(), "leftover");
+    fn hub_acks_release_flow_control() {
+        let (hub, _events) = mock_hub();
+        hub.register(1, None, Arc::new(OutputLog::new()));
+        hub.mark_ready(1);
+        hub.push(1, "abcdef".into());
+        hub.flush_frame();
+        assert_eq!(hub.state.lock_unpoisoned().sessions[&1].outstanding(), 6);
+
+        hub.ack(&[OutputAck {
+            session_id: 1,
+            sent: 6,
+        }]);
+        assert_eq!(hub.state.lock_unpoisoned().sessions[&1].outstanding(), 0);
     }
 
     #[test]
-    fn coalesce_flushes_when_the_reader_closes() {
-        let (tx, rx) = mpsc::channel::<String>();
-        tx.send("last words".into()).unwrap();
-        let first = rx.recv().unwrap();
-        drop(tx);
-        assert_eq!(coalesce(&rx, first), "last words");
+    fn hub_close_flushes_the_last_chunk_and_forgets_the_session() {
+        let (hub, events) = mock_hub();
+        hub.register(1, None, Arc::new(OutputLog::new()));
+        hub.mark_ready(1);
+        hub.push(1, "last words".into());
+        hub.close(1);
+
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["outputs"][0]["data"], "last words");
+        drop(events);
+        assert!(!hub.state.lock_unpoisoned().sessions.contains_key(&1));
+    }
+
+    #[test]
+    fn hub_remove_drops_buffered_output() {
+        let (hub, events) = mock_hub();
+        hub.register(1, None, Arc::new(OutputLog::new()));
+        hub.mark_ready(1);
+        hub.push(1, "gone".into());
+        hub.remove(1);
+        hub.flush_frame();
+        assert!(events.lock().unwrap().is_empty());
+        assert!(!hub.state.lock_unpoisoned().sessions.contains_key(&1));
+    }
+
+    // ---- flow-control bookkeeping ----
+
+    #[test]
+    fn outstanding_bytes_are_sent_minus_acked() {
+        let session = SessionOutput {
+            window_label: None,
+            output: Arc::new(OutputLog::new()),
+            ready: true,
+            pending: String::new(),
+            sent: 100,
+            acked: 40,
+        };
+        assert_eq!(session.outstanding(), 60);
+    }
+
+    #[test]
+    fn outstanding_bytes_never_underflow() {
+        let session = SessionOutput {
+            window_label: None,
+            output: Arc::new(OutputLog::new()),
+            ready: true,
+            pending: String::new(),
+            sent: 10,
+            acked: 99,
+        };
+        assert_eq!(session.outstanding(), 0);
     }
 }

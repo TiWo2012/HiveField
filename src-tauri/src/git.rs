@@ -375,6 +375,10 @@ pub struct AutoWorktree {
     pub path: String,
     /// Branch it was checked out on (sanitized name + timestamp suffix).
     pub branch: String,
+    /// Root of the repository the worktree was created from. Sessions keep it
+    /// so the checkout can still be removed after the window switches to a
+    /// different project (git must run in the original repo).
+    pub repo: String,
 }
 
 /// Create a throwaway worktree under `base_dir` on a fresh branch derived from
@@ -449,6 +453,7 @@ pub fn auto_create(dir: &Path, name: &str, base_dir: &str) -> Result<AutoWorktre
     Ok(AutoWorktree {
         path: path.to_string_lossy().into_owned(),
         branch,
+        repo: root.to_string_lossy().into_owned(),
     })
 }
 

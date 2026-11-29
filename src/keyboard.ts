@@ -20,6 +20,7 @@ import {
   addPanelWithMode,
   cycleTab,
   movePaneFocus,
+  reopenLastClosedSession,
   toggleFullscreen,
   togglePaneMaximize,
 } from "./sessions";
@@ -146,6 +147,14 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         void zoomBy(-1);
+        return;
+      }
+      // Reopen the most recently closed session. Intercepted unconditionally
+      // so Ctrl+Shift+Z never reaches the shell as a control character.
+      if (matchesKeybind(kb.reopenSession, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        reopenLastClosedSession();
         return;
       }
       // Pane movement: only intercept when there actually is an adjacent pane.

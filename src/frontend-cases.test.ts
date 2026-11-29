@@ -15,10 +15,14 @@ import { join } from "node:path";
 
 const CASES = [
   "bell",
+  "clipboard",
   "context-menu",
+  "diagnostics",
+  "file-drop",
   "keyboard",
   "main",
   "menus",
+  "open-directory",
   "palette",
   "palette-items",
   "right-sidebar",
@@ -27,9 +31,13 @@ const CASES = [
   "sidebar",
   "splash",
   "status-bar",
+  "terminal",
   "titles",
+  "todotxt",
   "update-prompt",
   "updater",
+  "windows",
+  "workspace",
 ];
 
 const root = join(import.meta.dir, "..");

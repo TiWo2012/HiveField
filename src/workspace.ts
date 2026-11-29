@@ -26,7 +26,7 @@ let cwd: string | undefined;
  * Epoch ms when this launch resolved the workspace; stamped into every
  * persisted document so the recent-projects splash can sort by recency.
  */
-const openedAt = Date.now();
+let openedAt = Date.now();
 
 /** Currently active slot (1-based). */
 let currentSlot = 1;
@@ -284,6 +284,68 @@ export async function switchWorkspace(
     }
   } finally {
     switching = false;
+  }
+}
+
+/**
+ * Re-scope this window to another project directory at runtime (the "Open
+ * Directory…" action and the splash's recent-projects list).
+ *
+ * The outgoing slot's live layout is captured and persisted under the old
+ * cwd, then module state is re-keyed to `path` and that directory's saved
+ * workspace is loaded. Live panels are cleared (killing their sessions — they
+ * belong to the outgoing project) and the target slot's layout is applied.
+ * Returns true when a saved layout was restored; false when the caller should
+ * seed the new project with a fresh session. Callers must update the backend
+ * window cwd first, so sessions spawned during the restore land in the new
+ * project.
+ */
+export async function switchProject(api: DockviewApi, path: string): Promise<boolean> {
+  apiRef = api;
+  if (cwd === path) return api.panels.length > 0;
+
+  // Capture and persist the outgoing project's live layout before the cwd
+  // changes, so reopening it later restores exactly what was on screen.
+  if (cwd !== undefined) {
+    const leaving = api.toJSON();
+    if (hasPanels(leaving)) {
+      const data = slots.get(currentSlot) ?? {};
+      data.layout = leaving;
+      slots.set(currentSlot, data);
+    }
+    await persist();
+  }
+
+  cwd = path;
+  openedAt = Date.now();
+
+  let saved: unknown;
+  try {
+    saved = await invoke<unknown>("workspace_get", { cwd });
+  } catch {
+    saved = undefined;
+  }
+  const parsed = parseWorkspaceDoc(saved);
+  slots.clear();
+  for (const [slot, data] of parsed.slots) slots.set(slot, data);
+  currentSlot = parsed.current;
+
+  const target = slots.get(currentSlot);
+  // A project switch tears the whole layout down, like a workspace switch;
+  // ignore the layout events that fires while restoring.
+  restoring = true;
+  try {
+    api.clear();
+    if (target?.layout) {
+      api.fromJSON(target.layout);
+      return true;
+    }
+    // Record the project as opened (the splash's recency list) even when it
+    // has no layout yet.
+    await persist();
+    return false;
+  } finally {
+    restoring = false;
   }
 }
 

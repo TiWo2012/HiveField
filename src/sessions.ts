@@ -28,6 +28,7 @@ import { copyText, readClipboardText } from "./clipboard";
 import { registerTerminalRoot } from "./file-drop";
 import { type InputLineState, inputLineToTitle, sanitizeTitle, trackInputLine } from "./input-line";
 import { customs, DEFAULT_MODE, type Mode } from "./modes";
+import { ackOutput } from "./output-acks";
 import { getSettings } from "./settings";
 import {
   discardSession,
@@ -38,6 +39,8 @@ import {
   parkedKeyFor,
   parkedSessions,
   pendingOutputs,
+  popClosedSession,
+  recordClosedSession,
   refreshSidebarRunning,
   type SessionEntry,
   scheduleWorkspaceRefresh,
@@ -64,11 +67,13 @@ import {
   setBaseTitle,
 } from "./titles";
 import { setupTodoTxtPanel } from "./todotxt";
+import { getWorkspaceCwd } from "./workspace";
 
 /** Result of the `git_worktree_auto_create` IPC command. */
 interface AutoWorktree {
   path: string;
   branch: string;
+  repo: string;
 }
 
 /** Random-ish codename used to label a fresh opencode session's worktree. */
@@ -142,7 +147,7 @@ async function resolveWorktree(
   mode: Mode,
   cwd: string | undefined,
   name: string | undefined,
-): Promise<{ cwd?: string; name?: string; created: boolean }> {
+): Promise<{ cwd?: string; name?: string; created: boolean; repo?: string }> {
   if (!isAgentModeAll(mode, customs())) return { cwd, created: false };
   // Agents that opt out of worktrees (the Editor) run in the launch dir:
   // an editor edits real files, and a throwaway checkout would swallow them.
@@ -164,8 +169,11 @@ async function resolveWorktree(
     const created = await invoke<AutoWorktree>("git_worktree_auto_create", {
       name: sessionName,
       baseDir,
+      // Create the worktree in the project this window is scoped to, even if
+      // a project switch is still settling in the backend.
+      ...(getWorkspaceCwd() ? { cwd: getWorkspaceCwd() } : {}),
     });
-    return { cwd: created.path, name: sessionName, created: true };
+    return { cwd: created.path, name: sessionName, created: true, repo: created.repo };
   } catch {
     // Not inside a git repo (or git unavailable): run in the launch dir.
     return { cwd: undefined, name: undefined, created: false };
@@ -576,6 +584,7 @@ export function createTerminalComponent(): IContentRenderer {
             cwd: resolved.cwd,
             // Only auto-created throwaway worktrees are force-deleted on close.
             ...(resolved.created ? { worktreePath: resolved.cwd } : {}),
+            ...(resolved.repo ? { repoCwd: resolved.repo } : {}),
           };
           sessions.set(id, entry);
           panelToSession.set(panelApi.id, id);
@@ -588,7 +597,13 @@ export function createTerminalComponent(): IContentRenderer {
 
           const pending = pendingOutputs.get(id);
           if (pending) {
-            for (const chunk of pending) terminal && writeToTerminal(terminal, chunk);
+            for (const chunk of pending) {
+              if (terminal) {
+                writeToTerminal(terminal, chunk.text, () => ackOutput(id, chunk.sent));
+              } else {
+                ackOutput(id, chunk.sent);
+              }
+            }
             pendingOutputs.delete(id);
           }
 
@@ -654,6 +669,25 @@ export function addPanelWithMode(
   });
   panel.api.setActive();
   return panel;
+}
+
+/**
+ * Reopen the most recently closed session (Ctrl+Shift+Z). Returns false when
+ * the history is empty. The old PTY is gone, so this starts a fresh session
+ * with the same mode and directory (and, for an auto-created worktree, a
+ * fresh checkout under the same name).
+ */
+export function reopenLastClosedSession(): boolean {
+  const closed = popClosedSession();
+  if (!closed) return false;
+  // A throwaway worktree is force-deleted when its session closes, so never
+  // hand its stale path to the new session: resolveWorktree then mints a
+  // fresh checkout, and the saved title doubles as its codename. Sessions
+  // with a persistent cwd (raw shells, Editor, restored worktrees) reopen
+  // right there.
+  const cwd = closed.worktreeWasAuto ? undefined : closed.cwd;
+  addPanelWithMode(closed.mode, undefined, cwd, closed.worktreeWasAuto ? closed.title : undefined);
+  return true;
 }
 
 /** The terminal entry backing the currently focused panel, if any. */
@@ -824,6 +858,21 @@ export function openSessionAtPoint(
 }
 
 /**
+ * Force-delete the throwaway worktree an auto-created agent session owns
+ * (no-op for raw shells, the Editor, and sessions restored into an existing
+ * checkout). Runs git in the repo the worktree came from, so closing a session
+ * still cleans up after the window has switched to another project.
+ */
+export function removeSessionWorktree(entry: SessionEntry): void {
+  if (!entry.worktreePath) return;
+  invoke("git_worktree_remove", {
+    path: entry.worktreePath,
+    force: true,
+    ...(entry.repoCwd ? { cwd: entry.repoCwd } : {}),
+  }).catch((err) => console.error("failed to remove session worktree", err));
+}
+
+/**
  * Kill a session parked in the background (sidebar ✕): the shell dies, the
  * terminal is disposed, and the parked record is dropped. The workspace's
  * saved layout still lists the panel, so restoring it spawns a fresh session.
@@ -831,14 +880,17 @@ export function openSessionAtPoint(
 export function killParkedSession(sessionId: number): void {
   const entry = sessions.get(sessionId);
   if (entry) {
+    // Remember it for Ctrl+Shift+Z before tearing it down (the sidebar ✕ is
+    // the only way to close a session whose workspace is hidden).
+    recordClosedSession({
+      mode: entry.mode,
+      cwd: entry.cwd,
+      title: panelStatus.get(parkedKeyFor(sessionId))?.baseTitle ?? entry.mode,
+      worktreeWasAuto: entry.worktreePath !== undefined,
+    });
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
-    if (entry.worktreePath) {
-      invoke("git_worktree_remove", {
-        path: entry.worktreePath,
-        force: true,
-      }).catch((err) => console.error("failed to remove session worktree", err));
-    }
+    removeSessionWorktree(entry);
     entry.terminal.dispose();
   }
   const parked = parkedSessions.get(sessionId);

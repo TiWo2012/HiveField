@@ -20,6 +20,7 @@ import {
   isFullscreen,
   isPaneMaximized,
   movePaneFocus,
+  reopenLastClosedSession,
   shortLabel,
   toggleFullscreen,
   togglePaneMaximize,
@@ -180,6 +181,12 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().broadcastToggle,
       icon: "⤳",
       run: () => toggleBroadcast(),
+    },
+    {
+      label: "Reopen last closed session",
+      detail: kb().reopenSession,
+      icon: "↺",
+      run: () => reopenLastClosedSession(),
     },
     {
       label: "Send SIGINT to all panes",

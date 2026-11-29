@@ -31,6 +31,27 @@ export interface SessionEntry {
   cwd?: string;
   /** Throwaway worktree this session auto-created; force-deleted on close. */
   worktreePath?: string;
+  /**
+   * Repository root the worktree was created from. Kept so the checkout can
+   * be removed in the right repo even after the window switched projects
+   * (the backend worktree commands otherwise use the window's current cwd).
+   */
+  repoCwd?: string;
+}
+
+/**
+ * A recently closed session, kept so it can be reopened (Ctrl+Shift+Z).
+ * Only the information needed to re-create the session is retained — the old
+ * PTY is gone; reopening starts a fresh one.
+ */
+export interface ClosedSession {
+  mode: Mode;
+  /** Directory the session ran in, when it wasn't the launch dir. */
+  cwd?: string;
+  /** Tab title to reuse for the reopened session. */
+  title?: string;
+  /** True when `cwd` was a throwaway worktree that was force-deleted on close. */
+  worktreeWasAuto: boolean;
 }
 
 /**
@@ -72,6 +93,43 @@ export const sessions = new Map<number, SessionEntry>();
 export const parkedSessions = new Map<number, ParkedSession>();
 
 /**
+ * Recently closed sessions, newest first. Window-scoped (like the layout) and
+ * bounded so a long session doesn't grow it without limit.
+ */
+const closedSessions: ClosedSession[] = [];
+const CLOSED_SESSION_LIMIT = 10;
+
+/** Record a closed session so Ctrl+Shift+Z can re-create it. */
+export function recordClosedSession(entry: ClosedSession): void {
+  const last = closedSessions[0];
+  // Closing the same session twice in a row (double-click on ✕, repeated
+  // shortcut) must not fill the history with duplicates.
+  if (
+    last &&
+    last.mode === entry.mode &&
+    last.cwd === entry.cwd &&
+    last.title === entry.title &&
+    last.worktreeWasAuto === entry.worktreeWasAuto
+  ) {
+    return;
+  }
+  closedSessions.unshift(entry);
+  if (closedSessions.length > CLOSED_SESSION_LIMIT) {
+    closedSessions.length = CLOSED_SESSION_LIMIT;
+  }
+}
+
+/** Take the most recently closed session off the stack (newest first). */
+export function popClosedSession(): ClosedSession | undefined {
+  return closedSessions.shift();
+}
+
+/** Snapshot of the closed-session history (newest first). */
+export function closedSessionHistory(): readonly ClosedSession[] {
+  return closedSessions;
+}
+
+/**
  * Status-map key for a parked session: unique per session, so it can never
  * collide with a live panel's id (serialized layouts can carry the same panel
  * id across slots/runs).
@@ -81,8 +139,19 @@ export function parkedKeyFor(sessionId: number): string {
 }
 /** panel id -> sessionId (panel ids are no longer the session ids). */
 export const panelToSession = new Map<string, number>();
-/** Output buffered before the terminal for a session was registered. */
-export const pendingOutputs = new Map<number, string[]>();
+
+/**
+ * Output buffered before the terminal for a session was registered.
+ *
+ * `sent` is the backend's cumulative byte count carried by the chunk; the
+ * frontend acks it once xterm has parsed the replayed text, so the backend's
+ * flow control releases the session.
+ */
+export interface PendingOutput {
+  text: string;
+  sent: number;
+}
+export const pendingOutputs = new Map<number, PendingOutput[]>();
 /** panel id -> title/indicator state. */
 export const panelStatus = new Map<string, PanelStatus>();
 /** panel id -> idle timer id (activity → "done" after inactivity). */
