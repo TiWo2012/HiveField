@@ -16,9 +16,14 @@ state belongs in `src/state.ts`, new session logic in `src/sessions.ts`.
 > in `src/sessions.ts`, and the status-bar toggle in `src/status-bar.ts`.
 > The other four — **2. Pane maximize**, **3. Reopen last closed session**,
 > **4. Save/copy the session transcript**, and **5. Search upgrades
-> (regex + whole-word)** — are **still open**: no per-panel zoom action,
-> reopen stack, transcript capture/export, or `regex`/`wholeWord` search
-> options exist in the tree.
+> (regex + whole-word)** — were **still open** as of this audit: no per-panel
+> zoom action, reopen stack, transcript capture/export, or
+> `regex`/`wholeWord` search options existed in the tree.
+>
+> **Update (2026-11-29):** item **5** (regex + whole-word search) shipped —
+> `Alt+R` / `Alt+W` toggles in the `Ctrl+Shift+F` bar, validated regex
+> patterns, and a composed `regex` + `wholeWord` option set. Items 2, 3 and 4
+> remain open.
 >
 > **Update (2026-11-28):** item **1** (broadcast) shipped; the remaining
 > items are a forward-looking backlog, not a changelog. The architecture
