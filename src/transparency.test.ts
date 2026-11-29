@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, OPACITY_MAX, OPACITY_MIN } from "./settings";
 import { hexToRgba } from "./terminal";
@@ -17,6 +17,15 @@ import { THEMES } from "./themes";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
+/** All global stylesheets, split under src/styles/* (see src/styles.css). */
+const readStyles = (): string =>
+  [
+    read("src/styles.css"),
+    ...readdirSync(join(root, "src/styles"))
+      .filter((file) => file.endsWith(".css"))
+      .sort()
+      .map((file) => read(`src/styles/${file}`)),
+  ].join("\n");
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const RGBA_RE = /^rgba\(\d{1,3}, \d{1,3}, \d{1,3}, (?:0\.\d+|1)\)$/;
@@ -51,7 +60,7 @@ describe("Tauri window transparency config", () => {
 });
 
 describe("transparency CSS", () => {
-  const css = read("src/styles.css");
+  const css = readStyles();
 
   test("the window root and body become transparent in transparent mode", () => {
     expect(css).toMatch(/:root\[data-transparent="true"\][\s\S]{0,160}?background:\s*transparent/);

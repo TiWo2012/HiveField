@@ -39,7 +39,7 @@ const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
 const contract: AssetContract = JSON.parse(read("install-assets.json"));
 const installSh = read("install.sh");
 const installPs1 = read("install.ps1");
-const updaterRs = read(join("src-tauri", "src", "updater.rs"));
+const updaterRs = read(join("src-tauri", "src", "updater", "asset.rs"));
 
 /** Render a template the way install.sh would, using its shell variables. */
 function shellRender(template: string): string {
@@ -75,8 +75,8 @@ describe("install asset contract", () => {
     expect(contract.checksums).toBe("checksums.txt");
   });
 
-  test("updater.rs embeds the manifest instead of hard-coding names", () => {
-    expect(updaterRs).toContain('include_str!("../../install-assets.json")');
+  test("the updater asset module embeds the manifest instead of hard-coding names", () => {
+    expect(updaterRs).toContain('include_str!("../../../install-assets.json")');
     // The consts shared with the shell installers are still asserted from
     // Rust by embedded_contract_matches_the_public_constants.
     expect(updaterRs).toContain('pub const REPO: &str = "TiWo2012/HiveField";');

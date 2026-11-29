@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, mock, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { Window as HappyWindow } from "happy-dom";
 
 const win = new HappyWindow({ url: "http://localhost/" }) as unknown as Window;
@@ -82,7 +82,12 @@ describe("right sidebar shell", () => {
   });
 
   test("the commit bar rule stays in normal flow", () => {
-    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const stylesDir = new URL("../styles/", import.meta.url);
+    const css = readdirSync(stylesDir)
+      .filter((file) => file.endsWith(".css"))
+      .sort()
+      .map((file) => readFileSync(new URL(file, stylesDir), "utf8"))
+      .join("\n");
     const match = /\.rs-commit-bar\s*\{([^}]*)\}/.exec(css);
     expect(match).not.toBeNull();
     expect(match?.[1]).not.toContain("position: absolute");

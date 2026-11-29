@@ -1,0 +1,85 @@
+:root {
+  --hivefield-font: "monospace", monospace;
+  --hf-base: #1e1e2e;
+  --hf-mantle: #181825;
+  --hf-crust: #11111b;
+  --hf-surface0: #313244;
+  --hf-surface1: #45475a;
+  --hf-surface2: #45475a;
+  --hf-text: #cdd6f4;
+  --hf-subtext1: #bac2de;
+  --hf-subtext0: #a6adc8;
+  --hf-overlay0: #6c7086;
+  --hf-accent: #89b4fa;
+  --hf-accent-fg: #11111b;
+  --hf-green: #a6e3a1;
+  --hf-red: #f38ba8;
+  --hf-yellow: #f9e2af;
+  --hf-teal: #94e2d5;
+  /* Terminal background (opaque, or rgba when transparency is enabled). */
+  --hf-terminal-bg: #1e1e2e;
+  --hf-backdrop: rgba(24, 24, 37, 0.72);
+  --hf-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+body {
+  overscroll-behavior: none;
+}
+
+html,
+body {
+  background: var(--hf-base);
+}
+
+.dockview-theme-hivefield {
+  --dv-group-view-background-color: var(--hf-base);
+  --dv-tabs-and-actions-container-background-color: var(--hf-mantle);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--hf-base);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--hf-surface0);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--hf-mantle);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--hf-crust);
+  --dv-activegroup-visiblepanel-tab-color: var(--hf-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--hf-subtext1);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--hf-subtext0);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--hf-overlay0);
+  --dv-separator-border: var(--hf-surface2);
+  --dv-paneview-active-outline-color: var(--hf-accent);
+  --dv-active-sash-color: var(--hf-accent);
+  --dv-scrollbar-background-color: color-mix(in srgb, var(--hf-surface0) 80%, transparent);
+  --dv-icon-hover-background-color: color-mix(in srgb, var(--hf-surface1) 50%, transparent);
+}
+
+/* Active-tab underline accent (was the Catppuccin-specific ::after rule). */
+.dockview-theme-hivefield
+  .dv-groupview.dv-active-group
+  > .dv-tabs-and-actions-container
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab::after {
+  position: absolute;
+  left: 0px;
+  bottom: 0px;
+  content: "";
+  width: 100%;
+  height: 2px;
+  background-color: var(--hf-accent);
+  z-index: 999;
+}
+.dockview-theme-hivefield
+  .dv-groupview.dv-inactive-group
+  > .dv-tabs-and-actions-container
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab::after {
+  position: absolute;
+  left: 0px;
+  bottom: 0px;
+  content: "";
+  width: 100%;
+  height: 2px;
+  background-color: color-mix(in srgb, var(--hf-accent) 40%, transparent);
+  z-index: 999;
+}
+
+/* Tabs under the accent underline keep a natural hover feel. */
+.dockview-theme-hivefield .dv-tab:hover {
+  background-color: color-mix(in srgb, var(--hf-surface0) 55%, transparent);
+}

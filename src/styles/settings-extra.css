@@ -1,0 +1,308 @@
+/* Warning row shown when the backend failed to persist settings to disk:
+ * the change is applied in this window and cached in localStorage, but the
+ * on-disk settings.json is stale until the next successful save. */
+.settings-persist-status {
+  padding: 8px 18px;
+  border-top: 1px solid var(--hf-surface2);
+  background: color-mix(in srgb, var(--hf-yellow) 12%, transparent);
+  color: var(--hf-yellow);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-persist-status[hidden] {
+  display: none;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-actions .settings-done {
+  padding: 4px 10px;
+}
+
+/* Updates tab: version rows, changelog, download progress, status line. */
+.settings-update-value {
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  color: var(--hf-text);
+  word-break: break-all;
+}
+
+.settings-update-notes {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--hf-mantle);
+  border: 1px solid var(--hf-surface2);
+  border-radius: 6px;
+  color: var(--hf-subtext0);
+  font-family: var(--hivefield-font);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.settings-update-status {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--hf-text);
+  min-height: 16px;
+}
+
+.settings-update-status.error {
+  color: var(--hf-red);
+}
+
+.settings-update-progress {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-update-progress[hidden] {
+  display: none;
+}
+
+.settings-update-progress-bar {
+  height: 8px;
+  width: 100%;
+  max-width: 320px;
+  border-radius: 4px;
+  background: var(--hf-surface2);
+  overflow: hidden;
+  position: relative;
+}
+
+.settings-update-progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: calc(var(--p, 0) * 1%);
+  background: var(--hf-accent);
+  border-radius: 4px;
+  transition: width 120ms linear;
+}
+
+.settings-update-progress-label {
+  font-size: 11px;
+  color: var(--hf-overlay0);
+}
+
+/* Startup "update available" prompt: deliberately large and unmissable. */
+.update-prompt {
+  width: min(760px, 94vw);
+}
+
+.update-prompt-hero {
+  margin: 2px 0 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--hf-accent) 18%, var(--hf-surface0)),
+    var(--hf-surface0)
+  );
+}
+
+.update-prompt-headline {
+  font-size: 13px;
+  color: var(--hf-subtext0);
+}
+
+.update-prompt-version {
+  margin: 4px 0 6px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  color: var(--hf-accent);
+}
+
+.update-prompt-running {
+  font-size: 12px;
+  color: var(--hf-overlay0);
+}
+
+.update-prompt-label {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hf-overlay0);
+}
+
+.update-prompt-notes {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--hf-mantle);
+  border: 1px solid var(--hf-surface2);
+  border-radius: 8px;
+  color: var(--hf-subtext0);
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-prompt-dir {
+  display: block;
+  padding: 6px 8px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 6px;
+  background: var(--hf-mantle);
+  color: var(--hf-text);
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.update-prompt-status {
+  margin-top: 14px;
+}
+
+/* Tab bar (General | Keybinds). */
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 18px 0;
+  border-bottom: 1px solid var(--hf-surface2);
+  background: var(--hf-mantle);
+}
+
+.settings-tab {
+  border: none;
+  background: transparent;
+  color: var(--hf-overlay0);
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 7px 12px 9px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  border-radius: 6px 6px 0 0;
+}
+.settings-tab:hover {
+  color: var(--hf-text);
+  background: var(--hf-surface1);
+}
+.settings-tab.active {
+  color: var(--hf-text);
+  border-bottom-color: var(--hf-accent);
+}
+
+.settings-tab-panel {
+  display: none;
+}
+.settings-tab-panel.active {
+  display: block;
+}
+
+/* Keybinds tab. */
+.settings-keybind-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 6px;
+  background: var(--hf-mantle);
+  color: var(--hf-text);
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  outline: none;
+}
+.settings-keybind-search:focus {
+  border-color: var(--hf-accent);
+}
+.settings-keybind-search::placeholder {
+  color: var(--hf-overlay0);
+}
+
+.settings-keybind-empty {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--hf-overlay0);
+  text-align: center;
+}
+
+.settings-keybind-group {
+  margin: 14px 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hf-overlay0);
+}
+.settings-keybind-group:first-child {
+  margin-top: 8px;
+}
+
+.keybind-row {
+  grid-template-columns: 1fr auto;
+}
+
+.settings-keybind-key {
+  min-width: 120px;
+  text-align: center;
+  border: 1px solid var(--hf-surface2);
+  background: var(--hf-mantle);
+  color: var(--hf-text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-family: var(--hivefield-font);
+  font-size: 12px;
+  cursor: pointer;
+}
+.settings-keybind-key:hover {
+  border-color: var(--hf-accent);
+}
+.settings-keybind-key.unbound {
+  color: var(--hf-overlay0);
+  font-style: italic;
+}
+.settings-keybind-key.conflict {
+  border-color: var(--hf-red);
+  color: var(--hf-red);
+}
+.settings-keybind-key.recording {
+  border-color: var(--hf-accent);
+  background: var(--hf-accent);
+  color: var(--hf-accent-fg);
+}
+
+.settings-keybind-message {
+  min-height: 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--hf-overlay0);
+}
+.settings-keybind-message.error {
+  color: var(--hf-red);
+}
+
+.settings-keybind-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
+
+/* Single-input prompt modals (session name, tab rename). */
+.prompt-modal .settings-label {
+  display: block;
+  margin: 4px 0 6px;
+}

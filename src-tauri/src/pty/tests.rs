@@ -1,0 +1,318 @@
+use std::io;
+use std::path::Path;
+use std::sync::mpsc;
+
+use tauri::test::MockRuntime;
+
+use crate::pty::OUTPUT_COALESCE_MAX_BYTES;
+use crate::PtyState;
+
+use super::decoder::*;
+use super::output::*;
+use super::session::*;
+use super::spawn::*;
+
+// ---- PTY session registry (error paths, no real PTY needed) ----
+
+fn empty_state() -> PtyState<MockRuntime> {
+    PtyState::<MockRuntime>::default()
+}
+
+#[test]
+fn write_to_unknown_session_returns_not_found() {
+    let state = empty_state();
+    let err = write(&state, 42, "hello").expect_err("write should fail");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    assert!(err.to_string().contains("42"), "unexpected error: {err}");
+}
+
+#[test]
+fn resize_unknown_session_returns_not_found() {
+    let state = empty_state();
+    let err = resize(&state, 42, 80, 24).expect_err("resize should fail");
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn kill_unknown_session_is_idempotent() {
+    let state = empty_state();
+    assert!(kill(&state, 42).is_ok(), "first kill should be a no-op");
+    assert!(
+        kill(&state, 42).is_ok(),
+        "second kill should also be a no-op"
+    );
+}
+
+#[test]
+fn kill_window_sessions_on_empty_state_is_a_noop() {
+    let state = empty_state();
+    kill_window_sessions(&state, "win-1");
+    assert!(state.sessions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn session_map_starts_empty() {
+    assert!(empty_state().sessions.lock().unwrap().is_empty());
+}
+
+// ---- autorun_command ----
+
+#[test]
+fn autorun_command_runs_any_agent_mode() {
+    for mode in ["opencode", "pi", "codex", "copilot", "claude", "gemini"] {
+        assert_eq!(autorun_command(mode, None).as_deref(), Some(mode), "{mode}");
+    }
+}
+
+#[test]
+fn autorun_command_never_runs_for_raw() {
+    assert_eq!(autorun_command("raw", None), None);
+    assert_eq!(autorun_command("raw", Some("codex")), None);
+}
+
+#[test]
+fn autorun_command_honors_override() {
+    // Mode id differs from the CLI binary (e.g. cursor -> cursor-agent).
+    assert_eq!(
+        autorun_command("cursor", Some("cursor-agent")).as_deref(),
+        Some("cursor-agent")
+    );
+    assert_eq!(
+        autorun_command("qwen", Some("qwen-code")).as_deref(),
+        Some("qwen-code")
+    );
+}
+
+#[test]
+fn autorun_command_rejects_shell_syntax_in_mode_fallback() {
+    // No explicit autorun → the mode id itself must be a bare command
+    // word, so a crafted workspace layout cannot smuggle shell syntax.
+    assert_eq!(autorun_command("codex; rm -rf /", None), None);
+    assert_eq!(autorun_command("codex --dangerous", None), None);
+    assert_eq!(autorun_command("$(evil)", None), None);
+    assert_eq!(autorun_command("", None), None);
+    assert_eq!(autorun_command(" ", None), None);
+    assert_eq!(autorun_command("pi", None).as_deref(), Some("pi"));
+}
+
+#[test]
+fn autorun_command_accepts_full_custom_command_lines() {
+    // Custom agents (and the Editor) pass their full command line as the
+    // explicit autorun; arguments and shell expansions are allowed.
+    assert_eq!(
+        autorun_command("custom-x", Some("opencode --model gpt-5")).as_deref(),
+        Some("opencode --model gpt-5")
+    );
+    assert_eq!(
+        autorun_command("custom-x", Some("aider --model sonnet --architect")).as_deref(),
+        Some("aider --model sonnet --architect")
+    );
+    assert_eq!(
+        autorun_command("editor", Some("${EDITOR:-vi}")).as_deref(),
+        Some("${EDITOR:-vi}")
+    );
+    assert_eq!(autorun_command("custom-x", Some("")), None);
+    assert_eq!(autorun_command("custom-x", Some("   ")), None);
+}
+
+// ---- built-in agent registry contract (shared with the frontend) ----
+
+#[test]
+fn registered_agent_modes_are_safe_bare_commands() {
+    // The backend deliberately does not embed the built-in agent registry:
+    // `spawn` auto-runs any non-`raw` mode as its command so new agents
+    // work without a Rust change. This test is the contract that keeps
+    // the two sides from silently disagreeing — it reads the single
+    // source of truth (../src/agents.json, imported by the frontend) and
+    // verifies every registered mode id stays runnable and safe.
+    let registry_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/agents.json");
+    let text = std::fs::read_to_string(&registry_path).unwrap_or_else(|e| {
+            panic!(
+                "cannot read the shared agent registry at {}: {e} — the frontend registry must live at src/agents.json",
+                registry_path.display()
+            )
+        });
+    let entries: serde_json::Value =
+        serde_json::from_str(&text).expect("src/agents.json is not valid JSON");
+    let agents = entries
+        .as_array()
+        .expect("src/agents.json must be a JSON array of agent definitions");
+    assert!(!agents.is_empty(), "src/agents.json has no built-in agents");
+
+    let mut ids = std::collections::BTreeSet::new();
+    for entry in agents {
+        let id = entry
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_else(|| panic!("every agent in src/agents.json needs an \"id\": {entry}"));
+        assert_ne!(
+            id, "raw",
+            "the plain-shell mode \"raw\" must never be registered as an agent"
+        );
+        assert!(
+            ids.insert(id),
+            "duplicate agent mode id in src/agents.json: {id}"
+        );
+        // The mode id is the fallback command when no `command` override
+        // exists, so it must be a bare command word: no whitespace or
+        // shell metacharacters (see `autorun_command`).
+        let safe = !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        assert!(
+                safe,
+                "agent mode id {id:?} is not a safe bare command word — fix the id or give the agent a `command` override"
+            );
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn editor_command_returns_shell_expandable_on_unix() {
+    // Unix: let the session shell expand $EDITOR (profile-set values
+    // honored) with the POSIX fallback vi.
+    assert_eq!(editor_command(), "${EDITOR:-vi}");
+}
+
+// ---- Utf8StreamDecoder ----
+
+#[test]
+fn decoder_passes_ascii_through() {
+    let mut d = Utf8StreamDecoder::new();
+    assert_eq!(d.push(b"hello world"), "hello world");
+}
+
+#[test]
+fn decoder_empty_input_returns_empty() {
+    let mut d = Utf8StreamDecoder::new();
+    assert_eq!(d.push(b""), "");
+}
+
+#[test]
+fn decoder_buffers_split_two_byte_sequence() {
+    let mut d = Utf8StreamDecoder::new();
+    // 'é' = 0xC3 0xA9
+    assert_eq!(d.push(b"caf"), "caf");
+    assert_eq!(d.push(&[0xC3]), "", "incomplete lead byte is buffered");
+    assert_eq!(d.push(&[0xA9]), "é");
+}
+
+#[test]
+fn decoder_buffers_split_three_byte_sequence() {
+    let mut d = Utf8StreamDecoder::new();
+    // '中' = 0xE4 0xB8 0xAD
+    assert_eq!(d.push(&[0xE4]), "");
+    assert_eq!(d.push(&[0xB8]), "");
+    assert_eq!(d.push(&[0xAD]), "中");
+}
+
+#[test]
+fn decoder_buffers_split_four_byte_emoji() {
+    let mut d = Utf8StreamDecoder::new();
+    // '😀' = 0xF0 0x9F 0x98 0x80
+    assert_eq!(d.push(&[0xF0]), "");
+    assert_eq!(d.push(&[0x9F, 0x98]), "");
+    assert_eq!(d.push(&[0x80]), "😀");
+}
+
+#[test]
+fn decoder_replaces_invalid_bytes() {
+    let mut d = Utf8StreamDecoder::new();
+    assert_eq!(d.push(b"a\xFFb"), "a\u{FFFD}b");
+}
+
+#[test]
+fn decoder_handles_invalid_continuation_after_pending_lead() {
+    let mut d = Utf8StreamDecoder::new();
+    assert_eq!(d.push(&[0xC3]), "");
+    // 0xFF is not a valid continuation for a 2-byte lead: both bytes
+    // decode to U+FFFD.
+    assert_eq!(d.push(&[0xFF]), "\u{FFFD}\u{FFFD}");
+}
+
+#[test]
+fn decoder_handles_truncated_lead_followed_by_invalid_byte() {
+    let mut d = Utf8StreamDecoder::new();
+    // 0xF0 starts a 4-byte sequence; 0x41 ('A') is not a continuation.
+    assert_eq!(d.push(&[0xF0]), "");
+    assert_eq!(d.push(b"A"), "\u{FFFD}A");
+}
+
+#[test]
+fn decoder_mixed_stream_with_splits() {
+    let mut d = Utf8StreamDecoder::new();
+    assert_eq!(d.push(b"h"), "h");
+    assert_eq!(d.push(&[0xF0]), "");
+    assert_eq!(d.push(&[0x9F, 0x98, 0x80]), "😀");
+    assert_eq!(d.push(b"!"), "!");
+    assert_eq!(d.push("世界".as_bytes()), "世界");
+}
+
+/// Feed bytes one at a time (the worst-case chunking) and reconstruct.
+fn decode_bytewise(input: &[u8]) -> String {
+    let mut d = Utf8StreamDecoder::new();
+    let mut out = String::new();
+    for b in input {
+        out.push_str(&d.push(&[*b]));
+    }
+    out.push_str(&d.push(b""));
+    out
+}
+
+#[test]
+fn decoder_bytewise_reconstructs_utf8() {
+    for case in [
+        "hello",
+        "café",
+        "中文",
+        "😀",
+        "👨\u{200D}👩\u{200D}👧",
+        "aé中😀",
+    ] {
+        assert_eq!(
+            decode_bytewise(case.as_bytes()),
+            case,
+            "round-trip failed for {case:?}"
+        );
+    }
+}
+
+#[test]
+fn decoder_bytewise_zwj_family_emoji() {
+    let fam = "👨\u{200D}👩\u{200D}👧";
+    assert_eq!(decode_bytewise(fam.as_bytes()), fam);
+}
+
+// ---- output coalescing ----
+
+#[test]
+fn coalesce_joins_queued_chunks_in_order() {
+    let (tx, rx) = mpsc::channel::<String>();
+    for chunk in ["one", "-", "two"] {
+        tx.send(chunk.into()).unwrap();
+    }
+    let first = rx.recv().unwrap();
+    assert_eq!(coalesce(&rx, first), "one-two");
+}
+
+#[test]
+fn coalesce_stops_at_the_max_batch_size() {
+    let (tx, rx) = mpsc::channel::<String>();
+    let full = "x".repeat(OUTPUT_COALESCE_MAX_BYTES);
+    tx.send(full.clone()).unwrap();
+    tx.send("leftover".into()).unwrap();
+    let first = rx.recv().unwrap();
+    // `first` is already at the cap, so nothing further is consumed.
+    assert_eq!(coalesce(&rx, first).len(), OUTPUT_COALESCE_MAX_BYTES);
+    assert_eq!(rx.try_recv().unwrap(), "leftover");
+}
+
+#[test]
+fn coalesce_flushes_when_the_reader_closes() {
+    let (tx, rx) = mpsc::channel::<String>();
+    tx.send("last words".into()).unwrap();
+    let first = rx.recv().unwrap();
+    drop(tx);
+    assert_eq!(coalesce(&rx, first), "last words");
+}
