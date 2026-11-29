@@ -17,9 +17,10 @@
  *   bun scripts/version.ts bump 0.2.0           # set an exact version
  *   bun scripts/version.ts verify-tag v0.2.0    # tag must match the version
  *
- * Build-style tags (`v0.2.0-build.42`) are accepted by `verify-tag`: the
- * trailing `-build.<n>` is stripped before comparing, because it is minted by
- * CI and is not part of the checked-in version.
+ * Build-style tags (`v0.2.0-build.42`) and dev prerelease tags
+ * (`v0.2.0-dev.42`) are accepted by `verify-tag`: the trailing CI suffix is
+ * stripped before comparing, because it is minted by CI and is not part of
+ * the checked-in version.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -243,11 +244,14 @@ function bump(target: string): void {
 /** Validate that a release tag refers to the checked-in version. */
 function verifyTag(tag: string): void {
   const current = check();
-  const normalized = tag.trim().replace(/^v/, "").replace(/-build\.\d+$/, "");
+  const normalized = tag
+    .trim()
+    .replace(/^v/, "")
+    .replace(/-(build|dev)\.\d+$/, "");
   if (normalized !== current) {
     fail(
       `tag "${tag}" does not match the checked-in version "${current}" ` +
-        `(expected v${current}, optionally with -build.<n>)`,
+        `(expected v${current}, optionally with -build.<n> or -dev.<n>)`,
     );
   }
   console.log(`version: tag ${tag} matches ${current}`);

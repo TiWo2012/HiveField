@@ -4,6 +4,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { getSettings, updateSettings } from "../settings";
 import {
   checkForUpdates,
   installUpdate,
@@ -12,7 +13,7 @@ import {
   type UpdateDone,
   type UpdateInfo,
 } from "../updater";
-import { controlRow, el, section } from "./dom";
+import { controlRow, el, section, selectField } from "./dom";
 
 export function buildUpdatesTab(): HTMLElement {
   const panel = el("div", "settings-tab-panel");
@@ -21,6 +22,20 @@ export function buildUpdatesTab(): HTMLElement {
   hint.textContent =
     "Checks github.com/TiWo2012/HiveField for the latest release, downloads it, and installs it to the same location as the repo's install.sh (curl | sh). Restart hiveField to run the new version.";
   panel.appendChild(hint);
+
+  const s = getSettings();
+  const channelRow = controlRow(
+    "Update source",
+    selectField(
+      s.updateSource,
+      [
+        { value: "stable", label: "Stable (master)" },
+        { value: "dev", label: "Dev (dev branch)" },
+      ],
+      (updateSource) => void updateSettings({ updateSource }),
+    ),
+    "Dev tracks prereleases built from the dev branch; Stable only sees master releases.",
+  );
 
   const currentEl = el("span", "settings-update-value");
   currentEl.textContent = "…";
@@ -50,6 +65,7 @@ export function buildUpdatesTab(): HTMLElement {
   actions.append(checkBtn, installBtn);
 
   const updateSection = section("Updates");
+  updateSection.appendChild(channelRow);
   updateSection.appendChild(controlRow("Current version", currentEl));
   updateSection.appendChild(controlRow("Latest release", latestEl));
   updateSection.appendChild(controlRow("Install location", dirEl));
@@ -97,7 +113,7 @@ export function buildUpdatesTab(): HTMLElement {
     checkBtn.disabled = true;
     setStatus("Checking for updates…");
     try {
-      renderInfo(await checkForUpdates());
+      renderInfo(await checkForUpdates(getSettings().updateSource));
     } catch (err) {
       setStatus(`Check failed: ${String(err)}`, true);
       installBtn.disabled = true;
@@ -116,7 +132,7 @@ export function buildUpdatesTab(): HTMLElement {
     setProgress(0);
     setStatus("Downloading & installing…");
     try {
-      const done: UpdateDone = await installUpdate();
+      const done: UpdateDone = await installUpdate(getSettings().updateSource);
       setStatus(`Installed ${done.version} → ${done.path}. Restart hiveField to use it.`);
       void invoke("notify_desktop", {
         title: "hiveField updated",

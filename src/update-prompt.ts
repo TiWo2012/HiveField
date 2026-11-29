@@ -11,6 +11,7 @@
  * same client so both entry points share the install/progress/event wiring.
  */
 
+import { getSettings } from "./settings";
 import {
   checkForUpdates,
   installUpdate,
@@ -39,7 +40,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export async function checkForUpdatesOnStartup(): Promise<void> {
   if (document.querySelector(".update-prompt")) return;
   try {
-    const info = await checkForUpdates();
+    const info = await checkForUpdates(getSettings().updateSource);
     if (info.updateAvailable) showUpdatePrompt(info);
   } catch (err) {
     // Startup must not fail because GitHub is unreachable or rate-limited.
@@ -166,7 +167,7 @@ export function showUpdatePrompt(info: UpdateInfo): void {
         progressWrap.hidden = true;
       });
 
-      const done = await installUpdate();
+      const done = await installUpdate(info.source);
       installed = true;
       installing = false;
       progressWrap.hidden = true;

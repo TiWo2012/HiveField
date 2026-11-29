@@ -84,9 +84,11 @@ On startup hiveField checks GitHub for a newer release and, when one exists,
 shows a prominent prompt with the changelog and a **Download & install**
 button. Open **Settings → Updates** to see your current version and the latest
 release at any time, then **Check for updates** and **Download & install**.
-Restart hiveField to run the new version. You can also re-run the install
-one-liner for your platform; it installs to the same location the in-app
-updater uses.
+The **Update source** dropdown selects **Stable (master)** or **Dev (dev
+branch)**: dev builds are prereleases published from the dev branch, while
+stable only sees master releases. Restart hiveField to run the new version.
+You can also re-run the install one-liner for your platform; it installs to
+the same location the in-app updater uses.
 
 Every release publishes a `checksums.txt`, and both the updater and the
 installers refuse to install an asset whose SHA-256 entry is missing or does

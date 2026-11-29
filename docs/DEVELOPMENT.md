@@ -66,8 +66,9 @@ bun run version:check       # fail if the version files disagree
 bun run version:bump patch  # rewrite all three files (+ Cargo.lock)
 ```
 
-A push to `master` publishes a build release (`v0.1.2-build.12`). To cut a
-clean release, run **Actions → Release → Run workflow** with a `version` or
+A push to `master` publishes a build release (`v0.1.2-build.12`) and a push
+to `dev` publishes a dev prerelease (`v0.1.2-dev.12`). To cut a clean release,
+run **Actions → Release → Run workflow** with a `version` or
 `bump` input; `dry_run` builds every artifact without publishing. See
 [RELEASING.md](RELEASING.md) for the full process, tag rules, and
 changelog generation.

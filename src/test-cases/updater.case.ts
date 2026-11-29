@@ -36,15 +36,25 @@ const { checkForUpdates, installUpdate, onUpdateDone, onUpdateProgress } = await
 describe("updater commands", () => {
   test("checkForUpdates invokes updater_check and returns its result", async () => {
     const info = await checkForUpdates();
-    expect(invokes.at(-1)).toEqual({ cmd: "updater_check", args: undefined });
+    expect(invokes.at(-1)).toEqual({ cmd: "updater_check", args: { source: "stable" } });
     expect(info.currentVersion).toBe("1.0.0");
     expect(info.latestVersion).toBe("1.1.0");
   });
 
+  test("checkForUpdates forwards the dev update source", async () => {
+    await checkForUpdates("dev");
+    expect(invokes.at(-1)).toEqual({ cmd: "updater_check", args: { source: "dev" } });
+  });
+
   test("installUpdate invokes updater_install and returns its result", async () => {
     const done = await installUpdate();
-    expect(invokes.at(-1)).toEqual({ cmd: "updater_install", args: undefined });
+    expect(invokes.at(-1)).toEqual({ cmd: "updater_install", args: { source: "stable" } });
     expect(done).toEqual({ version: "1.1.0", path: "/opt/hivefield" });
+  });
+
+  test("installUpdate forwards the dev update source", async () => {
+    await installUpdate("dev");
+    expect(invokes.at(-1)).toEqual({ cmd: "updater_install", args: { source: "dev" } });
   });
 });
 

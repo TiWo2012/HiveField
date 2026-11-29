@@ -13,8 +13,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+/**
+ * Which release stream an update comes from: `stable` follows the latest
+ * non-prerelease release (built from master), `dev` follows the newest
+ * prerelease built from the dev branch.
+ */
+export type UpdateSource = "stable" | "dev";
+
 /** Result of `updater_check`: latest release + where it would be installed. */
 export interface UpdateInfo {
+  /** Release stream that supplied this result. */
+  source: UpdateSource;
   /** Version of the running app (from the backend's Cargo version). */
   currentVersion: string;
   /** Latest release tag from GitHub, without the leading `v`. */
@@ -52,13 +61,13 @@ export interface UpdateDone {
 }
 
 /** Query the backend for the latest release info (no download). */
-export function checkForUpdates(): Promise<UpdateInfo> {
-  return invoke<UpdateInfo>("updater_check");
+export function checkForUpdates(source: UpdateSource = "stable"): Promise<UpdateInfo> {
+  return invoke<UpdateInfo>("updater_check", { source });
 }
 
 /** Download the latest release and install it to the shared install dir. */
-export function installUpdate(): Promise<UpdateDone> {
-  return invoke<UpdateDone>("updater_install");
+export function installUpdate(source: UpdateSource = "stable"): Promise<UpdateDone> {
+  return invoke<UpdateDone>("updater_install", { source });
 }
 
 /** Subscribe to download progress; returns an unlisten function. */
