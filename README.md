@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo-badge.svg" width="112" alt="hiveField logo: a robotic beehive spaceship orbited by worker bees">
+</p>
+
 # hiveField Terminal
 
 A desktop terminal built with **Tauri v2** (Rust) and **xterm.js**, designed
