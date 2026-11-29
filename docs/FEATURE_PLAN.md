@@ -26,7 +26,8 @@ state belongs in `src/state.ts`, new session logic in `src/sessions.ts`.
 > `regex`/`wholeWord` options) were verified against the installed typings.
 > `toggleFullscreen()` (`Ctrl+F`) offers group-level maximize but is not the
 > per-panel zoom action planned in item **2**. Broadcast is toggled via the
-> keybind or the status-bar button; it has no command-palette entry yet.
+> keybind, the status-bar button, or the command-palette action ("Broadcast
+> input to all panes").
 > Line-number references are intentionally avoided — the file moved — so
 > search by symbol name instead. Each feature lands as its own branch →
 > rebase onto `dev` → `--ff-only` merge → branch/worktree cleanup, per

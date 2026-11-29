@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isKnownModeAll, modeIconAll } from "./agents";
+import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
 import type { KeybindAction } from "./keybinds";
 import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
@@ -165,6 +166,12 @@ export function buildPaletteItems(): PaletteItem[] {
       label: "Close active panel",
       detail: kb().closePanel,
       run: () => getApi().activePanel?.api.close(),
+    },
+    {
+      label: isBroadcasting() ? "Stop broadcasting input" : "Broadcast input to all panes",
+      detail: kb().broadcastToggle,
+      icon: "⤳",
+      run: () => toggleBroadcast(),
     },
     {
       label: "Send SIGINT to all panes",
