@@ -38,6 +38,8 @@ import {
   parkedKeyFor,
   parkedSessions,
   pendingOutputs,
+  popClosedSession,
+  recordClosedSession,
   refreshSidebarRunning,
   type SessionEntry,
   scheduleWorkspaceRefresh,
@@ -656,6 +658,25 @@ export function addPanelWithMode(
   return panel;
 }
 
+/**
+ * Reopen the most recently closed session (Ctrl+Shift+Z). Returns false when
+ * the history is empty. The old PTY is gone, so this starts a fresh session
+ * with the same mode and directory (and, for an auto-created worktree, a
+ * fresh checkout under the same name).
+ */
+export function reopenLastClosedSession(): boolean {
+  const closed = popClosedSession();
+  if (!closed) return false;
+  // A throwaway worktree is force-deleted when its session closes, so never
+  // hand its stale path to the new session: resolveWorktree then mints a
+  // fresh checkout, and the saved title doubles as its codename. Sessions
+  // with a persistent cwd (raw shells, Editor, restored worktrees) reopen
+  // right there.
+  const cwd = closed.worktreeWasAuto ? undefined : closed.cwd;
+  addPanelWithMode(closed.mode, undefined, cwd, closed.worktreeWasAuto ? closed.title : undefined);
+  return true;
+}
+
 /** The terminal entry backing the currently focused panel, if any. */
 export function activeSessionEntry(): SessionEntry | undefined {
   const panel = getApi().activePanel;
@@ -805,6 +826,14 @@ export function openSessionAtPoint(
 export function killParkedSession(sessionId: number): void {
   const entry = sessions.get(sessionId);
   if (entry) {
+    // Remember it for Ctrl+Shift+Z before tearing it down (the sidebar ✕ is
+    // the only way to close a session whose workspace is hidden).
+    recordClosedSession({
+      mode: entry.mode,
+      cwd: entry.cwd,
+      title: panelStatus.get(parkedKeyFor(sessionId))?.baseTitle ?? entry.mode,
+      worktreeWasAuto: entry.worktreePath !== undefined,
+    });
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
     if (entry.worktreePath) {

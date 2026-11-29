@@ -68,6 +68,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   terminal area (other splits/tabs hide); press again to restore the layout
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
+- `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the
+  most recently closed session — a fresh PTY with the same agent, directory,
+  and title. A throwaway worktree was deleted on close, so the reopened agent
+  gets a fresh checkout under the same name. The last ten closed sessions are
+  remembered per window
 - **Double-click a tab** (or `Ctrl+Shift+R`) to rename it; a custom name is
   never overwritten by program/OSC titles. Clearing the name reverts to
   automatic titles
@@ -244,6 +249,7 @@ Default bindings, as shipped (all rebindable):
 | Open directory… | `Ctrl+Shift+O` |
 | New window | `Ctrl+Shift+N` |
 | Close active panel | `Ctrl+Shift+W` |
+| Reopen last closed session | `Ctrl+Shift+Z` |
 | Rename active tab | `Ctrl+Shift+R` |
 | Paste clipboard | `Ctrl+Shift+V` |
 | Copy selection | `Ctrl+Shift+C` |

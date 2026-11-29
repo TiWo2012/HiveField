@@ -176,6 +176,7 @@ mock.module("../sessions", () => ({
     return { id: "new-panel" };
   },
   createTerminalComponent: () => null,
+  reopenLastClosedSession: () => true,
 }));
 mock.module("../settings", () => ({
   loadSettings: async () => {

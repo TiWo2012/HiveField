@@ -123,7 +123,8 @@ details, settings, and keybindings.
   worktree.
 - **Tabs & splits** — dockview-powered pane layout. Drag tabs to split or
   regroup, vim-style `Ctrl+H/J/K/L` focus movement, `Ctrl+F` fullscreen,
-  tab activity indicators, and renameable tabs.
+  tab activity indicators, and renameable tabs. `Ctrl+Shift+Z` reopens the
+  last closed session in a fresh worktree.
 - **Ten workspaces** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — independent layouts per
   launch directory, with background sessions that keep running and a splash
   screen listing recent projects.

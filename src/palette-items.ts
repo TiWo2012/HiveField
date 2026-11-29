@@ -18,6 +18,7 @@ import {
   cycleTab,
   isFullscreen,
   movePaneFocus,
+  reopenLastClosedSession,
   shortLabel,
   toggleFullscreen,
 } from "./sessions";
@@ -165,6 +166,12 @@ export function buildPaletteItems(): PaletteItem[] {
       label: "Close active panel",
       detail: kb().closePanel,
       run: () => getApi().activePanel?.api.close(),
+    },
+    {
+      label: "Reopen last closed session",
+      detail: kb().reopenSession,
+      icon: "↺",
+      run: () => reopenLastClosedSession(),
     },
     {
       label: "Send SIGINT to all panes",

@@ -6,9 +6,12 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  closedSessionHistory,
   discardSession,
   isDiscardedSession,
   isPanelActive,
+  popClosedSession,
+  recordClosedSession,
   refreshSidebarRunning,
   scheduleWorkspaceRefresh,
   setApi,
@@ -29,6 +32,47 @@ describe("discarded sessions", () => {
     // The 50 oldest ids were evicted once the cap was exceeded.
     expect(isDiscardedSession(50)).toBe(false);
     expect(isDiscardedSession(1)).toBe(false);
+  });
+});
+
+describe("closed session history", () => {
+  test("keeps sessions newest first and pops them one at a time", () => {
+    recordClosedSession({ mode: "opencode", cwd: "/tmp/a", title: "a", worktreeWasAuto: true });
+    recordClosedSession({
+      mode: "raw",
+      cwd: "/repo",
+      title: "shell@repo",
+      worktreeWasAuto: false,
+    });
+    expect(closedSessionHistory().map((e) => e.mode)).toEqual(["raw", "opencode"]);
+    expect(popClosedSession()?.mode).toBe("raw");
+    expect(popClosedSession()?.mode).toBe("opencode");
+    expect(popClosedSession()).toBeUndefined();
+  });
+
+  test("dedupes consecutive identical closes", () => {
+    const entry = { mode: "raw", cwd: "/repo", title: "shell", worktreeWasAuto: false };
+    recordClosedSession(entry);
+    recordClosedSession({ ...entry });
+    expect(closedSessionHistory()).toHaveLength(1);
+    popClosedSession();
+  });
+
+  test("keeps only the ten most recent sessions", () => {
+    for (let i = 0; i < 15; i++) {
+      recordClosedSession({
+        mode: `mode-${i}`,
+        title: `title-${i}`,
+        worktreeWasAuto: false,
+      });
+    }
+    const history = closedSessionHistory();
+    expect(history).toHaveLength(10);
+    expect(history[0].mode).toBe("mode-14");
+    expect(history[9].mode).toBe("mode-5");
+    while (popClosedSession() !== undefined) {
+      // drain so later tests start empty
+    }
   });
 });
 

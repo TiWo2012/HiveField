@@ -9,24 +9,28 @@ keybinding in `src/keybinds.ts`, palette/context-menu wiring in
 `src/main.ts`, settings in `src/settings.ts` + `src/settings-ui.ts`. New
 state belongs in `src/state.ts`, new session logic in `src/sessions.ts`.
 
-> **Status (audited 2026-11-28):** **1. Broadcast input** is **implemented**
+> **Status (audited 2026-11-29):** **1. Broadcast input** is **implemented**
 > — see `src/broadcast.ts` and `src/broadcast.test.ts`, with the
 > `broadcastToggle` keybind (`Ctrl+Shift+B`) in `src/keybinds.ts`, the
 > capture-phase interception in `src/keyboard.ts`, the `pty_write` fan-out
 > in `src/sessions.ts`, and the status-bar toggle in `src/status-bar.ts`.
-> The other four — **2. Pane maximize**, **3. Reopen last closed session**,
-> **4. Save/copy the session transcript**, and **5. Search upgrades
-> (regex + whole-word)** — are **still open**: no per-panel zoom action,
-> reopen stack, transcript capture/export, or `regex`/`wholeWord` search
-> options exist in the tree.
+> **3. Reopen last closed session** is also **implemented**: a bounded
+> window-scoped stack in `src/state.ts` (`recordClosedSession` /
+> `popClosedSession`), recorded from the panel teardown paths in
+> `src/main.ts` and `killParkedSession` in `src/sessions.ts`, reopened with
+> the `reopenSession` keybind (`Ctrl+Shift+Z`) and a command-palette action.
+> The other three — **2. Pane maximize**, **4. Save/copy the session
+> transcript**, and **5. Search upgrades (regex + whole-word)** — are **still
+> open**: no per-panel zoom action, transcript capture/export, or
+> `regex`/`wholeWord` search options exist in the tree.
 >
-> **Update (2026-11-28):** item **1** (broadcast) shipped; the remaining
-> items are a forward-looking backlog, not a changelog. The architecture
-> claims (dockview maximize API on `DockviewPanelApi`, the search addon's
-> `regex`/`wholeWord` options) were verified against the installed typings.
-> `toggleFullscreen()` (`Ctrl+F`) offers group-level maximize but is not the
-> per-panel zoom action planned in item **2**. Broadcast is toggled via the
-> keybind or the status-bar button; it has no command-palette entry yet.
+> **Update (2026-11-29):** items **1** (broadcast) and **3** (reopen) shipped;
+> the remaining items are a forward-looking backlog, not a changelog. The
+> architecture claims (dockview maximize API on `DockviewPanelApi`, the search
+> addon's `regex`/`wholeWord` options) were verified against the installed
+> typings. `toggleFullscreen()` (`Ctrl+F`) offers group-level maximize but is
+> not the per-panel zoom action planned in item **2**. Broadcast is toggled via
+> the keybind or the status-bar button; it has no command-palette entry yet.
 > Line-number references are intentionally avoided — the file moved — so
 > search by symbol name instead. Each feature lands as its own branch →
 > rebase onto `dev` → `--ff-only` merge → branch/worktree cleanup, per

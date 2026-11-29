@@ -36,6 +36,7 @@ const calls = {
   cycleTab: [] as number[],
   movePaneFocus: [] as string[],
   toggleFullscreen: 0,
+  reopenLastClosedSession: 0,
   switchToWorkspace: [] as number[],
   renamePanel: [] as string[],
   readText: 0,
@@ -75,6 +76,10 @@ mock.module("../sessions", () => ({
     return moveResult;
   },
   toggleFullscreen: () => calls.toggleFullscreen++,
+  reopenLastClosedSession: () => {
+    calls.reopenLastClosedSession++;
+    return true;
+  },
 }));
 mock.module("../broadcast", () => ({
   toggleBroadcast: () => calls.toggleBroadcast++,
@@ -144,6 +149,7 @@ beforeEach(async () => {
   calls.cycleTab = [];
   calls.movePaneFocus = [];
   calls.toggleFullscreen = 0;
+  calls.reopenLastClosedSession = 0;
   calls.switchToWorkspace = [];
   calls.renamePanel = [];
   calls.readText = 0;
@@ -180,6 +186,13 @@ describe("app actions", () => {
   test("Ctrl+Shift+W closes the active panel", () => {
     press("W", { ctrlKey: true, shiftKey: true });
     expect(closed).toBe(1);
+  });
+
+  test("Ctrl+Shift+Z reopens the last closed session", () => {
+    const event = press("Z", { ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.cancelBubble).toBe(true);
+    expect(calls.reopenLastClosedSession).toBe(1);
   });
 
   test("Ctrl+Shift+R renames the active tab", async () => {

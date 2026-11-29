@@ -33,3 +33,4 @@ x 2026-11-28 2026-11-28 add right sidebar with git status/commit graph/rollback 
 x 2026-11-28 2026-11-28 fix git controls pinned to the left edge of the window (class collision with commit rows)
 x 2026-11-28 2026-11-28 add startup update check with a prominent update prompt
 x 2026-11-28 2026-11-28 add dev-build indicator to the window title bar
+x 2026-11-29 2026-11-29 add a option to reopen the last session (Ctrl+Shift+Z)
