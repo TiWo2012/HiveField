@@ -10,17 +10,20 @@ keybinding in `src/keybinds.ts`, palette/context-menu wiring in
 state belongs in `src/state.ts`, new session logic in `src/sessions.ts`.
 
 > **Status (audited 2026-11-29):** **1. Broadcast input**, **2. Pane
-> maximize**, and **5. Search upgrades (regex + whole-word)** are
-> **implemented** — see `src/broadcast.ts` / `src/broadcast.test.ts`,
-> `togglePaneMaximize()` / `isPaneMaximized()` in `src/sessions.ts` (keybind
-> `Ctrl+Shift+M` plus palette and context-menu entries), and the `Alt+R` /
-> `Alt+W` regex/whole-word toggles in the `Ctrl+Shift+F` bar. The remaining
-> two — **3. Reopen last closed session** and **4. Save/copy the session
-> transcript** — are **still open**: no reopen stack or transcript
-> capture/export exists in the tree.
+> maximize**, **3. Reopen last closed session**, and **5. Search upgrades
+> (regex + whole-word)** are **implemented** — see `src/broadcast.ts` /
+> `src/broadcast.test.ts`, `togglePaneMaximize()` / `isPaneMaximized()` in
+> `src/sessions.ts` (keybind `Ctrl+Shift+M` plus palette and context-menu
+> entries), the bounded window-scoped closed-session stack in `src/state.ts`
+> (`recordClosedSession` / `popClosedSession`, fed from the panel teardown
+> paths in `src/main.ts` and `killParkedSession` in `src/sessions.ts`, and
+> reopened with `reopenSession` / `Ctrl+Shift+Z` plus a palette action), and
+> the `Alt+R` / `Alt+W` regex/whole-word toggles in the `Ctrl+Shift+F` bar.
+> The remaining one — **4. Save/copy the session transcript** — is **still
+> open**: no transcript capture/export exists in the tree.
 >
-> **Update (2026-11-29):** items **1**, **2**, and **5** shipped; the
-> remaining items are a forward-looking backlog, not a changelog. The
+> **Update (2026-11-29):** items **1**, **2**, **3**, and **5** shipped; the
+> remaining item is a forward-looking backlog, not a changelog. The
 > architecture claims (dockview maximize API on `DockviewPanelApi`, the search
 > addon's `regex`/`wholeWord` options) were verified against the installed
 > typings. Pane maximize uses `panel.api.maximize()`/`isMaximized()`/

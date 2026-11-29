@@ -13,6 +13,7 @@ export type KeybindAction =
   | "openDirectory"
   | "newWindow"
   | "closePanel"
+  | "reopenSession"
   | "renameTab"
   | "paste"
   | "copy"
@@ -55,6 +56,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "openDirectory", label: "Open directory…", group: "Sessions", default: "Ctrl+Shift+O" },
   { id: "newWindow", label: "New window", group: "Window", default: "Ctrl+Shift+N" },
   { id: "closePanel", label: "Close active panel", group: "Sessions", default: "Ctrl+Shift+W" },
+  {
+    id: "reopenSession",
+    label: "Reopen last closed session",
+    group: "Sessions",
+    default: "Ctrl+Shift+Z",
+  },
   { id: "renameTab", label: "Rename active tab", group: "Sessions", default: "Ctrl+Shift+R" },
   { id: "paste", label: "Paste clipboard", group: "Clipboard", default: "Ctrl+Shift+V" },
   { id: "copy", label: "Copy selection", group: "Clipboard", default: "Ctrl+Shift+C" },

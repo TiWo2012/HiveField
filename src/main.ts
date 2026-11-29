@@ -56,6 +56,7 @@ import {
   panelToSession,
   parkedSessions,
   pendingOutputs,
+  recordClosedSession,
   sessions,
   setApi,
   setSidebarHooks,
@@ -241,6 +242,14 @@ async function init() {
         // entry, panel status and timers are deliberately kept so the tab
         // indicator / agent-done notifications keep working while hidden.
       } else {
+        // Remember the session so Ctrl+Shift+Z can re-create it (fresh PTY,
+        // same mode/directory/title) before its state is torn down.
+        recordClosedSession({
+          mode: entry.mode,
+          cwd: entry.cwd,
+          title: panelStatus.get(panel.id)?.baseTitle ?? panel.title,
+          worktreeWasAuto: entry.worktreePath !== undefined,
+        });
         invoke("pty_kill", { sessionId }).catch(() => {});
         // Auto-created throwaway worktrees are torn down with the session.
         if (entry.worktreePath) {

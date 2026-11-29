@@ -41,13 +41,14 @@ mock.module("../sessions", () => ({
   isFullscreen: () => false,
   isPaneMaximized: () => false,
   movePaneFocus: () => {},
+  reopenLastClosedSession: () => true,
   shortLabel: (value: string) => value,
   toggleFullscreen: () => {},
   togglePaneMaximize: () => {},
 }));
 mock.module("../settings", () => ({
   getSettings: () => ({
-    keybinds: { broadcastToggle: "Ctrl+Shift+B" },
+    keybinds: { broadcastToggle: "Ctrl+Shift+B", reopenSession: "Ctrl+Shift+Z" },
     promptSnippets: [],
   }),
 }));
@@ -103,5 +104,15 @@ describe("broadcast palette action", () => {
     expect(item).toBeDefined();
     expect(item?.run).toBeFunction();
     broadcasting = false;
+  });
+});
+
+describe("reopen session palette action", () => {
+  test("offers reopening the last closed session with its shortcut", () => {
+    const item = buildPaletteItems().find((entry) => entry.label === "Reopen last closed session");
+    expect(item).toBeDefined();
+    expect(item?.group).toBe("Actions");
+    expect(item?.detail).toBe("Ctrl+Shift+Z");
+    expect(item?.icon).toBe("↺");
   });
 });

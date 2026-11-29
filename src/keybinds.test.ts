@@ -78,6 +78,13 @@ describe("keybind registry", () => {
     expect(DEFAULT_KEYBINDS.find).toBe("Ctrl+Shift+F");
   });
 
+  test("reopen session default is Ctrl+Shift+Z", () => {
+    expect(DEFAULT_KEYBINDS.reopenSession).toBe("Ctrl+Shift+Z");
+    // Must not collide with any other default binding.
+    const others = KEYBIND_ACTIONS.filter((a) => a.id !== "reopenSession").map((a) => a.default);
+    expect(others).not.toContain(DEFAULT_KEYBINDS.reopenSession);
+  });
+
   test("Ctrl+F matches the fullscreen binding", () => {
     expect(matchesKeybind(DEFAULT_KEYBINDS.fullscreen, keyEvent({ key: "F", ctrlKey: true }))).toBe(
       true,

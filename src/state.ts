@@ -34,6 +34,21 @@ export interface SessionEntry {
 }
 
 /**
+ * A recently closed session, kept so it can be reopened (Ctrl+Shift+Z).
+ * Only the information needed to re-create the session is retained — the old
+ * PTY is gone; reopening starts a fresh one.
+ */
+export interface ClosedSession {
+  mode: Mode;
+  /** Directory the session ran in, when it wasn't the launch dir. */
+  cwd?: string;
+  /** Tab title to reuse for the reopened session. */
+  title?: string;
+  /** True when `cwd` was a throwaway worktree that was force-deleted on close. */
+  worktreeWasAuto: boolean;
+}
+
+/**
  * A session parked in the background while its workspace slot is hidden.
  * The PTY keeps running and the terminal element (scrollback included) is
  * kept alive off-screen; it is moved back into the panel when the workspace
@@ -70,6 +85,43 @@ export interface PanelStatus {
 export const sessions = new Map<number, SessionEntry>();
 /** sessionId -> session kept running in the background (workspace hidden). */
 export const parkedSessions = new Map<number, ParkedSession>();
+
+/**
+ * Recently closed sessions, newest first. Window-scoped (like the layout) and
+ * bounded so a long session doesn't grow it without limit.
+ */
+const closedSessions: ClosedSession[] = [];
+const CLOSED_SESSION_LIMIT = 10;
+
+/** Record a closed session so Ctrl+Shift+Z can re-create it. */
+export function recordClosedSession(entry: ClosedSession): void {
+  const last = closedSessions[0];
+  // Closing the same session twice in a row (double-click on ✕, repeated
+  // shortcut) must not fill the history with duplicates.
+  if (
+    last &&
+    last.mode === entry.mode &&
+    last.cwd === entry.cwd &&
+    last.title === entry.title &&
+    last.worktreeWasAuto === entry.worktreeWasAuto
+  ) {
+    return;
+  }
+  closedSessions.unshift(entry);
+  if (closedSessions.length > CLOSED_SESSION_LIMIT) {
+    closedSessions.length = CLOSED_SESSION_LIMIT;
+  }
+}
+
+/** Take the most recently closed session off the stack (newest first). */
+export function popClosedSession(): ClosedSession | undefined {
+  return closedSessions.shift();
+}
+
+/** Snapshot of the closed-session history (newest first). */
+export function closedSessionHistory(): readonly ClosedSession[] {
+  return closedSessions;
+}
 
 /**
  * Status-map key for a parked session: unique per session, so it can never
