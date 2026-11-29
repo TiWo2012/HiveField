@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The Info.plist for the minimal Launchpad `.app` bundle. `version` is the
 /// full release version (e.g. `"0.1.2-build.12"`); the short version string

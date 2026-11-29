@@ -1,4 +1,5 @@
 use std::hash::{BuildHasher, Hasher};
+#[cfg(unix)]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

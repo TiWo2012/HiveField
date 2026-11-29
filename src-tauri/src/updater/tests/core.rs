@@ -3,6 +3,7 @@ use std::fs;
 
 use crate::updater::asset::*;
 use crate::updater::checksum::*;
+#[cfg(not(target_os = "windows"))]
 use crate::updater::install_dir::*;
 use crate::updater::version::*;
 

@@ -1,5 +1,8 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::path::PathBuf;
 
 use crate::updater::install::*;
 use crate::updater::launcher::*;

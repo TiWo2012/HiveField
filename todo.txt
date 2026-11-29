@@ -44,3 +44,4 @@ x 2026-11-29 2026-11-29 fix multi-pane streaming lag for real: frame-batched PTY
 x 2026-11-29 2026-11-29 Open Directory (and splash recent projects) switches the window's project so new panes and agent worktrees use that directory
 x 2026-11-29 2026-11-29 add loopback HTTP control API + agent skill
 x 2026-11-29 2026-11-29 publish dev prereleases on dev pushes + selectable stable/dev update source
+x 2026-11-29 2026-11-29 fix dev-release CI (platform-specific unused imports, coverage floor reset)
