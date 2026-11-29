@@ -40,8 +40,10 @@ mock.module("../context-menu", () => ({
 const sessionCalls = {
   addPanelWithMode: [] as unknown[][],
   toggleFullscreen: 0,
+  togglePaneMaximize: 0,
 };
 let fullscreen = false;
+let paneMaximized = false;
 mock.module("../sessions", () => ({
   addPanelWithMode: (...args: unknown[]) => {
     sessionCalls.addPanelWithMode.push(args);
@@ -50,6 +52,10 @@ mock.module("../sessions", () => ({
   isFullscreen: () => fullscreen,
   toggleFullscreen: () => {
     sessionCalls.toggleFullscreen++;
+  },
+  isPaneMaximized: () => paneMaximized,
+  togglePaneMaximize: () => {
+    sessionCalls.togglePaneMaximize++;
   },
 }));
 
@@ -145,11 +151,13 @@ beforeEach(() => {
   shown.length = 0;
   sessionCalls.addPanelWithMode = [];
   sessionCalls.toggleFullscreen = 0;
+  sessionCalls.togglePaneMaximize = 0;
   titleCalls.rename = [];
   searchCalls.open = 0;
   clipboardCalls.copies = [];
   clipboardCalls.paste = "clipboard text";
   fullscreen = false;
+  paneMaximized = false;
   panel = makePanel("panel-1");
   tabPanel = panel;
   state.sessions.clear();
@@ -186,6 +194,7 @@ describe("pane menu", () => {
       "Paste",
       "Send selection to",
       "Find",
+      "Maximize pane",
       "Fullscreen",
       "Rename tab",
       "Close panel",
@@ -220,10 +229,12 @@ describe("pane menu", () => {
     expect(panel.pasted).toEqual(["pasted!"]);
   });
 
-  test("Find, Fullscreen, Rename and Close dispatch to their modules", async () => {
+  test("Find, Maximize, Fullscreen, Rename and Close dispatch to their modules", async () => {
     const items = openPaneMenu();
     itemsByLabel(items, "Find").run?.();
     expect(searchCalls.open).toBe(1);
+    itemsByLabel(items, "Maximize pane").run?.();
+    expect(sessionCalls.togglePaneMaximize).toBe(1);
     itemsByLabel(items, "Fullscreen").run?.();
     expect(sessionCalls.toggleFullscreen).toBe(1);
     itemsByLabel(items, "Rename tab").run?.();
@@ -233,9 +244,12 @@ describe("pane menu", () => {
     expect(panel.closed).toBe(1);
   });
 
-  test("the Fullscreen label flips in fullscreen mode", () => {
+  test("the Fullscreen and Maximize labels flip in their modes", () => {
     fullscreen = true;
-    expect(itemsByLabel(openPaneMenu(), "Exit fullscreen")).toBeDefined();
+    paneMaximized = true;
+    const items = openPaneMenu();
+    expect(itemsByLabel(items, "Exit fullscreen")).toBeDefined();
+    expect(itemsByLabel(items, "Restore pane size")).toBeDefined();
   });
 
   test("New session offers every session mode and opens the chosen one", () => {
@@ -280,6 +294,7 @@ describe("tab and group menus", () => {
     expect(shown).toHaveLength(1);
     expect(shown[0].items.filter((i) => i.label).map((i) => i.label)).toEqual([
       "New split",
+      "Maximize pane",
       "Fullscreen",
       "Rename tab",
       "Close tab",

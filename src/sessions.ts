@@ -704,6 +704,32 @@ export function cycleTab(direction: 1 | -1): boolean {
 }
 
 /**
+ * True when the active panel is maximized (Ctrl+Shift+M). This is dockview's
+ * per-panel maximize, which fills the terminal area with the panel's group —
+ * the same visual as fullscreen, but tracked on the active panel so the
+ * action follows the pane the user is looking at.
+ */
+export function isPaneMaximized(): boolean {
+  return getApi().activePanel?.api.isMaximized() ?? false;
+}
+
+/**
+ * Toggle maximize on the active pane (Ctrl+Shift+M): the pane's group fills
+ * the whole terminal area; pressing again restores the layout. Returns true
+ * when a panel was active.
+ */
+export function togglePaneMaximize(): boolean {
+  const panel = getApi().activePanel;
+  if (!panel) return false;
+  if (panel.api.isMaximized()) {
+    panel.api.exitMaximized();
+  } else {
+    panel.api.maximize();
+  }
+  return true;
+}
+
+/**
  * True when a panel is currently fullscreened (dockview has a maximized
  * group). With a single panel the workspace is trivially fullscreen, but the
  * flag stays false so a Ctrl+F toggle does nothing there.

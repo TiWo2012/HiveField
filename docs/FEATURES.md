@@ -66,6 +66,9 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   group, then left to right within a group)
 - `Ctrl+F` — **fullscreen** the active split or tab: its group fills the whole
   terminal area (other splits/tabs hide); press again to restore the layout
+- `Ctrl+Shift+M` — **maximize** the active pane (tmux `Ctrl-b z` / iTerm
+  Zoom); press again to restore the layout. Also available from the pane and
+  tab context menus and the command palette
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
 - **Double-click a tab** (or `Ctrl+Shift+R`) to rename it; a custom name is
@@ -253,6 +256,7 @@ Default bindings, as shipped (all rebindable):
 | Open settings | `Ctrl+,` |
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Maximize active pane | `Ctrl+Shift+M` |
 | Fullscreen active pane | `Ctrl+F` |
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
