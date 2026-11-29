@@ -47,9 +47,13 @@ let bar: HTMLElement;
 let input: HTMLInputElement;
 let count: HTMLElement;
 let caseBtn: HTMLButtonElement;
+let regexBtn: HTMLButtonElement;
+let wholeWordBtn: HTMLButtonElement;
 
 let open = false;
 let caseSensitive = false;
+let regex = false;
+let wholeWord = false;
 /** Addon of the last terminal we highlighted, so we can clear it on close/switch. */
 let lastSearched: SearchAddon | undefined;
 /** Addons that already got an `onDidChangeResults` listener. */
@@ -77,33 +81,88 @@ function attachResultListener(addon: SearchAddon): void {
 }
 
 function searchOptions(incremental: boolean) {
-  return { caseSensitive, incremental, decorations: matchDecorations() };
+  return { caseSensitive, incremental, regex, wholeWord, decorations: matchDecorations() };
+}
+
+/** Is `pattern` a compileable regular expression? Only checked in regex mode. */
+function isValidRegex(pattern: string): boolean {
+  if (!regex) return true;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Mark the input red when the regex pattern cannot be compiled. */
+function setPatternInvalid(invalid: boolean): void {
+  input.classList.toggle("no-match", invalid);
+  input.setAttribute("aria-invalid", String(invalid));
+}
+
+function showNoMatches(): void {
+  count.textContent = "0/0";
+  count.classList.add("no-match");
 }
 
 function runSearch(direction: "next" | "prev"): void {
   const active = context?.getActive();
   const query = input.value;
   if (!active || !query) {
+    setPatternInvalid(false);
     count.textContent = "";
     lastSearched?.clearDecorations();
     lastSearched = undefined;
     return;
   }
+  // Regex mode: validate before touching the addon so an unfinished pattern
+  // (`foo(` while typing) shows a red counter instead of throwing.
+  if (!isValidRegex(query)) {
+    setPatternInvalid(true);
+    showNoMatches();
+    lastSearched?.clearDecorations();
+    lastSearched = undefined;
+    return;
+  }
+  setPatternInvalid(false);
   attachResultListener(active.searchAddon);
   if (lastSearched !== active.searchAddon) {
     lastSearched?.clearDecorations();
     lastSearched = active.searchAddon;
   }
-  if (direction === "next") {
-    active.searchAddon.findNext(query, searchOptions(true));
-  } else {
-    active.searchAddon.findPrevious(query, searchOptions(false));
+  try {
+    if (direction === "next") {
+      active.searchAddon.findNext(query, searchOptions(true));
+    } else {
+      active.searchAddon.findPrevious(query, searchOptions(false));
+    }
+  } catch {
+    // The addon can still reject a pattern our check accepts (engine-specific
+    // syntax); treat it like "no matches" rather than letting it escape.
+    showNoMatches();
   }
 }
 
 function toggleCase(): void {
   caseSensitive = !caseSensitive;
   caseBtn.classList.toggle("active", caseSensitive);
+  caseBtn.setAttribute("aria-pressed", String(caseSensitive));
+  runSearch("next");
+}
+
+function toggleRegex(): void {
+  regex = !regex;
+  regexBtn.classList.toggle("active", regex);
+  regexBtn.setAttribute("aria-pressed", String(regex));
+  input.placeholder = regex ? "Find regex…" : "Find…";
+  runSearch("next");
+}
+
+function toggleWholeWord(): void {
+  wholeWord = !wholeWord;
+  wholeWordBtn.classList.toggle("active", wholeWord);
+  wholeWordBtn.setAttribute("aria-pressed", String(wholeWord));
   runSearch("next");
 }
 
@@ -124,6 +183,7 @@ export function closeSearch(): void {
   open = false;
   bar.hidden = true;
   count.textContent = "";
+  setPatternInvalid(false);
   lastSearched?.clearDecorations();
   lastSearched = undefined;
   context?.getActive()?.terminal.focus();
@@ -195,7 +255,26 @@ export function initSearch(ctx: SearchContext): void {
   );
 
   caseBtn = buildButton("Aa", "Match case (Alt+C)", "search-bar-btn search-bar-case", toggleCase);
+  caseBtn.setAttribute("aria-pressed", "false");
   bar.appendChild(caseBtn);
+
+  regexBtn = buildButton(
+    ".*",
+    "Use regular expression (Alt+R) — matched per line",
+    "search-bar-btn search-bar-regex",
+    toggleRegex,
+  );
+  regexBtn.setAttribute("aria-pressed", "false");
+  bar.appendChild(regexBtn);
+
+  wholeWordBtn = buildButton(
+    "\\b",
+    "Match whole word (Alt+W)",
+    "search-bar-btn search-bar-whole-word",
+    toggleWholeWord,
+  );
+  wholeWordBtn.setAttribute("aria-pressed", "false");
+  bar.appendChild(wholeWordBtn);
 
   bar.appendChild(
     buildButton("✕", "Close search (Esc)", "search-bar-btn search-bar-close", closeSearch),
@@ -217,6 +296,12 @@ export function initSearch(ctx: SearchContext): void {
     } else if (e.altKey && (e.key === "c" || e.key === "C")) {
       e.preventDefault();
       toggleCase();
+    } else if (e.altKey && (e.key === "r" || e.key === "R")) {
+      e.preventDefault();
+      toggleRegex();
+    } else if (e.altKey && (e.key === "w" || e.key === "W")) {
+      e.preventDefault();
+      toggleWholeWord();
     }
   });
 

@@ -742,6 +742,11 @@ body {
   color: var(--hf-overlay0);
 }
 
+.search-bar-input.no-match {
+  border-color: var(--hf-red);
+  color: var(--hf-red);
+}
+
 .search-bar-count {
   min-width: 44px;
   text-align: center;
@@ -770,7 +775,9 @@ body {
   border-color: var(--hf-surface2);
 }
 
-.search-bar-btn.search-bar-case.active {
+.search-bar-btn.search-bar-case.active,
+.search-bar-btn.search-bar-regex.active,
+.search-bar-btn.search-bar-whole-word.active {
   background: var(--hf-accent);
   color: var(--hf-accent-fg);
   border-color: var(--hf-accent);

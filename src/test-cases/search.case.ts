@@ -104,6 +104,11 @@ beforeEach(() => {
   focused = 0;
   toggleKey = "Ctrl+Shift+F";
   input().value = "";
+  // Toggles persist at module scope; make every test start from "off".
+  for (const selector of [".search-bar-case", ".search-bar-regex", ".search-bar-whole-word"]) {
+    const btn = document.querySelector<HTMLButtonElement>(selector);
+    if (btn?.classList.contains("active")) btn.click();
+  }
   document.querySelector(".settings-backdrop")?.remove();
   const palette = document.querySelector<HTMLElement>(".palette-backdrop");
   if (palette) palette.hidden = true;
@@ -212,6 +217,73 @@ describe("searching", () => {
     expect(document.querySelector(".search-bar-case")?.classList.contains("active")).toBe(true);
     press("c", { altKey: true });
     expect(addon.calls.at(-1)?.options.caseSensitive).toBe(false);
+  });
+
+  test("Alt+R toggles regex mode and re-runs the search", () => {
+    search.openSearch();
+    type("foo\\d+");
+    press("r", { altKey: true });
+    expect(addon.calls.at(-1)?.options.regex).toBe(true);
+    expect(addon.calls.at(-1)?.options.wholeWord).toBe(false);
+    expect(document.querySelector(".search-bar-regex")?.classList.contains("active")).toBe(true);
+    expect(input().placeholder).toBe("Find regex…");
+    press("r", { altKey: true });
+    expect(addon.calls.at(-1)?.options.regex).toBe(false);
+    expect(input().placeholder).toBe("Find…");
+  });
+
+  test("Alt+W toggles whole-word matching", () => {
+    search.openSearch();
+    type("foo");
+    press("w", { altKey: true });
+    expect(addon.calls.at(-1)?.options.wholeWord).toBe(true);
+    expect(document.querySelector(".search-bar-whole-word")?.classList.contains("active")).toBe(
+      true,
+    );
+    press("w", { altKey: true });
+    expect(addon.calls.at(-1)?.options.wholeWord).toBe(false);
+  });
+
+  test("regex and whole-word compose", () => {
+    search.openSearch();
+    type("foo\\d+");
+    press("r", { altKey: true });
+    press("w", { altKey: true });
+    expect(addon.calls.at(-1)?.options).toMatchObject({ regex: true, wholeWord: true });
+  });
+
+  test("an invalid regex shows a red counter instead of searching", () => {
+    search.openSearch();
+    type("foo(");
+    press("r", { altKey: true });
+    expect(addon.calls).toHaveLength(1);
+    expect(count().textContent).toBe("0/0");
+    expect(count().classList.contains("no-match")).toBe(true);
+    expect(input().classList.contains("no-match")).toBe(true);
+    expect(input().getAttribute("aria-invalid")).toBe("true");
+
+    // Completing the pattern recovers.
+    type("foo(bar)");
+    expect(addon.calls.at(-1)?.query).toBe("foo(bar)");
+    expect(addon.calls.at(-1)?.options.regex).toBe(true);
+    expect(input().classList.contains("no-match")).toBe(false);
+
+    // Turning regex off accepts the same text literally.
+    press("r", { altKey: true });
+    type("foo(");
+    expect(addon.calls.at(-1)?.options.regex).toBe(false);
+    expect(input().classList.contains("no-match")).toBe(false);
+  });
+
+  test("an addon that rejects a pattern is treated as no matches", () => {
+    addon.findNext = () => {
+      throw new SyntaxError("bad pattern");
+    };
+    search.openSearch();
+    type("x");
+    expect(() => type("y")).not.toThrow();
+    expect(count().textContent).toBe("0/0");
+    expect(count().classList.contains("no-match")).toBe(true);
   });
 
   test("clearing the query clears highlights and the counter", () => {
