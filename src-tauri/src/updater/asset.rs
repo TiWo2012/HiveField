@@ -1,5 +1,7 @@
 use crate::net::HttpClient;
 
+use super::version::UpdateSource;
+
 /// GitHub repository that hosts releases (shared with install.sh/install.ps1).
 pub const REPO: &str = "TiWo2012/HiveField";
 /// GitHub Releases API base for `TiWo2012/HiveField`.
@@ -179,14 +181,46 @@ pub(crate) fn select_asset(release: &serde_json::Value, os: &str, arch: &str) ->
 
 /// Fetch the release JSON: the latest release, or the release for a pinned
 /// tag when `version` is set (`v` prefix optional).
+/// Whether a release tag is a CI dev build (`v<version>-dev.<run>`).
+pub(crate) fn is_dev_tag(tag: &str) -> bool {
+    tag.contains("-dev.")
+}
+
+/// Pick the newest dev release from the GitHub releases list response
+/// (newest first), ignoring stable releases.
+pub(crate) fn select_dev_release(releases: Vec<serde_json::Value>) -> Option<serde_json::Value> {
+    releases.into_iter().find(|release| {
+        release
+            .get("tag_name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(is_dev_tag)
+    })
+}
+
+/// Fetch the release JSON: the latest release for the selected source, or the
+/// release for a pinned tag when `version` is set (`v` prefix optional).
 pub(crate) fn fetch_release(
     client: &HttpClient,
     version: Option<&str>,
+    source: UpdateSource,
 ) -> Result<serde_json::Value, String> {
     let url = match version {
         Some(v) => format!("{API_BASE}/tags/{}", v.trim_start_matches('v')),
-        None => format!("{API_BASE}/latest"),
+        None => match source {
+            UpdateSource::Stable => format!("{API_BASE}/latest"),
+            // `/latest` only sees non-prereleases, so list releases and pick
+            // the newest tag minted by the dev-branch release run.
+            UpdateSource::Dev => format!("{API_BASE}?per_page=100"),
+        },
     };
     let text = client.get_text(&url)?;
+    if version.is_none() && source == UpdateSource::Dev {
+        let releases: Vec<serde_json::Value> = serde_json::from_str(&text)
+            .map_err(|e| format!("failed to parse GitHub releases JSON: {e}"))?;
+        return select_dev_release(releases).ok_or_else(|| {
+            "no dev release found; pushing to the dev branch publishes one automatically"
+                .to_string()
+        });
+    }
     serde_json::from_str(&text).map_err(|e| format!("failed to parse GitHub release JSON: {e}"))
 }

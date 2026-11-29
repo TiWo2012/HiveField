@@ -263,6 +263,16 @@ describe("updates tab", () => {
     );
   }
 
+  test("the update source selector persists the chosen release stream", () => {
+    settingsUi.openSettings("updates");
+    const select = rowByLabel("Update source").querySelector<HTMLSelectElement>("select")!;
+    expect(select.value).toBe("stable");
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["stable", "dev"]);
+    select.value = "dev";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(settings.getSettings().updateSource).toBe("dev");
+  });
+
   test("checking renders version info and enables install", async () => {
     settingsUi.openSettings("updates");
     const [check, install] = updateButtons();

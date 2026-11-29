@@ -104,10 +104,56 @@ fn manifest_covers_every_supported_platform_key() {
 }
 
 #[test]
+fn update_source_parses_aliases_and_rejects_unknown_values() {
+    assert_eq!(UpdateSource::parse(None), Ok(UpdateSource::Stable));
+    assert_eq!(UpdateSource::parse(Some("")), Ok(UpdateSource::Stable));
+    assert_eq!(
+        UpdateSource::parse(Some("stable")),
+        Ok(UpdateSource::Stable)
+    );
+    assert_eq!(
+        UpdateSource::parse(Some("master")),
+        Ok(UpdateSource::Stable)
+    );
+    assert_eq!(UpdateSource::parse(Some("MAIN")), Ok(UpdateSource::Stable));
+    assert_eq!(UpdateSource::parse(Some(" dev ")), Ok(UpdateSource::Dev));
+    assert!(UpdateSource::parse(Some("nightly")).is_err());
+}
+
+#[test]
+fn dev_tags_are_recognized() {
+    assert!(is_dev_tag("v0.2.0-dev.42"));
+    assert!(!is_dev_tag("v0.2.0"));
+    assert!(!is_dev_tag("v0.2.0-build.42"));
+}
+
+#[test]
+fn select_dev_release_skips_stable_releases() {
+    let releases = serde_json::json!([
+        {"tag_name": "v0.2.0"},
+        {"tag_name": "v0.2.0-build.99"},
+        {"tag_name": "v0.2.0-dev.42"},
+        {"tag_name": "v0.2.0-dev.41"},
+    ]);
+    let selected = select_dev_release(releases.as_array().unwrap().clone()).unwrap();
+    assert_eq!(selected["tag_name"], "v0.2.0-dev.42");
+}
+
+#[test]
+fn select_dev_release_returns_none_when_no_dev_build_exists() {
+    let releases = serde_json::json!([{"tag_name": "v0.2.0"}]);
+    assert!(select_dev_release(releases.as_array().unwrap().clone()).is_none());
+}
+
+#[test]
 fn checksums_url_points_at_the_release_manifest() {
     assert_eq!(
         checksums_url("0.2.0-build.9"),
         "https://github.com/TiWo2012/HiveField/releases/download/v0.2.0-build.9/checksums.txt"
+    );
+    assert_eq!(
+        checksums_url("0.2.0-dev.42"),
+        "https://github.com/TiWo2012/HiveField/releases/download/v0.2.0-dev.42/checksums.txt"
     );
 }
 

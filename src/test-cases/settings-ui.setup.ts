@@ -46,6 +46,7 @@ mock.module("@tauri-apps/api/event", () => ({
 }));
 
 const baseUpdateInfo = {
+  source: "stable",
   currentVersion: "1.0.0",
   latestVersion: "1.2.0",
   publishedAt: "",

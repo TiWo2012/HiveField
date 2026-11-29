@@ -38,3 +38,33 @@ pub(crate) fn full_version(pkg_version: &str, build: Option<&str>) -> String {
 pub(crate) fn current_version() -> String {
     full_version(env!("CARGO_PKG_VERSION"), option_env!("HF_BUILD_NUMBER"))
 }
+
+/// Which release stream the updater should follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateSource {
+    /// Latest non-prerelease release (built from `master`).
+    Stable,
+    /// Newest prerelease tagged `-dev.<run>` (built from `dev`).
+    Dev,
+}
+
+impl UpdateSource {
+    /// Parse the IPC argument. Missing/blank defaults to stable for
+    /// compatibility; `main`/`master` are accepted aliases for stable.
+    pub(crate) fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("stable") | Some("main") | Some("master") => Ok(Self::Stable),
+            Some("dev") => Ok(Self::Dev),
+            Some(other) => Err(format!(
+                "unknown update source \"{other}\" (expected \"stable\" or \"dev\")"
+            )),
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Dev => "dev",
+        }
+    }
+}

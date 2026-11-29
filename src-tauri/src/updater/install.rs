@@ -12,12 +12,13 @@ use super::asset::{asset_name, bin_name, fetch_release, platform, select_asset, 
 use super::checksum::verify_checksum;
 use super::install_dir::install_dir;
 use super::launcher::*;
-use super::version::{current_version, version_cmp};
+use super::version::{current_version, version_cmp, UpdateSource};
 /// The `updater_check` result: what the latest release is, which asset
 /// matches this platform, and where it would be installed.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
+    pub source: String,
     pub current_version: String,
     pub latest_version: String,
     pub published_at: String,
@@ -52,16 +53,17 @@ pub struct UpdateDone {
 /// anything. Async + `spawn_blocking`: the GitHub query is a network call and
 /// must not block the webview's IPC thread.
 #[tauri::command]
-pub async fn updater_check() -> Result<UpdateInfo, String> {
-    tauri::async_runtime::spawn_blocking(check_blocking)
+pub async fn updater_check(source: Option<String>) -> Result<UpdateInfo, String> {
+    let source = UpdateSource::parse(source.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || check_blocking(source))
         .await
         .map_err(|e| format!("update check task failed: {e}"))?
 }
 
-pub(crate) fn check_blocking() -> Result<UpdateInfo, String> {
+pub(crate) fn check_blocking(source: UpdateSource) -> Result<UpdateInfo, String> {
     let client = HttpClient::default();
     let pinned = pinned_version();
-    let release = fetch_release(&client, pinned.as_deref())?;
+    let release = fetch_release(&client, pinned.as_deref(), source)?;
     let (os, arch) = platform()?;
     let asset = select_asset(&release, os, arch).ok_or_else(|| {
         format!(
@@ -78,6 +80,7 @@ pub(crate) fn check_blocking() -> Result<UpdateInfo, String> {
     let current = current_version();
     let update_available = version_cmp(&latest, &current) == Ordering::Greater;
     Ok(UpdateInfo {
+        source: source.as_str().to_string(),
         current_version: current,
         latest_version: latest,
         published_at: release
@@ -108,8 +111,9 @@ pub(crate) fn check_blocking() -> Result<UpdateInfo, String> {
 /// `updater://done` once the binary is in place. Runs on a background thread;
 /// the frontend must not invoke a second install while one is running.
 #[tauri::command]
-pub async fn updater_install(app: AppHandle) -> Result<UpdateDone, String> {
-    tauri::async_runtime::spawn_blocking(move || install_blocking(&app))
+pub async fn updater_install(app: AppHandle, source: Option<String>) -> Result<UpdateDone, String> {
+    let source = UpdateSource::parse(source.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || install_blocking(&app, source))
         .await
         .map_err(|e| format!("update install task failed: {e}"))?
 }
@@ -122,10 +126,13 @@ pub(crate) fn pinned_version() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-pub(crate) fn install_blocking(app: &AppHandle) -> Result<UpdateDone, String> {
+pub(crate) fn install_blocking(
+    app: &AppHandle,
+    source: UpdateSource,
+) -> Result<UpdateDone, String> {
     let client = HttpClient::default();
     let pinned = pinned_version();
-    let release = fetch_release(&client, pinned.as_deref())?;
+    let release = fetch_release(&client, pinned.as_deref(), source)?;
     let version = release
         .get("tag_name")
         .and_then(serde_json::Value::as_str)
