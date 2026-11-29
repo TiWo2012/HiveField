@@ -152,7 +152,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## Multiple Windows
 
 - `Ctrl+Shift+O` (also **File → Open Directory…** and the command palette)
-  opens a native folder picker and starts a session in the chosen directory
+  opens a native folder picker and makes the chosen folder this window's
+  project, exactly like launching hiveField from a terminal there: its saved
+  workspace is restored (or the default agent starts there), later panes spawn
+  in it, and agent sessions get worktrees in that repository. Picking a recent
+  project on the welcome screen does the same
 - `Ctrl+Shift+N` (also **File → New Window** and the command palette) opens a
   new app window
 - Every window is fully independent: its own tabs/splits, sessions, workspace

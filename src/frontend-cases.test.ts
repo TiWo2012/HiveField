@@ -22,6 +22,7 @@ const CASES = [
   "keyboard",
   "main",
   "menus",
+  "open-directory",
   "palette",
   "palette-items",
   "right-sidebar",

@@ -31,6 +31,12 @@ export interface SessionEntry {
   cwd?: string;
   /** Throwaway worktree this session auto-created; force-deleted on close. */
   worktreePath?: string;
+  /**
+   * Repository root the worktree was created from. Kept so the checkout can
+   * be removed in the right repo even after the window switched projects
+   * (the backend worktree commands otherwise use the window's current cwd).
+   */
+  repoCwd?: string;
 }
 
 /**
