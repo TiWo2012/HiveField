@@ -173,6 +173,9 @@ mock.module("../search", () => ({
   isSearchOpen: () => searchOpen,
   rerunSearch: () => calls.rerunSearch++,
 }));
+mock.module("../api-bridge", () => ({
+  initApiBridge: () => {},
+}));
 mock.module("../sessions", () => ({
   activeSessionEntry: () => undefined,
   addPanelWithMode: (...args: unknown[]) => {

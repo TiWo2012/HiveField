@@ -42,14 +42,137 @@
 //!   CJK, Nerd Font codepoints, etc.).
 
 use crate::{PtyState, Unpoisoned};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+/// Maximum number of output bytes retained per session for the local HTTP API
+/// (`GET /v1/sessions/:id/output`). Old bytes are dropped from the front, so a
+/// long-running agent cannot grow the buffer without bound.
+const OUTPUT_LOG_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// A bounded, append-only log of a session's raw output bytes.
+///
+/// The terminal scrollback is capped by xterm.js and owned by the webview; the
+/// HTTP API needs a backend copy so an agent driving the app can read what a
+/// pane printed even when nobody is watching. Each byte has an absolute
+/// offset; readers can poll incrementally with `since`.
+pub struct OutputLog {
+    inner: Mutex<OutputLogInner>,
+}
+
+struct OutputLogInner {
+    data: VecDeque<u8>,
+    /// Absolute offset of `data[0]` (bytes dropped from the front are counted).
+    start: u64,
+}
+
+/// A slice read from an [`OutputLog`].
+pub struct OutputChunk {
+    /// Absolute offset of the first returned byte.
+    pub start: u64,
+    /// Offset the next read should pass as `since`.
+    pub next: u64,
+    /// Whether bytes before `start` were dropped (the reader fell behind).
+    pub truncated: bool,
+    pub data: String,
+}
+
+impl Default for OutputLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OutputLog {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(OutputLogInner {
+                data: VecDeque::new(),
+                start: 0,
+            }),
+        }
+    }
+
+    /// Append decoded output, evicting the oldest bytes past the cap.
+    pub fn append(&self, text: &str) {
+        let bytes = text.as_bytes();
+        let mut inner = self.inner.lock_unpoisoned();
+        inner.data.extend(bytes.iter().copied());
+        let excess = inner.data.len().saturating_sub(OUTPUT_LOG_MAX_BYTES);
+        if excess > 0 {
+            inner.data.drain(..excess);
+            inner.start += excess as u64;
+        }
+    }
+
+    /// Absolute offset one past the last byte written.
+    pub fn end(&self) -> u64 {
+        let inner = self.inner.lock_unpoisoned();
+        inner.start + inner.data.len() as u64
+    }
+
+    /// Read from `since` (defaults to the beginning) up to `limit` bytes.
+    ///
+    /// The returned string always ends on a UTF-8 character boundary, so a
+    /// caller polling a live stream never receives half a codepoint.
+    pub fn read(&self, since: Option<u64>, limit: Option<usize>) -> OutputChunk {
+        let inner = self.inner.lock_unpoisoned();
+        let end = inner.start + inner.data.len() as u64;
+        let requested = since.unwrap_or(inner.start);
+        let truncated = requested < inner.start;
+        let from = requested.max(inner.start);
+        if from >= end {
+            // Nothing new (or a caller-supplied offset past the end): never
+            // underflow, just report the current end as the next offset.
+            return OutputChunk {
+                start: end,
+                next: end,
+                truncated,
+                data: String::new(),
+            };
+        }
+        let available = (end - from) as usize;
+        let take = limit.unwrap_or(available).min(available);
+        let start_idx = (from - inner.start) as usize;
+        let mut slice: Vec<u8> = inner
+            .data
+            .iter()
+            .skip(start_idx)
+            .take(take)
+            .copied()
+            .collect();
+        // Trim a partial trailing UTF-8 sequence unless we reached the end.
+        if take < available {
+            while !slice.is_empty() && std::str::from_utf8(&slice).is_err() {
+                slice.pop();
+            }
+        }
+        let next = from + slice.len() as u64;
+        OutputChunk {
+            start: from,
+            next,
+            truncated,
+            data: String::from_utf8_lossy(&slice).into_owned(),
+        }
+    }
+}
+
+/// Public description of a live PTY session (used by the local HTTP API).
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: u64,
+    pub mode: String,
+    pub cwd: Option<String>,
+    pub window: Option<String>,
+    pub started_at_ms: u64,
+}
 
 /// A live PTY session: the master end of the pseudo-terminal plus the shell
 /// child process and a handle used to emit events to the frontend.
@@ -58,6 +181,14 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     /// window can tear the session down. `None` for sessions from before
     /// multi-window support (should not happen at runtime).
     window_label: Option<String>,
+    /// The session type the PTY was spawned as (agent id or `"raw"`).
+    mode: String,
+    /// Directory the shell was started in, when it differed from the default.
+    start_dir: Option<PathBuf>,
+    /// Wall-clock spawn time (epoch ms), for `GET /v1/sessions`.
+    started_at_ms: u64,
+    /// Bounded copy of everything the session printed, for the HTTP API.
+    output: Arc<OutputLog>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     writer: Box<dyn Write + Send>,
@@ -65,10 +196,33 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     hub: Arc<OutputHub<R>>,
 }
 
+impl<R: Runtime> PtySession<R> {
+    /// Metadata for `GET /v1/sessions`.
+    pub fn info(&self, id: u64) -> SessionInfo {
+        SessionInfo {
+            id,
+            mode: self.mode.clone(),
+            cwd: self
+                .start_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            window: self.window_label.clone(),
+            started_at_ms: self.started_at_ms,
+        }
+    }
+
+    /// The session's bounded output log.
+    pub fn output(&self) -> &Arc<OutputLog> {
+        &self.output
+    }
+}
+
 /// Per-session state in the [`OutputHub`].
 struct SessionOutput {
     /// The window that owns this session (never broadcast), if known.
     window_label: Option<String>,
+    /// Bounded transcript shared with the HTTP API.
+    output: Arc<OutputLog>,
     /// Set once the frontend has contacted the backend for this session (first
     /// write/resize). Until then, output is buffered so the initial prompt is
     /// not lost while the webview is still registering its event listeners.
@@ -144,11 +298,12 @@ impl<R: Runtime> OutputHub<R> {
 
     /// Start tracking a freshly spawned session. Output pushed before
     /// [`mark_ready`](Self::mark_ready) is buffered but not emitted.
-    fn register(&self, session_id: u64, window_label: Option<String>) {
+    fn register(&self, session_id: u64, window_label: Option<String>, output: Arc<OutputLog>) {
         self.state.lock_unpoisoned().sessions.insert(
             session_id,
             SessionOutput {
                 window_label,
+                output,
                 ready: false,
                 pending: String::new(),
                 sent: 0,
@@ -189,6 +344,10 @@ impl<R: Runtime> OutputHub<R> {
         }
         if let Some(session) = state.sessions.get_mut(&session_id) {
             session.pending.push_str(&data);
+            // The HTTP transcript is independent of the frontend's ack state:
+            // it records everything the PTY produced, even while backpressure
+            // holds delivery back.
+            session.output.append(&data);
         }
     }
 
@@ -510,9 +669,17 @@ pub fn spawn<R: Runtime>(
     // Events go only to the window that spawned the session (never broadcast),
     // so another window's frontend never buffers output it does not own.
     let hub = output_hub(app);
-    hub.register(session_id, window_label.clone());
+    let output = Arc::new(OutputLog::new());
+    hub.register(session_id, window_label.clone(), output.clone());
     let session = PtySession {
         window_label,
+        mode: mode.clone(),
+        start_dir,
+        started_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        output,
         master,
         child,
         writer,
@@ -852,6 +1019,28 @@ pub fn kill_window_sessions<R: Runtime>(state: &PtyState<R>, window_label: &str)
     }
 }
 
+/// Metadata for every live PTY session (sorted by id).
+pub fn sessions_info<R: Runtime>(state: &PtyState<R>) -> Vec<SessionInfo> {
+    let guard = state.sessions.lock_unpoisoned();
+    let mut out: Vec<SessionInfo> = guard.iter().map(|(id, s)| s.info(*id)).collect();
+    out.sort_by_key(|s| s.id);
+    out
+}
+
+/// Clone the output log of a session, or `NotFound` when it is gone.
+pub fn output_log<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<Arc<OutputLog>> {
+    let guard = state.sessions.lock_unpoisoned();
+    guard
+        .get(&session_id)
+        .map(|s| s.output.clone())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no pty session with id {session_id}"),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,6 +1051,55 @@ mod tests {
 
     fn empty_state() -> PtyState<MockRuntime> {
         PtyState::<MockRuntime>::default()
+    }
+
+    // ---- output log (bounded transcript for the local HTTP API) ----
+
+    #[test]
+    fn output_log_reads_incrementally() {
+        let log = OutputLog::new();
+        log.append("hello ");
+        log.append("world");
+        let chunk = log.read(Some(0), None);
+        assert_eq!(chunk.start, 0);
+        assert_eq!(chunk.next, 11);
+        assert_eq!(chunk.data, "hello world");
+        assert!(!chunk.truncated);
+        assert_eq!(log.read(Some(6), None).data, "world");
+        assert_eq!(log.end(), 11);
+    }
+
+    #[test]
+    fn output_log_evicts_old_bytes_and_reports_truncation() {
+        let log = OutputLog::new();
+        let big = "x".repeat(OUTPUT_LOG_MAX_BYTES + 10);
+        log.append(&big);
+        let chunk = log.read(Some(0), Some(16));
+        assert!(chunk.truncated, "reader behind the buffer must be told");
+        assert_eq!(chunk.start, 10);
+        assert_eq!(chunk.data, "x".repeat(16));
+        assert_eq!(log.read(None, Some(4)).data, "xxxx");
+    }
+
+    #[test]
+    fn output_log_never_splits_a_utf8_character() {
+        let log = OutputLog::new();
+        log.append("aé");
+        // "a" is 1 byte, "é" is 2; a 2-byte window must stop after "a".
+        let chunk = log.read(Some(0), Some(2));
+        assert_eq!(chunk.data, "a");
+        assert_eq!(chunk.next, 1);
+        assert_eq!(log.read(Some(1), Some(2)).data, "é");
+    }
+
+    #[test]
+    fn output_log_offset_past_end_is_empty_not_a_panic() {
+        let log = OutputLog::new();
+        log.append("abc");
+        let chunk = log.read(Some(99), None);
+        assert_eq!(chunk.data, "");
+        assert_eq!(chunk.next, 3);
+        assert!(!chunk.truncated);
     }
 
     #[test]
@@ -1198,7 +1436,7 @@ mod tests {
     #[test]
     fn hub_buffers_until_ready_then_emits_one_batch() {
         let (hub, events) = mock_hub();
-        hub.register(1, None);
+        hub.register(1, None, Arc::new(OutputLog::new()));
         hub.push(1, "hello".into());
         hub.flush_frame();
         assert!(
@@ -1220,7 +1458,7 @@ mod tests {
     fn hub_batches_every_streaming_session_into_one_event() {
         let (hub, events) = mock_hub();
         for id in [1, 2, 3] {
-            hub.register(id, None);
+            hub.register(id, None, Arc::new(OutputLog::new()));
             hub.mark_ready(id);
             hub.push(id, format!("pane-{id}"));
             hub.push(id, "!".into());
@@ -1256,7 +1494,7 @@ mod tests {
     #[test]
     fn hub_acks_release_flow_control() {
         let (hub, _events) = mock_hub();
-        hub.register(1, None);
+        hub.register(1, None, Arc::new(OutputLog::new()));
         hub.mark_ready(1);
         hub.push(1, "abcdef".into());
         hub.flush_frame();
@@ -1272,7 +1510,7 @@ mod tests {
     #[test]
     fn hub_close_flushes_the_last_chunk_and_forgets_the_session() {
         let (hub, events) = mock_hub();
-        hub.register(1, None);
+        hub.register(1, None, Arc::new(OutputLog::new()));
         hub.mark_ready(1);
         hub.push(1, "last words".into());
         hub.close(1);
@@ -1287,7 +1525,7 @@ mod tests {
     #[test]
     fn hub_remove_drops_buffered_output() {
         let (hub, events) = mock_hub();
-        hub.register(1, None);
+        hub.register(1, None, Arc::new(OutputLog::new()));
         hub.mark_ready(1);
         hub.push(1, "gone".into());
         hub.remove(1);
@@ -1302,6 +1540,7 @@ mod tests {
     fn outstanding_bytes_are_sent_minus_acked() {
         let session = SessionOutput {
             window_label: None,
+            output: Arc::new(OutputLog::new()),
             ready: true,
             pending: String::new(),
             sent: 100,
@@ -1314,6 +1553,7 @@ mod tests {
     fn outstanding_bytes_never_underflow() {
         let session = SessionOutput {
             window_label: None,
+            output: Arc::new(OutputLog::new()),
             ready: true,
             pending: String::new(),
             sent: 10,
