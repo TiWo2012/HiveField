@@ -45,3 +45,6 @@ x 2026-11-29 2026-11-29 Open Directory (and splash recent projects) switches the
 x 2026-11-29 2026-11-29 add loopback HTTP control API + agent skill
 x 2026-11-29 2026-11-29 publish dev prereleases on dev pushes + selectable stable/dev update source
 x 2026-11-29 2026-11-29 fix dev-release CI (platform-specific unused imports, coverage floor reset)
+x 2026-11-29 2026-11-29 add kitty graphics protocol image support to terminals
+x 2026-11-29 2026-11-29 add project logo (hive-ship mark) + README header
+x 2026-11-29 2026-11-29 regenerate app icons from the new logo (incl. install.sh icon blob)

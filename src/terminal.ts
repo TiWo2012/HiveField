@@ -12,6 +12,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { handleBell } from "./bell";
+import { KittyGraphics, type KittySegment } from "./kitty-graphics";
 import { type AppSettings, getSettings } from "./settings";
 import { getApi, panelToSession, sessions } from "./state";
 import { getTheme } from "./themes";
@@ -246,6 +247,76 @@ export function setFollowing(terminal: Terminal, following: boolean): void {
 }
 
 /**
+ * Kitty graphics state for each terminal. The state is created lazily on the
+ * first write so a terminal that never sees an image pays only for the parser
+ * fast path (a single `indexOf`).
+ */
+const kittyStates = new WeakMap<Terminal, KittyGraphics>();
+
+function kittyFor(terminal: Terminal): KittyGraphics {
+  let kitty = kittyStates.get(terminal);
+  if (!kitty) {
+    kitty = new KittyGraphics(terminal);
+    kittyStates.set(terminal, kitty);
+  }
+  return kitty;
+}
+
+/**
+ * Route kitty graphics protocol replies (e.g. `i=1;OK`) back to the PTY.
+ * Call after a session id is known; before that, replies are simply dropped.
+ */
+export function setKittyResponder(terminal: Terminal, responder: (data: string) => void): void {
+  kittyFor(terminal).setResponder(responder);
+}
+
+/** Keep the viewport pinned after a write segment has been parsed. */
+function afterWrite(terminal: Terminal, onParsed?: () => void): void {
+  if (isFollowing(terminal) || isAtBottom(terminal)) terminal.scrollToBottom();
+  onParsed?.();
+}
+
+/**
+ * Write text and graphics commands in order.
+ *
+ * Text is handed to xterm and the next segment waits for its parse callback,
+ * so a placement that follows text is anchored at the cursor position xterm
+ * actually reached (and the newlines that advance past the image land after
+ * the placement's marker). Plain output — the overwhelmingly common case — is
+ * a single write and keeps the old behaviour exactly.
+ */
+function writeSegments(
+  terminal: Terminal,
+  kitty: KittyGraphics,
+  segments: KittySegment[],
+  index: number,
+  onParsed?: () => void,
+): void {
+  while (index < segments.length) {
+    const segment = segments[index];
+    index++;
+    if (typeof segment === "string") {
+      if (!segment) continue;
+      terminal.write(segment, () => {
+        afterWrite(terminal, index >= segments.length ? onParsed : undefined);
+        if (index < segments.length) writeSegments(terminal, kitty, segments, index, onParsed);
+      });
+      return;
+    }
+
+    const rows = kitty.handle(segment);
+    if (rows > 0) {
+      terminal.write("\r\n".repeat(rows), () => {
+        afterWrite(terminal, index >= segments.length ? onParsed : undefined);
+        if (index < segments.length) writeSegments(terminal, kitty, segments, index, onParsed);
+      });
+      return;
+    }
+  }
+  onParsed?.();
+}
+
+/**
  * Write data to a terminal, keeping the viewport pinned to the bottom.
  *
  * Pins when the user is following output OR the viewport is already at the
@@ -255,6 +326,9 @@ export function setFollowing(terminal: Terminal, following: boolean): void {
  * and lets output follow again. The second keeps the old behavior of snapping
  * back when the viewport visually sits at the bottom without ever yanking a
  * user who is genuinely reading scrollback.
+ *
+ * Kitty graphics APC sequences are stripped and rendered by `kitty-graphics`;
+ * the remaining text is written to xterm unchanged.
  *
  * xterm parses writes asynchronously (its internal write buffer drains on a
  * later tick), so the checks re-run inside the callback instead of capturing
@@ -266,10 +340,13 @@ export function setFollowing(terminal: Terminal, following: boolean): void {
  * producing output faster than the terminal can render it.
  */
 export function writeToTerminal(terminal: Terminal, data: string, onParsed?: () => void): void {
-  terminal.write(data, () => {
-    if (isFollowing(terminal) || isAtBottom(terminal)) terminal.scrollToBottom();
-    onParsed?.();
-  });
+  const kitty = kittyFor(terminal);
+  const segments = kitty.feed(data);
+  if (segments.length === 1 && typeof segments[0] === "string") {
+    terminal.write(segments[0], () => afterWrite(terminal, onParsed));
+    return;
+  }
+  writeSegments(terminal, kitty, segments, 0, onParsed);
 }
 
 export function syncSize(sessionId: number, fitAddon: FitAddon, terminal: Terminal): boolean {

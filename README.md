@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo-badge.svg" width="112" alt="hiveField logo: a robotic beehive spaceship orbited by worker bees">
+</p>
+
 # hiveField Terminal
 
 A desktop terminal built with **Tauri v2** (Rust) and **xterm.js**, designed
@@ -145,7 +149,9 @@ details, settings, and keybindings.
   alerts.
 - **Appearance** — 11 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
   Gruvbox, Solarized, GitHub, Abyss), background opacity, font controls,
-  ligatures, cursor blink, and full Unicode support.
+  ligatures, cursor blink, and full Unicode support. Terminals also support
+  the **kitty graphics protocol**, so inline images from `icat`, `chafa` and
+  similar tools render in place.
 - **Comforts** — prompt snippets, file/folder drag & drop with shell quoting,
   a fuzzy command palette, a keyboard-navigable context menu, completely
   rebindable shortcuts, and `hivefield --doctor` diagnostics.

@@ -107,6 +107,27 @@ describe("writeToTerminal", () => {
     expect(stub.scrolls).toBe(0);
   });
 
+  test("strips kitty graphics and writes the surrounding text in order", () => {
+    const writes: string[] = [];
+    let acks = 0;
+    const terminal = {
+      buffer: { active: { viewportY: 0, baseY: 0, cursorX: 0, cursorY: 0 } },
+      write(data: string, callback?: () => void) {
+        writes.push(data);
+        callback?.();
+      },
+      scrollToBottom() {},
+    } as unknown as Terminal;
+    const image = "\x1b_Ga=T,f=100,s=8,v=16,i=1;AAAA\x1b\\";
+
+    writeToTerminal(terminal, `before${image}after`, () => acks++);
+
+    // The image sequence is consumed, its row advance is written after the
+    // preceding text, and the following text waits for that write.
+    expect(writes).toEqual(["before", "\r\n", "after"]);
+    expect(acks).toBe(1);
+  });
+
   test("re-checks follow state inside the async write callback", () => {
     const stub = stubTerminal(2, 10);
     setFollowing(stub.terminal, true);

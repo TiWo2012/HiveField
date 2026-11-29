@@ -312,7 +312,7 @@ branch/worktree cleanup, per the repo workflow (`AGENTS.md`).
 
 ## Non-goals (explicitly out of scope for now)
 
-- Image/Sixel/kitty-graphics support (xterm.js has no first-party addon).
+- Sixel support (kitty graphics is implemented in `src/kitty-graphics.ts`).
 - SSH/connection bookmarks and a connection manager.
 - tmux-style full session persistence across app restarts (PTYs die with the
   process; would need an external multiplexer).
