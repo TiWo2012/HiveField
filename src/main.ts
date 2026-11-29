@@ -20,6 +20,7 @@ import {
 import "dockview/dist/styles/dockview.css";
 import "./styles.css";
 import { isKnownModeAll, RAW_MODE } from "./agents";
+import { initApiBridge } from "./api-bridge";
 import {
   isHiveFieldDrag,
   markDragOpenedSession,
@@ -186,6 +187,10 @@ async function init() {
     }),
   );
   applyUiTheme(getSettings());
+
+  // Local HTTP control API: answer bridged UI actions (panes, tabs,
+  // workspaces, broadcast) for `src-tauri/src/api.rs`.
+  initApiBridge();
 
   // Right sidebar: git status/history graph, branches, and a file explorer.
   initRightSidebar();

@@ -134,6 +134,13 @@ export interface AppSettings {
   keybinds: Record<KeybindAction, string>;
   /** Prompt snippets offered via Ctrl+Shift+P → "Insert prompt…". */
   promptSnippets: PromptSnippet[];
+  /**
+   * Enable the local-only HTTP control API (127.0.0.1). Requires a restart to
+   * take effect because the listener is started during app boot.
+   */
+  apiEnabled: boolean;
+  /** Loopback port for the control API (default 4777). Restart to apply. */
+  apiPort: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -167,6 +174,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customAgents: [],
   keybinds: { ...DEFAULT_KEYBINDS },
   promptSnippets: DEFAULT_PROMPT_SNIPPETS,
+  apiEnabled: true,
+  apiPort: 4777,
 };
 
 /**
@@ -375,6 +384,11 @@ function normalize(value: unknown): AppSettings {
     customAgents,
     keybinds: pickKeybinds(v.keybinds),
     promptSnippets: pickSnippets("promptSnippets", DEFAULT_SETTINGS.promptSnippets),
+    apiEnabled: pickBool("apiEnabled", DEFAULT_SETTINGS.apiEnabled),
+    apiPort: Math.max(
+      1024,
+      Math.min(65535, Math.floor(pickNum("apiPort", DEFAULT_SETTINGS.apiPort))),
+    ),
   };
   // Preserve unknown keys from the stored document so fields written by a
   // *newer* app survive a round-trip through this version (the backend stores

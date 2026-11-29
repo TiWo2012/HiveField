@@ -15,6 +15,16 @@ fn main() {
         );
         return;
     }
+    // `hivefield --api-info`: print the local control API URL and bearer token
+    // (same JSON an agent needs), also without booting the app.
+    if std::env::args().any(|a| a == "--api-info" || a == "api-info") {
+        let info = hivefield_lib::api_info_cli();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&info).expect("api info must serialize")
+        );
+        return;
+    }
     // Install the panic hook before booting Tauri: a panic during startup gets
     // the same payload + backtrace trail as one after the logger is ready.
     hivefield_lib::install_panic_hook();

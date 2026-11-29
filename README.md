@@ -149,6 +149,12 @@ details, settings, and keybindings.
   rebindable shortcuts, and `hivefield --doctor` diagnostics.
 - **Multiple windows** — every window is independent, scoped to its own launch
   directory, with its own tabs, sessions, and saved layout.
+- **Agent control API** — a loopback-only HTTP API on `127.0.0.1` lets AI
+  coding agents create/split/close panes, type into sessions, read terminal
+  output, switch workspaces, toggle broadcast, change settings, and run
+  git/file operations. Bearer-token protected; see
+  [docs/API.md](docs/API.md) and the `hivefield-control`
+  [agent skill](.opencode/skills/hivefield-control/SKILL.md).
 
 ---
 
@@ -190,6 +196,7 @@ and local release builds. Releases are cut by CI — see
 | [docs/FEATURES.md](docs/FEATURES.md) | Full feature reference, keybind table, configuration, diagnostics, logs |
 | [docs/INSTALL.md](docs/INSTALL.md) | Per-platform install, updating, launcher entries, checksums |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Frontend/backend layout, Rust modules, IPC command & event reference |
+| [docs/API.md](docs/API.md) | Local HTTP control API for AI agents and scripts |
 | [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md) | Transparency wiring and per-platform status |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Requirements, dev setup, checks, release builds, contributing |
 | [docs/RELEASING.md](docs/RELEASING.md) | Version model, tags, changelog generation |
