@@ -29,6 +29,9 @@ impl<T> Unpoisoned<T> for std::sync::Mutex<T> {
 pub struct PtyState<R: tauri::Runtime = tauri::Wry> {
     pub sessions: Mutex<HashMap<u64, pty::PtySession<R>>>,
     pub(crate) next_id: AtomicU64,
+    /// The shared PTY output hub (frame batching + flow control), created
+    /// lazily by the first spawn. All sessions in the app feed it.
+    pub(crate) hub: Mutex<Option<std::sync::Arc<pty::OutputHub<R>>>>,
 }
 
 impl<R: tauri::Runtime> Default for PtyState<R> {
@@ -36,6 +39,7 @@ impl<R: tauri::Runtime> Default for PtyState<R> {
         Self {
             sessions: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            hub: Mutex::new(None),
         }
     }
 }

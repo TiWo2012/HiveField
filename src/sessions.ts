@@ -12,11 +12,15 @@ export {
   addPanelWithMode,
   cycleTab,
   isFullscreen,
+  isPaneMaximized,
   killParkedSession,
   movePaneFocus,
   openSessionAtPoint,
+  removeSessionWorktree,
+  reopenLastClosedSession,
   shortLabel,
   toggleFullscreen,
+  togglePaneMaximize,
 } from "./sessions/actions";
 export { createTerminalComponent } from "./sessions/component";
 export { generateSessionName } from "./sessions/worktree";

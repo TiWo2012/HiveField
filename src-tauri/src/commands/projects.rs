@@ -1,4 +1,8 @@
+use std::path::PathBuf;
+
 use crate::windows;
+use tauri::Manager;
+
 use crate::workspace;
 
 use super::window_cwd;
@@ -10,6 +14,32 @@ use super::window_cwd;
 #[tauri::command]
 pub(crate) fn workspace_cwd(window: tauri::WebviewWindow) -> Result<String, String> {
     window_cwd(&window)
+}
+
+/// IPC command: re-scope the invoking window to another project directory.
+///
+/// This is what "Open Directory…" and the splash's recent-projects list use:
+/// the chosen folder becomes the window's launch directory, so every session
+/// started afterwards spawns there, agent worktrees are created in *that*
+/// repo, the git sidebar follows it, and the workspace document is keyed by
+/// it — exactly as if hiveField had been launched from a terminal in that
+/// folder. The path is canonicalized (matching what `workspace_cwd` returns
+/// for the main window) and must exist as a directory. Returns the canonical
+/// path; the frontend reloads that directory's saved workspace.
+#[tauri::command]
+pub(crate) fn window_set_cwd(window: tauri::WebviewWindow, cwd: String) -> Result<String, String> {
+    if cwd.trim().is_empty() {
+        return Err("directory must not be empty".to_string());
+    }
+    let path = PathBuf::from(&cwd);
+    if !path.is_dir() {
+        return Err(format!("not a directory: {cwd}"));
+    }
+    let canonical = path.canonicalize().unwrap_or(path);
+    window
+        .state::<windows::WindowState>()
+        .register(window.label(), canonical.clone());
+    Ok(canonical.to_string_lossy().into_owned())
 }
 
 /// IPC command: read the stored layout for a launch directory (`cwd`), or

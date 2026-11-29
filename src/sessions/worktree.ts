@@ -3,11 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { agentUsesWorktreeAll, isAgentModeAll } from "../agents";
 import { customs, type Mode } from "../modes";
 import { getSettings } from "../settings";
+import { getWorkspaceCwd } from "../workspace";
 
 /** Result of the `git_worktree_auto_create` IPC command. */
 interface AutoWorktree {
   path: string;
   branch: string;
+  repo: string;
 }
 
 /** Random-ish codename used to label a fresh opencode session's worktree. */
@@ -81,7 +83,7 @@ export async function resolveWorktree(
   mode: Mode,
   cwd: string | undefined,
   name: string | undefined,
-): Promise<{ cwd?: string; name?: string; created: boolean }> {
+): Promise<{ cwd?: string; name?: string; created: boolean; repo?: string }> {
   if (!isAgentModeAll(mode, customs())) return { cwd, created: false };
   // Agents that opt out of worktrees (the Editor) run in the launch dir:
   // an editor edits real files, and a throwaway checkout would swallow them.
@@ -103,8 +105,11 @@ export async function resolveWorktree(
     const created = await invoke<AutoWorktree>("git_worktree_auto_create", {
       name: sessionName,
       baseDir,
+      // Create the worktree in the project this window is scoped to, even if
+      // a project switch is still settling in the backend.
+      ...(getWorkspaceCwd() ? { cwd: getWorkspaceCwd() } : {}),
     });
-    return { cwd: created.path, name: sessionName, created: true };
+    return { cwd: created.path, name: sessionName, created: true, repo: created.repo };
   } catch {
     // Not inside a git repo (or git unavailable): run in the launch dir.
     return { cwd: undefined, name: undefined, created: false };

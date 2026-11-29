@@ -14,6 +14,7 @@ import {
   trackInputLine,
 } from "../input-line";
 import { customs, DEFAULT_MODE, type Mode } from "../modes";
+import { ackOutput } from "../output-acks";
 import { getSettings } from "../settings";
 import {
   panelStatus,
@@ -364,6 +365,7 @@ export function createTerminalComponent(): IContentRenderer {
             cwd: resolved.cwd,
             // Only auto-created throwaway worktrees are force-deleted on close.
             ...(resolved.created ? { worktreePath: resolved.cwd } : {}),
+            ...(resolved.repo ? { repoCwd: resolved.repo } : {}),
           };
           sessions.set(id, entry);
           panelToSession.set(panelApi.id, id);
@@ -376,7 +378,13 @@ export function createTerminalComponent(): IContentRenderer {
 
           const pending = pendingOutputs.get(id);
           if (pending) {
-            for (const chunk of pending) terminal && writeToTerminal(terminal, chunk);
+            for (const chunk of pending) {
+              if (terminal) {
+                writeToTerminal(terminal, chunk.text, () => ackOutput(id, chunk.sent));
+              } else {
+                ackOutput(id, chunk.sent);
+              }
+            }
             pendingOutputs.delete(id);
           }
 

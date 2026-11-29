@@ -200,3 +200,15 @@ export function initRightSidebar(): void {
     if (rs.activeTab === "git") void refreshGitSidebar();
   }, GIT_POLL_MS);
 }
+
+/**
+ * Re-read git state and the file tree from scratch. Called after the window
+ * switches projects ("Open Directory…"), so the sidebar stops showing the
+ * previous repo and root directory. The cached file-tree root is discarded
+ * because `file_list` now resolves against the new window cwd.
+ */
+export function refreshRightSidebar(): void {
+  rs.fileRoot = undefined;
+  void refreshGitSidebar();
+  void refreshFileTree(true);
+}

@@ -11,6 +11,8 @@ import {
   panelToSession,
   parkedKeyFor,
   parkedSessions,
+  popClosedSession,
+  recordClosedSession,
   refreshSidebarRunning,
   type SessionEntry,
   scheduleWorkspaceRefresh,
@@ -51,6 +53,25 @@ export function addPanelWithMode(
   });
   panel.api.setActive();
   return panel;
+}
+
+/**
+ * Reopen the most recently closed session (Ctrl+Shift+Z). Returns false when
+ * the history is empty. The old PTY is gone, so this starts a fresh session
+ * with the same mode and directory (and, for an auto-created worktree, a
+ * fresh checkout under the same name).
+ */
+export function reopenLastClosedSession(): boolean {
+  const closed = popClosedSession();
+  if (!closed) return false;
+  // A throwaway worktree is force-deleted when its session closes, so never
+  // hand its stale path to the new session: resolveWorktree then mints a
+  // fresh checkout, and the saved title doubles as its codename. Sessions
+  // with a persistent cwd (raw shells, Editor, restored worktrees) reopen
+  // right there.
+  const cwd = closed.worktreeWasAuto ? undefined : closed.cwd;
+  addPanelWithMode(closed.mode, undefined, cwd, closed.worktreeWasAuto ? closed.title : undefined);
+  return true;
 }
 
 /** The terminal entry backing the currently focused panel, if any. */
@@ -96,6 +117,32 @@ export function cycleTab(direction: 1 | -1): boolean {
     const index = panels.indexOf(active);
     const next = panels[(index + direction + panels.length) % panels.length];
     next.api.setActive();
+  }
+  return true;
+}
+
+/**
+ * True when the active panel is maximized (Ctrl+Shift+M). This is dockview's
+ * per-panel maximize, which fills the terminal area with the panel's group —
+ * the same visual as fullscreen, but tracked on the active panel so the
+ * action follows the pane the user is looking at.
+ */
+export function isPaneMaximized(): boolean {
+  return getApi().activePanel?.api.isMaximized() ?? false;
+}
+
+/**
+ * Toggle maximize on the active pane (Ctrl+Shift+M): the pane's group fills
+ * the whole terminal area; pressing again restores the layout. Returns true
+ * when a panel was active.
+ */
+export function togglePaneMaximize(): boolean {
+  const panel = getApi().activePanel;
+  if (!panel) return false;
+  if (panel.api.isMaximized()) {
+    panel.api.exitMaximized();
+  } else {
+    panel.api.maximize();
   }
   return true;
 }
@@ -195,6 +242,21 @@ export function openSessionAtPoint(
 }
 
 /**
+ * Force-delete the throwaway worktree an auto-created agent session owns
+ * (no-op for raw shells, the Editor, and sessions restored into an existing
+ * checkout). Runs git in the repo the worktree came from, so closing a session
+ * still cleans up after the window has switched to another project.
+ */
+export function removeSessionWorktree(entry: SessionEntry): void {
+  if (!entry.worktreePath) return;
+  invoke("git_worktree_remove", {
+    path: entry.worktreePath,
+    force: true,
+    ...(entry.repoCwd ? { cwd: entry.repoCwd } : {}),
+  }).catch((err) => console.error("failed to remove session worktree", err));
+}
+
+/**
  * Kill a session parked in the background (sidebar ✕): the shell dies, the
  * terminal is disposed, and the parked record is dropped. The workspace's
  * saved layout still lists the panel, so restoring it spawns a fresh session.
@@ -202,14 +264,17 @@ export function openSessionAtPoint(
 export function killParkedSession(sessionId: number): void {
   const entry = sessions.get(sessionId);
   if (entry) {
+    // Remember it for Ctrl+Shift+Z before tearing it down (the sidebar ✕ is
+    // the only way to close a session whose workspace is hidden).
+    recordClosedSession({
+      mode: entry.mode,
+      cwd: entry.cwd,
+      title: panelStatus.get(parkedKeyFor(sessionId))?.baseTitle ?? entry.mode,
+      worktreeWasAuto: entry.worktreePath !== undefined,
+    });
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
-    if (entry.worktreePath) {
-      invoke("git_worktree_remove", {
-        path: entry.worktreePath,
-        force: true,
-      }).catch((err) => console.error("failed to remove session worktree", err));
-    }
+    removeSessionWorktree(entry);
     entry.terminal.dispose();
   }
   const parked = parkedSessions.get(sessionId);

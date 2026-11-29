@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::Arc;
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -8,8 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::Unpoisoned;
 
 use super::decoder::Utf8StreamDecoder;
-use super::output::{run_emitter, ExitPayload, OutputSink};
+use super::output::{output_hub, ExitPayload, OutputHub};
 use super::{AUTORUN_DELAY_MS, INITIAL_PTY_COLS, INITIAL_PTY_ROWS, READ_BUF_SIZE};
+
 /// A live PTY session: the master end of the pseudo-terminal plus the shell
 /// child process and a handle used to emit events to the frontend.
 pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
@@ -20,8 +21,8 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     pub(crate) master: Box<dyn MasterPty + Send>,
     pub(crate) child: Box<dyn Child + Send + Sync>,
     pub(crate) writer: Box<dyn Write + Send>,
-    /// Buffering + emission shared with this session's output emitter thread.
-    pub(crate) sink: Arc<OutputSink<R>>,
+    /// The process-wide output hub this session feeds.
+    pub(crate) hub: Arc<OutputHub<R>>,
 }
 /// Parameters for [`spawn`]: the session type, where it starts, the command it
 /// auto-runs, its initial size, and the window that owns it.
@@ -120,17 +121,14 @@ pub fn spawn<R: Runtime>(
 
     // Events go only to the window that spawned the session (never broadcast),
     // so another window's frontend never buffers output it does not own.
-    let sink = Arc::new(OutputSink::new(
-        app.clone(),
-        window_label.clone(),
-        session_id,
-    ));
+    let hub = output_hub(app);
+    hub.register(session_id, window_label.clone());
     let session = PtySession {
         window_label,
         master,
         child,
         writer,
-        sink: sink.clone(),
+        hub: hub.clone(),
     };
     app.state::<crate::PtyState<R>>()
         .sessions
@@ -139,12 +137,9 @@ pub fn spawn<R: Runtime>(
 
     let reader_app = app.clone();
     std::thread::spawn(move || {
-        // Decode on the reader thread, coalesce + emit on a separate thread so
-        // a slow webview never stalls the PTY drain.
-        let (tx, rx) = mpsc::channel::<String>();
-        let emitter_sink = sink.clone();
-        let emitter = std::thread::spawn(move || run_emitter(rx, emitter_sink));
-
+        // Decode on the reader thread; the shared hub coalesces and emits so a
+        // slow webview never stalls the PTY drain. `push` applies backpressure
+        // by blocking this thread while the frontend is too far behind.
         let mut decoder = Utf8StreamDecoder::new();
         let mut buf = [0u8; READ_BUF_SIZE];
         loop {
@@ -152,19 +147,17 @@ pub fn spawn<R: Runtime>(
                 Ok(0) => break,
                 Ok(n) => {
                     let data = decoder.push(&buf[..n]);
-                    if !data.is_empty() && tx.send(data).is_err() {
-                        // The emitter thread is gone; no point continuing.
-                        break;
+                    if !data.is_empty() {
+                        hub.push(session_id, data);
                     }
                 }
                 Err(_) => break,
             }
         }
 
-        // Closing the channel lets the emitter flush its last batch, and
-        // joining guarantees the output is delivered before `pty://exit`.
-        drop(tx);
-        let _ = emitter.join();
+        // Flush the last chunk before `pty://exit` so it can never arrive
+        // after the exit notice.
+        hub.close(session_id);
 
         let session = reader_app
             .state::<crate::PtyState<R>>()
@@ -179,19 +172,13 @@ pub fn spawn<R: Runtime>(
                     .ok()
                     .map(|status| status.exit_code())
                     .unwrap_or(0) as i32;
+                let payload = ExitPayload { session_id, code };
                 match &session.window_label {
                     Some(label) => {
-                        let _ = session.sink.app.emit_to(
-                            label,
-                            "pty://exit",
-                            ExitPayload { session_id, code },
-                        );
+                        let _ = reader_app.emit_to(label, "pty://exit", payload);
                     }
                     None => {
-                        let _ = session
-                            .sink
-                            .app
-                            .emit("pty://exit", ExitPayload { session_id, code });
+                        let _ = reader_app.emit("pty://exit", payload);
                     }
                 }
             }

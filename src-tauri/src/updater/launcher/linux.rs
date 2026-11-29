@@ -16,6 +16,13 @@ pub(crate) fn xdg_data_home(xdg: Option<String>, home: Option<String>) -> Result
     Ok(Path::new(&home).join(".local").join("share"))
 }
 
+/// The project icon, embedded at compile time. Releases normally ship
+/// `hivefield.png` in the update tarball, but older releases and bare-binary
+/// assets do not; falling back to this guarantees the `.desktop` entry always
+/// gets the hiveField icon instead of a generic terminal icon.
+#[cfg(target_os = "linux")]
+pub(crate) const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../../../icons/128x128.png");
+
 /// The freedesktop `.desktop` entry for an installed hiveField binary. The
 /// Exec path is double-quoted per the Desktop Entry spec so install dirs
 /// containing spaces resolve correctly. Must match install.sh's entry.

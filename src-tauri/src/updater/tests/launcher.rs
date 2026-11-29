@@ -77,6 +77,28 @@ fn register_desktop_entry_writes_menu_entry_and_icon() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn embedded_icon_is_a_png_used_when_the_archive_has_none() {
+    assert_eq!(&EMBEDDED_ICON_PNG[..8], b"\x89PNG\r\n\x1a\n");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_home = tmp.path().join("data");
+    let bin = tmp.path().join("bin").join("hivefield");
+    register_desktop_entry_in(&data_home, &bin, Some(EMBEDDED_ICON_PNG)).unwrap();
+
+    let icon = data_home
+        .join("icons")
+        .join("hicolor")
+        .join("128x128")
+        .join("apps")
+        .join("hivefield.png");
+    assert_eq!(fs::read(&icon).unwrap(), EMBEDDED_ICON_PNG);
+    let text =
+        fs::read_to_string(data_home.join("applications").join("hivefield.desktop")).unwrap();
+    assert!(text.contains("Icon=hivefield"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn register_desktop_entry_without_icon_falls_back_to_a_generic_icon() {
     let tmp = tempfile::tempdir().unwrap();
     let data_home = tmp.path().join("data");

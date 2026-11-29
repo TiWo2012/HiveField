@@ -232,7 +232,10 @@ pub(crate) fn install_blocking(app: &AppHandle) -> Result<UpdateDone, String> {
     // (read-only data dirs, missing HOME/APPDATA, …) must not turn a
     // successful update into a reported failure.
     #[cfg(target_os = "linux")]
-    if let Err(e) = register_desktop_entry(&install_path, icon_bytes.as_deref()) {
+    if let Err(e) = register_desktop_entry(
+        &install_path,
+        Some(icon_bytes.as_deref().unwrap_or(EMBEDDED_ICON_PNG)),
+    ) {
         log::warn!("{e}");
     }
     #[cfg(target_os = "macos")]

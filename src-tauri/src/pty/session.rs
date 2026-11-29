@@ -16,7 +16,7 @@ pub fn write<R: Runtime>(state: &PtyState<R>, session_id: u64, data: &str) -> io
     })?;
     session.writer.write_all(data.as_bytes())?;
     session.writer.flush()?;
-    session.sink.mark_ready();
+    session.hub.mark_ready(session_id);
     Ok(())
 }
 
@@ -43,13 +43,18 @@ pub fn resize<R: Runtime>(
             pixel_height: 0,
         })
         .map_err(io::Error::other)?;
-    session.sink.mark_ready();
+    session.hub.mark_ready(session_id);
     Ok(())
 }
-
 /// Kill the session's shell process and remove the session. Idempotent: a
 /// session that is already gone (or was never created) is not an error.
 pub fn kill<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<()> {
+    // Drop buffered output first: the user closed the pane, so nothing queued
+    // for it should still be delivered.
+    let hub = state.hub.lock_unpoisoned().clone();
+    if let Some(hub) = hub {
+        hub.remove(session_id);
+    }
     let mut guard = state.sessions.lock_unpoisoned();
     if let Some(mut session) = guard.remove(&session_id) {
         let _ = session.child.kill();

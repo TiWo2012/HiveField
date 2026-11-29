@@ -79,6 +79,14 @@ pub(crate) fn pty_kill(state: State<'_, PtyState>, session_id: u64) -> Result<()
     pty::kill(&state, session_id).map_err(|e| e.to_string())
 }
 
+/// IPC command: acknowledge that the frontend parsed output up to each
+/// session's cumulative byte count. This releases the backend's flow-control
+/// throttle, so xterm never builds an unbounded queue behind a flooding pane.
+#[tauri::command]
+pub(crate) fn pty_ack(state: State<'_, PtyState>, acks: Vec<pty::OutputAck>) {
+    pty::ack(&state, &acks);
+}
+
 /// IPC command: resolve the command the built-in "Editor" agent auto-runs
 /// (honors `$EDITOR` with a per-platform fallback; see `pty::editor_command`).
 #[tauri::command]

@@ -21,6 +21,7 @@ export {
   hideRightSidebar,
   initRightSidebar,
   isRightSidebarVisible,
+  refreshRightSidebar,
   showRightSidebar,
   toggleRightSidebar,
 } from "./right-sidebar/shell";
