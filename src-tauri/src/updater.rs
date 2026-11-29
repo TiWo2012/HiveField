@@ -208,6 +208,13 @@ fn xdg_data_home(xdg: Option<String>, home: Option<String>) -> Result<PathBuf, S
     Ok(Path::new(&home).join(".local").join("share"))
 }
 
+/// The project icon, embedded at compile time. Releases normally ship
+/// `hivefield.png` in the update tarball, but older releases and bare-binary
+/// assets do not; falling back to this guarantees the `.desktop` entry always
+/// gets the hiveField icon instead of a generic terminal icon.
+#[cfg(target_os = "linux")]
+const EMBEDDED_ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+
 /// The freedesktop `.desktop` entry for an installed hiveField binary. The
 /// Exec path is double-quoted per the Desktop Entry spec so install dirs
 /// containing spaces resolve correctly. Must match install.sh's entry.
@@ -930,7 +937,10 @@ fn install_blocking(app: &AppHandle) -> Result<UpdateDone, String> {
     // (read-only data dirs, missing HOME/APPDATA, …) must not turn a
     // successful update into a reported failure.
     #[cfg(target_os = "linux")]
-    if let Err(e) = register_desktop_entry(&install_path, icon_bytes.as_deref()) {
+    if let Err(e) = register_desktop_entry(
+        &install_path,
+        Some(icon_bytes.as_deref().unwrap_or(EMBEDDED_ICON_PNG)),
+    ) {
         log::warn!("{e}");
     }
     #[cfg(target_os = "macos")]
@@ -1402,6 +1412,28 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  hivefield-maco
             .join("apps")
             .join("hivefield.png");
         assert_eq!(fs::read(&icon).unwrap(), vec![1, 2, 3]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn embedded_icon_is_a_png_used_when_the_archive_has_none() {
+        assert_eq!(&EMBEDDED_ICON_PNG[..8], b"\x89PNG\r\n\x1a\n");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data_home = tmp.path().join("data");
+        let bin = tmp.path().join("bin").join("hivefield");
+        register_desktop_entry_in(&data_home, &bin, Some(EMBEDDED_ICON_PNG)).unwrap();
+
+        let icon = data_home
+            .join("icons")
+            .join("hicolor")
+            .join("128x128")
+            .join("apps")
+            .join("hivefield.png");
+        assert_eq!(fs::read(&icon).unwrap(), EMBEDDED_ICON_PNG);
+        let text =
+            fs::read_to_string(data_home.join("applications").join("hivefield.desktop")).unwrap();
+        assert!(text.contains("Icon=hivefield"));
     }
 
     #[cfg(target_os = "linux")]

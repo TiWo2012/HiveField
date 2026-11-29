@@ -113,8 +113,9 @@ the current install location:
 - **Linux** — a `.desktop` entry under
   `$XDG_DATA_HOME/applications/hivefield.desktop` (`~/.local/share/applications`
   by default) plus the app icon in the hicolor theme under the same data
-  directory. If a release ships no icon, the entry falls back to a stock
-  terminal icon.
+  directory. The icon is bundled with the installer and the built-in updater,
+  so the entry gets the hiveField icon even when the release asset is a bare
+  binary or an older release that shipped none.
 - **macOS** — a minimal `hiveField Terminal.app` bundle in `~/Applications`
   (Launchpad, Spotlight, Finder) wrapping the installed binary, with the
   release's icon when it ships one.
