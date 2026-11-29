@@ -28,6 +28,7 @@ import { copyText, readClipboardText } from "./clipboard";
 import { registerTerminalRoot } from "./file-drop";
 import { type InputLineState, inputLineToTitle, sanitizeTitle, trackInputLine } from "./input-line";
 import { customs, DEFAULT_MODE, type Mode } from "./modes";
+import { ackOutput } from "./output-acks";
 import { getSettings } from "./settings";
 import {
   discardSession,
@@ -590,7 +591,13 @@ export function createTerminalComponent(): IContentRenderer {
 
           const pending = pendingOutputs.get(id);
           if (pending) {
-            for (const chunk of pending) terminal && writeToTerminal(terminal, chunk);
+            for (const chunk of pending) {
+              if (terminal) {
+                writeToTerminal(terminal, chunk.text, () => ackOutput(id, chunk.sent));
+              } else {
+                ackOutput(id, chunk.sent);
+              }
+            }
             pendingOutputs.delete(id);
           }
 

@@ -133,8 +133,19 @@ export function parkedKeyFor(sessionId: number): string {
 }
 /** panel id -> sessionId (panel ids are no longer the session ids). */
 export const panelToSession = new Map<string, number>();
-/** Output buffered before the terminal for a session was registered. */
-export const pendingOutputs = new Map<number, string[]>();
+
+/**
+ * Output buffered before the terminal for a session was registered.
+ *
+ * `sent` is the backend's cumulative byte count carried by the chunk; the
+ * frontend acks it once xterm has parsed the replayed text, so the backend's
+ * flow control releases the session.
+ */
+export interface PendingOutput {
+  text: string;
+  sent: number;
+}
+export const pendingOutputs = new Map<number, PendingOutput[]>();
 /** panel id -> title/indicator state. */
 export const panelStatus = new Map<string, PanelStatus>();
 /** panel id -> idle timer id (activity → "done" after inactivity). */

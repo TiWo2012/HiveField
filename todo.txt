@@ -39,3 +39,4 @@ x 2026-11-29 2026-11-29 add pane maximize/zoom back (Ctrl+Shift+M)
 x 2026-11-29 2026-11-29 add an option to reopen the last session (Ctrl+Shift+Z)
 x 2026-11-29 2026-11-29 upgrade all dependencies to latest compatible versions
 x 2026-11-29 2026-11-29 improve coverage and measure isolated suites accurately
+x 2026-11-29 2026-11-29 fix multi-pane streaming lag for real: frame-batched PTY output hub + ack-based flow control
