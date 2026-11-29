@@ -26,7 +26,8 @@ corresponds to a PTY session on the Rust backend, addressed by a numeric
 
 The Rust backend (`src-tauri/src/`) owns:
 
-- **PTY lifecycle** — spawn, write, resize, kill (`pty.rs`)
+- **PTY lifecycle** — spawn, write, resize, kill, plus the shared frame-batched
+  output hub with ack-based flow control (`pty.rs`)
 - **Window management** — multi-window support (`windows.rs`)
 - **Workspace persistence** — per-directory layout save/restore (`workspace.rs`)
 - **Git integration** — throwaway worktrees for agent isolation plus
@@ -46,7 +47,7 @@ launch directory or on app-wide state.
 
 | Direction | Name | Payload |
 |-----------|------|---------|
-| Rust → JS   | `pty://output`                      | `{ sessionId, data }` (UTF-8 string) |
+| Rust → JS   | `pty://output`                      | `{ outputs: [{ sessionId, data, sent }] }` — one frame of output for every streaming pane in the window. `data` is a UTF-8 string; `sent` is the session's cumulative byte count through this chunk, echoed back in `pty_ack`. |
 | Rust → JS   | `pty://exit`                        | `{ sessionId, code }` |
 | Rust → JS   | `menu://open-directory`, `menu://new-window` | no payload — the native File menu asks the focused window to act |
 | Rust → JS   | `updater://progress`                | `{ percent, total }` — update download progress |
@@ -56,6 +57,7 @@ launch directory or on app-wide state.
 | JS → Rust   | `pty_write`                         | `{ sessionId, data }` |
 | JS → Rust   | `pty_resize`                        | `{ sessionId, cols, rows }` |
 | JS → Rust   | `pty_kill`                          | `{ sessionId }` |
+| JS → Rust   | `pty_ack`                           | `{ acks: [{ sessionId, sent }] }` — confirm that xterm parsed output through `sent`; releases the backend's per-session flow control |
 | JS → Rust   | `settings_get`                      | () → the stored `settings.json` as JSON (an empty object when none exists yet) |
 | JS → Rust   | `settings_set`                      | `{ settings }` — persist the full settings object |
 | JS → Rust   | `workspace_cwd`                     | () → canonicalized launch directory of the *invoking window* — keys the window's workspace persistence |

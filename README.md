@@ -99,8 +99,8 @@ renders one terminal per backend session. The Rust backend (`src-tauri/src/`)
 owns PTY lifecycles, multi-window management, per-directory workspace
 persistence, throwaway git worktrees, settings, notifications, font discovery,
 and diagnostics. They communicate over Tauri IPC commands and events
-(`pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty://output`,
-`pty://exit`, and more).
+(`pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty_ack`,
+`pty://output`, `pty://exit`, and more).
 
 The full command/event reference is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

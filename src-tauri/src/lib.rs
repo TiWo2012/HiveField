@@ -41,6 +41,9 @@ impl<T> Unpoisoned<T> for std::sync::Mutex<T> {
 pub struct PtyState<R: tauri::Runtime = tauri::Wry> {
     pub sessions: Mutex<HashMap<u64, pty::PtySession<R>>>,
     next_id: AtomicU64,
+    /// The shared PTY output hub (frame batching + flow control), created
+    /// lazily by the first spawn. All sessions in the app feed it.
+    pub(crate) hub: Mutex<Option<std::sync::Arc<pty::OutputHub<R>>>>,
 }
 
 impl<R: tauri::Runtime> Default for PtyState<R> {
@@ -48,6 +51,7 @@ impl<R: tauri::Runtime> Default for PtyState<R> {
         Self {
             sessions: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            hub: Mutex::new(None),
         }
     }
 }
@@ -238,6 +242,14 @@ fn pty_resize(
 #[tauri::command]
 fn pty_kill(state: State<'_, PtyState>, session_id: u64) -> Result<(), String> {
     pty::kill(&state, session_id).map_err(|e| e.to_string())
+}
+
+/// IPC command: acknowledge that the frontend parsed output up to each
+/// session's cumulative byte count. This releases the backend's flow control
+/// throttle, so xterm never builds an unbounded queue behind a flooding pane.
+#[tauri::command]
+fn pty_ack(state: State<'_, PtyState>, acks: Vec<pty::OutputAck>) {
+    pty::ack(&state, &acks);
 }
 
 /// IPC command: resolve the command the built-in "Editor" agent auto-runs
@@ -944,6 +956,7 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_kill,
+            pty_ack,
             editor_command,
             settings_get,
             settings_set,
