@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isKnownModeAll, modeIconAll } from "./agents";
+import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
 import type { KeybindAction } from "./keybinds";
 import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
@@ -17,9 +18,12 @@ import {
   addPanelWithMode,
   cycleTab,
   isFullscreen,
+  isPaneMaximized,
   movePaneFocus,
+  reopenLastClosedSession,
   shortLabel,
   toggleFullscreen,
+  togglePaneMaximize,
 } from "./sessions";
 import { getSettings } from "./settings";
 import { openSettings, toggleSettings } from "./settings-ui";
@@ -156,6 +160,12 @@ export function buildPaletteItems(): PaletteItem[] {
       },
     },
     {
+      label: isPaneMaximized() ? "Restore pane size" : "Maximize active pane",
+      detail: kb().maximizePane,
+      icon: "⛶",
+      run: () => togglePaneMaximize(),
+    },
+    {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen active pane",
       detail: kb().fullscreen,
       icon: "⛶",
@@ -165,6 +175,18 @@ export function buildPaletteItems(): PaletteItem[] {
       label: "Close active panel",
       detail: kb().closePanel,
       run: () => getApi().activePanel?.api.close(),
+    },
+    {
+      label: isBroadcasting() ? "Stop broadcasting input" : "Broadcast input to all panes",
+      detail: kb().broadcastToggle,
+      icon: "⤳",
+      run: () => toggleBroadcast(),
+    },
+    {
+      label: "Reopen last closed session",
+      detail: kb().reopenSession,
+      icon: "↺",
+      run: () => reopenLastClosedSession(),
     },
     {
       label: "Send SIGINT to all panes",

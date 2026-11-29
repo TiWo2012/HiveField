@@ -260,10 +260,15 @@ export function setFollowing(terminal: Terminal, following: boolean): void {
  * later tick), so the checks re-run inside the callback instead of capturing
  * before the write: a resize (fit) can reflow the scrollback between write
  * and callback, which would make a pre-write `isAtBottom` stale.
+ *
+ * `onParsed` runs once xterm has parsed the data. PTY output uses it to ack
+ * the chunk back to the backend, whose flow control throttles a shell that is
+ * producing output faster than the terminal can render it.
  */
-export function writeToTerminal(terminal: Terminal, data: string): void {
+export function writeToTerminal(terminal: Terminal, data: string, onParsed?: () => void): void {
   terminal.write(data, () => {
     if (isFollowing(terminal) || isAtBottom(terminal)) terminal.scrollToBottom();
+    onParsed?.();
   });
 }
 

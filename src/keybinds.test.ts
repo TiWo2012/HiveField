@@ -51,10 +51,38 @@ describe("keybind registry", () => {
     expect(others).not.toContain(DEFAULT_KEYBINDS.openDirectory);
   });
 
+  test("pane maximize default is Ctrl+Shift+M", () => {
+    expect(DEFAULT_KEYBINDS.maximizePane).toBe("Ctrl+Shift+M");
+    // Must not collide with fullscreen (Ctrl+F) or any other default.
+    expect(DEFAULT_KEYBINDS.fullscreen).toBe("Ctrl+F");
+    const others = KEYBIND_ACTIONS.filter((a) => a.id !== "maximizePane").map((a) => a.default);
+    expect(others).not.toContain(DEFAULT_KEYBINDS.maximizePane);
+  });
+
+  test("Ctrl+Shift+M matches the pane maximize binding", () => {
+    expect(
+      matchesKeybind(
+        DEFAULT_KEYBINDS.maximizePane,
+        keyEvent({ key: "M", ctrlKey: true, shiftKey: true }),
+      ),
+    ).toBe(true);
+    // Ctrl+M (no shift) must not toggle the pane.
+    expect(
+      matchesKeybind(DEFAULT_KEYBINDS.maximizePane, keyEvent({ key: "M", ctrlKey: true })),
+    ).toBe(false);
+  });
+
   test("fullscreen default is Ctrl+F", () => {
     expect(DEFAULT_KEYBINDS.fullscreen).toBe("Ctrl+F");
     // Must not collide with the find binding (Ctrl+Shift+F).
     expect(DEFAULT_KEYBINDS.find).toBe("Ctrl+Shift+F");
+  });
+
+  test("reopen session default is Ctrl+Shift+Z", () => {
+    expect(DEFAULT_KEYBINDS.reopenSession).toBe("Ctrl+Shift+Z");
+    // Must not collide with any other default binding.
+    const others = KEYBIND_ACTIONS.filter((a) => a.id !== "reopenSession").map((a) => a.default);
+    expect(others).not.toContain(DEFAULT_KEYBINDS.reopenSession);
   });
 
   test("Ctrl+F matches the fullscreen binding", () => {

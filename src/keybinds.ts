@@ -13,6 +13,7 @@ export type KeybindAction =
   | "openDirectory"
   | "newWindow"
   | "closePanel"
+  | "reopenSession"
   | "renameTab"
   | "paste"
   | "copy"
@@ -26,6 +27,7 @@ export type KeybindAction =
   | "focusRight"
   | "nextTab"
   | "previousTab"
+  | "maximizePane"
   | "fullscreen"
   | "zoomIn"
   | "zoomOut"
@@ -54,6 +56,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "openDirectory", label: "Open directory…", group: "Sessions", default: "Ctrl+Shift+O" },
   { id: "newWindow", label: "New window", group: "Window", default: "Ctrl+Shift+N" },
   { id: "closePanel", label: "Close active panel", group: "Sessions", default: "Ctrl+Shift+W" },
+  {
+    id: "reopenSession",
+    label: "Reopen last closed session",
+    group: "Sessions",
+    default: "Ctrl+Shift+Z",
+  },
   { id: "renameTab", label: "Rename active tab", group: "Sessions", default: "Ctrl+Shift+R" },
   { id: "paste", label: "Paste clipboard", group: "Clipboard", default: "Ctrl+Shift+V" },
   { id: "copy", label: "Copy selection", group: "Clipboard", default: "Ctrl+Shift+C" },
@@ -72,6 +80,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "focusRight", label: "Focus pane right", group: "Pane focus", default: "Ctrl+L" },
   { id: "nextTab", label: "Next tab", group: "Tabs", default: "Ctrl+Tab" },
   { id: "previousTab", label: "Previous tab", group: "Tabs", default: "Ctrl+Shift+Tab" },
+  {
+    id: "maximizePane",
+    label: "Maximize active pane",
+    group: "Pane focus",
+    default: "Ctrl+Shift+M",
+  },
   { id: "fullscreen", label: "Fullscreen active pane", group: "Tabs", default: "Ctrl+F" },
   { id: "zoomIn", label: "Increase font size", group: "Font", default: "Ctrl+=" },
   { id: "zoomOut", label: "Decrease font size", group: "Font", default: "Ctrl+-" },

@@ -281,10 +281,13 @@ halves and fails below the current coverage floors.
   `--fail-under-lines` / `--fail-under-functions` at a floor just below the
   measured baseline (56% lines, 51% functions). Raise the floors as tests
   land; never lower them to unblock a PR.
-- Frontend: `bun test --coverage` writes text + lcov reports (`bunfig.toml`).
-  Bun's built-in `coverageThreshold` is per-file, which the intentionally
-  untested modules would always fail, so `scripts/coverage-gate.ts` enforces
-  the weighted project-wide floors instead (48% lines, 55% functions).
+- Frontend: `bun run test:coverage` drives the normal suites plus the
+  `--isolate` case suites in one process and writes text + lcov reports
+  (`scripts/test-coverage.ts`, `bunfig.toml`). Bun's built-in
+  `coverageThreshold` is per-file, which the intentionally untested modules
+  would always fail, so `scripts/coverage-gate.ts` enforces the weighted
+  project-wide floors instead (80% lines, 79% functions). Test fixtures are
+  excluded from the report.
 - Both jobs upload their `lcov.info` as a CI artifact, so the numbers are
   visible without an external service.
 - Use the numbers to drive new tests for the untested modules, prioritizing

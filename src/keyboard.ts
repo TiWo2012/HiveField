@@ -20,7 +20,9 @@ import {
   addPanelWithMode,
   cycleTab,
   movePaneFocus,
+  reopenLastClosedSession,
   toggleFullscreen,
+  togglePaneMaximize,
 } from "./sessions";
 import { FONT_SIZE_MAX, FONT_SIZE_MIN, getSettings, updateSettings } from "./settings";
 import { toggleSettings } from "./settings-ui";
@@ -147,6 +149,14 @@ export function setupKeyboard() {
         void zoomBy(-1);
         return;
       }
+      // Reopen the most recently closed session. Intercepted unconditionally
+      // so Ctrl+Shift+Z never reaches the shell as a control character.
+      if (matchesKeybind(kb.reopenSession, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        reopenLastClosedSession();
+        return;
+      }
       // Pane movement: only intercept when there actually is an adjacent pane.
       for (const [id, direction] of [
         ["focusLeft", "left"],
@@ -174,6 +184,15 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         cycleTab(-1);
+        return;
+      }
+      // Maximize the active pane (Ctrl+Shift+M): same dockview group
+      // maximize as fullscreen, but exposed as its own action/keybind so the
+      // pane-zoom shortcut is available alongside Ctrl+F.
+      if (matchesKeybind(kb.maximizePane, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePaneMaximize();
         return;
       }
       // Fullscreen the active split/tab (Ctrl+F): maximize its group so it

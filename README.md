@@ -25,9 +25,10 @@ It opens in that directory and remembers your layout per project — the next
 time you launch from `my-project`, your tabs and splits are restored.
 
 To open another project in the current window, press `Ctrl+Shift+O` or use
-**File → Open Directory…** — pick a folder and a session starts there. To open
-a new window for a different project, press `Ctrl+Shift+N` or use
-**File → New Window**.
+**File → Open Directory…** — pick a folder and the window switches to that
+project (its saved layout is restored, new panes spawn there, and agent
+sessions get worktrees in that repo). To open a new window for a different
+project, press `Ctrl+Shift+N` or use **File → New Window**.
 
 ---
 
@@ -42,8 +43,9 @@ hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
 curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
 ```
 
-Installs `hivefield` to `~/.local/bin` (or `$HF_INSTALL_DIR`). `.deb`, `.rpm`,
-and AppImage packages are also attached to each
+Installs `hivefield` to `~/.local/bin` (or `$HF_INSTALL_DIR`) and registers a
+`.desktop` menu entry, icon included, so it shows up in your application
+launcher. `.deb`, `.rpm`, and AppImage packages are also attached to each
 [release](https://github.com/TiWo2012/HiveField/releases).
 
 ### macOS
@@ -99,8 +101,8 @@ renders one terminal per backend session. The Rust backend (`src-tauri/src/`)
 owns PTY lifecycles, multi-window management, per-directory workspace
 persistence, throwaway git worktrees, settings, notifications, font discovery,
 and diagnostics. They communicate over Tauri IPC commands and events
-(`pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty://output`,
-`pty://exit`, and more).
+(`pty_spawn`, `pty_write`, `pty_resize`, `pty_kill`, `pty_ack`,
+`pty://output`, `pty://exit`, and more).
 
 The full command/event reference is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -123,13 +125,16 @@ details, settings, and keybindings.
   worktree.
 - **Tabs & splits** — dockview-powered pane layout. Drag tabs to split or
   regroup, vim-style `Ctrl+H/J/K/L` focus movement, `Ctrl+F` fullscreen,
-  tab activity indicators, and renameable tabs.
+  `Ctrl+Shift+M` pane maximize, tab activity indicators, and renameable tabs.
+  `Ctrl+Shift+Z` reopens the last closed session in a fresh worktree.
 - **Ten workspaces** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — independent layouts per
   launch directory, with background sessions that keep running and a splash
   screen listing recent projects.
 - **Broadcast input** (`Ctrl+Shift+B`) — mirror keystrokes and paste into every
   visible pane; background workspaces are excluded.
-- **Search, copy & paste** — scrollback search (`Ctrl+Shift+F`), copy
+- **Search, copy & paste** — scrollback search (`Ctrl+Shift+F`) with
+  case-sensitivity, whole-word and regular-expression toggles
+  (`Alt+C` / `Alt+W` / `Alt+R`), copy
   (`Ctrl+Shift+C`) that falls through to `SIGINT` when nothing is selected,
   bracketed paste, copy-on-select, middle-click paste, and Ctrl+click
   hyperlinks.

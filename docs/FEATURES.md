@@ -66,8 +66,16 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   group, then left to right within a group)
 - `Ctrl+F` — **fullscreen** the active split or tab: its group fills the whole
   terminal area (other splits/tabs hide); press again to restore the layout
+- `Ctrl+Shift+M` — **maximize** the active pane (tmux `Ctrl-b z` / iTerm
+  Zoom); press again to restore the layout. Also available from the pane and
+  tab context menus and the command palette
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
+- `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the
+  most recently closed session — a fresh PTY with the same agent, directory,
+  and title. A throwaway worktree was deleted on close, so the reopened agent
+  gets a fresh checkout under the same name. The last ten closed sessions are
+  remembered per window
 - **Double-click a tab** (or `Ctrl+Shift+R`) to rename it; a custom name is
   never overwritten by program/OSC titles. Clearing the name reverts to
   automatic titles
@@ -144,7 +152,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## Multiple Windows
 
 - `Ctrl+Shift+O` (also **File → Open Directory…** and the command palette)
-  opens a native folder picker and starts a session in the chosen directory
+  opens a native folder picker and makes the chosen folder this window's
+  project, exactly like launching hiveField from a terminal there: its saved
+  workspace is restored (or the default agent starts there), later panes spawn
+  in it, and agent sessions get worktrees in that repository. Picking a recent
+  project on the welcome screen does the same
 - `Ctrl+Shift+N` (also **File → New Window** and the command palette) opens a
   new app window
 - Every window is fully independent: its own tabs/splits, sessions, workspace
@@ -244,6 +256,7 @@ Default bindings, as shipped (all rebindable):
 | Open directory… | `Ctrl+Shift+O` |
 | New window | `Ctrl+Shift+N` |
 | Close active panel | `Ctrl+Shift+W` |
+| Reopen last closed session | `Ctrl+Shift+Z` |
 | Rename active tab | `Ctrl+Shift+R` |
 | Paste clipboard | `Ctrl+Shift+V` |
 | Copy selection | `Ctrl+Shift+C` |
@@ -253,6 +266,7 @@ Default bindings, as shipped (all rebindable):
 | Open settings | `Ctrl+,` |
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Maximize active pane | `Ctrl+Shift+M` |
 | Fullscreen active pane | `Ctrl+F` |
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |

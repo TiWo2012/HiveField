@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 type SessionsModule = typeof import("./sessions");
 
 let sessions: SessionsModule;
+let state: typeof import("./state");
 let restoreWindow: (() => void) | undefined;
 let restoreDocument: (() => void) | undefined;
 
@@ -42,6 +43,7 @@ beforeAll(async () => {
     else delete g.document;
   };
   sessions = await import("./sessions");
+  state = await import("./state");
 });
 
 afterAll(() => {
@@ -68,6 +70,54 @@ describe("shortLabel", () => {
   test("keeps the full path when there is no segment (root)", () => {
     expect(sessions.shortLabel("/")).toBe("/");
     expect(sessions.shortLabel("")).toBe("");
+  });
+});
+
+describe("togglePaneMaximize", () => {
+  function fakePanel() {
+    let maximized = false;
+    const calls = { maximize: 0, exit: 0 };
+    return {
+      calls,
+      panel: {
+        api: {
+          isMaximized: () => maximized,
+          maximize: () => {
+            maximized = true;
+            calls.maximize++;
+          },
+          exitMaximized: () => {
+            maximized = false;
+            calls.exit++;
+          },
+        },
+      },
+    };
+  }
+
+  test("maximizes the active panel and reports its state", () => {
+    const { panel, calls } = fakePanel();
+    state.setApi({ activePanel: panel } as never);
+    expect(sessions.isPaneMaximized()).toBe(false);
+    expect(sessions.togglePaneMaximize()).toBe(true);
+    expect(calls.maximize).toBe(1);
+    expect(sessions.isPaneMaximized()).toBe(true);
+  });
+
+  test("restores an already-maximized pane", () => {
+    const { panel, calls } = fakePanel();
+    state.setApi({ activePanel: panel } as never);
+    sessions.togglePaneMaximize();
+    expect(sessions.togglePaneMaximize()).toBe(true);
+    expect(calls.maximize).toBe(1);
+    expect(calls.exit).toBe(1);
+    expect(sessions.isPaneMaximized()).toBe(false);
+  });
+
+  test("does nothing without an active panel", () => {
+    state.setApi({ activePanel: undefined } as never);
+    expect(sessions.isPaneMaximized()).toBe(false);
+    expect(sessions.togglePaneMaximize()).toBe(false);
   });
 });
 
