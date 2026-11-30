@@ -6,6 +6,7 @@ import type { GroupPanelPartInitParameters, IContentRenderer } from "dockview";
 
 import { EDITOR_CMD, isAgentModeAll, isKnownModeAll, modeCommandAll } from "../agents";
 import { broadcastToAll } from "../broadcast";
+import { toSpawnEnvironment } from "../environments";
 import { registerTerminalRoot } from "../file-drop";
 import {
   type InputLineState,
@@ -13,7 +14,7 @@ import {
   sanitizeTitle,
   trackInputLine,
 } from "../input-line";
-import { customs, DEFAULT_MODE, type Mode } from "../modes";
+import { customs, DEFAULT_MODE, environmentForMode, type Mode } from "../modes";
 import { ackOutput } from "../output-acks";
 import { getSettings } from "../settings";
 import {
@@ -298,11 +299,16 @@ export function createTerminalComponent(): IContentRenderer {
         }
       });
 
+      // Resolve the execution environment (local by default, or a configured
+      // Docker/SSH profile) first: SSH sessions skip the local worktree, and
+      // Docker sessions mount it into their per-session container.
+      const environment = environmentForMode(mode);
+      const spawnEnvironment = toSpawnEnvironment(environment);
       // Resolve the session: agent sessions auto-create a throwaway worktree
       // (unless restored with an existing cwd), then ask the backend for a
       // fresh PTY in the requested mode and directory, and wire the terminal
       // to it once we know its id.
-      void resolveWorktree(mode, cwd, requestedName)
+      void resolveWorktree(mode, cwd, requestedName, environment?.kind)
         .then(async (resolved) => {
           let id: number;
           try {
@@ -351,6 +357,7 @@ export function createTerminalComponent(): IContentRenderer {
               ...(autorun !== undefined ? { autorun } : {}),
               ...(spawnCols !== undefined ? { cols: spawnCols } : {}),
               ...(spawnRows !== undefined ? { rows: spawnRows } : {}),
+              ...(spawnEnvironment ? { environment: spawnEnvironment } : {}),
             });
           } catch (err) {
             console.error("failed to spawn session", err);

@@ -19,13 +19,13 @@ import {
 } from "./settings-ui.setup";
 
 describe("modal lifecycle", () => {
-  test("openSettings builds the modal with all four tabs", () => {
+  test("openSettings builds the modal with all five tabs", () => {
     settingsUi.openSettings();
     expect(overlay()).not.toBeNull();
     expect(document.querySelector(".settings-title")?.textContent).toBe("Settings");
     expect(
       Array.from(document.querySelectorAll(".settings-tab")).map((t) => t.textContent),
-    ).toEqual(["General", "Updates", "Snippets", "Keybinds"]);
+    ).toEqual(["General", "Environments", "Updates", "Snippets", "Keybinds"]);
     expect(tab("general").classList.contains("active")).toBe(true);
     expect(document.querySelector(".settings-tab-panel.active")).not.toBeNull();
   });
@@ -141,6 +141,61 @@ describe("general controls", () => {
       .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await flush();
     expect(settings.getSettings().fontSize).toBe(settings.DEFAULT_SETTINGS.fontSize);
+  });
+});
+
+describe("environments tab", () => {
+  test("adds a Docker profile and routes an agent through it", async () => {
+    settingsUi.openSettings("environments");
+    const form = document.querySelector<HTMLElement>(".settings-env-form")!;
+    const name = form.querySelector<HTMLInputElement>("input.settings-text")!;
+    name.value = "Agent Sandbox";
+    form
+      .querySelector<HTMLButtonElement>(".settings-done")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+
+    const s = settings.getSettings();
+    expect(s.environmentProfiles).toHaveLength(1);
+    expect(s.environmentProfiles[0]).toMatchObject({
+      label: "Agent Sandbox",
+      kind: "docker",
+      root: true,
+    });
+    expect(document.querySelector(".settings-env-title")?.textContent).toBe("Agent Sandbox");
+
+    const route = Array.from(document.querySelectorAll<HTMLElement>(".settings-env-route")).find(
+      (row) => row.textContent?.includes("opencode"),
+    )!;
+    const select = route.querySelector<HTMLSelectElement>("select")!;
+    select.value = s.environmentProfiles[0].id;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(settings.getSettings().agentEnvironments.opencode).toBe(s.environmentProfiles[0].id);
+  });
+
+  test("removing a profile clears its default and per-agent routing", async () => {
+    settingsUi.openSettings("environments");
+    const form = document.querySelector<HTMLElement>(".settings-env-form")!;
+    form.querySelector<HTMLInputElement>("input.settings-text")!.value = "Temporary";
+    form
+      .querySelector<HTMLButtonElement>(".settings-done")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+    const id = settings.getSettings().environmentProfiles[0].id;
+    await settings.updateSettings({
+      defaultEnvironment: id,
+      agentEnvironments: { codex: id },
+    });
+    await flush();
+
+    document
+      .querySelector<HTMLButtonElement>(".settings-env-card .settings-custom-agent-delete")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+    expect(settings.getSettings().environmentProfiles).toEqual([]);
+    expect(settings.getSettings().defaultEnvironment).toBe("local");
+    expect(settings.getSettings().agentEnvironments).toEqual({});
   });
 });
 

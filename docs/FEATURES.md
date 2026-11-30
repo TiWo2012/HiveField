@@ -6,6 +6,7 @@ IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from
 source see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 - [Sessions & Agents](#sessions--agents)
+- [Execution Environments](#execution-environments)
 - [Inline Images](#inline-images)
 - [Tabs, Splits & Navigation](#tabs-splits--navigation)
 - [Workspaces & Persistence](#workspaces--persistence)
@@ -51,6 +52,44 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **todotxt agent** — opens `todo.txt` in the resolved editor for task
   management. Select a task and right-click → "Send selection to" to
   delegate it to any coding agent
+
+## Execution Environments
+
+By default a session runs your local `$SHELL` in the session's worktree. The
+**Environments** tab in Settings (and the *Default environment* selector) can
+instead route sessions through saved **Docker** or **SSH** profiles.
+
+- **Docker (one container per session)** — each session runs
+  `docker run --rm -it --init`, gets its own hostname and container name, and
+  bind-mounts the session's worktree at `/workspace`. Closing the pane
+  force-removes the container, so parallel agent workers never share a
+  filesystem or processes.
+  - **Run as root** passes `--user 0:0` (on by default), giving the agent root
+    inside its own disposable container. Files it creates in the mounted
+    worktree are owned by root on the host, so turn this off for agents that
+    should edit your checkout as your user.
+  - **Privileged (machine-like)** passes `--privileged`; **Host network**
+    passes `--network host`. Together these approximate a throwaway machine
+    (load modules, mount filesystems, run nested Docker). They weaken the
+    isolation boundary — use them only for containers you would trust with
+    the host.
+  - **X11 forwarding** mounts `/tmp/.X11-unix` plus `DISPLAY`/`XAUTHORITY`
+    (when present) so GUI tools work inside the container. You may need
+    `xhost +local:docker` on the host.
+  - **Extra docker run args** are inserted before the image; quotes are
+    honored (e.g. `--cap-add=SYS_ADMIN -e FOO=bar`).
+- **SSH (remote host)** — runs `ssh -tt` to the configured host, with optional
+  user, port, identity file, extra options, and a remote directory to `cd`
+  into. **X11 forwarding** adds `ssh -X`. SSH sessions skip the local
+  throwaway worktree (its path does not exist remotely) and use the remote
+  directory instead.
+- **Per-agent routing** — assign a profile to individual agents (or leave
+  *Use default*), so e.g. opencode runs in a root container while another
+  agent runs locally. The default environment applies to everything else.
+
+Environment values (image, host, extra args) are user-owned settings; the
+backend passes them as separate process arguments, never through a local
+shell. The remote `cd` path is shell-quoted for the remote login shell.
 
 ## Inline Images
 
@@ -301,6 +340,7 @@ with a `localStorage` fallback:
 | **Rendering** | Cursor blink, minimum contrast ratio |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
+| **Environments** | Docker/SSH profiles, default environment, per-agent routing, root/privileged/host-network, X11 forwarding |
 | **Mouse** | Copy on select, middle-click paste |
 | **Notifications** | Desktop notifications on/off, ntfy server/topic/token |
 | **Terminal Bell** | Sound on/off, notification on/off |

@@ -34,6 +34,10 @@ The Rust backend (`src-tauri/src/`) owns:
   changes-since-launch summaries (`git.rs`)
 - **Settings** — read/write `settings.json` in the app config dir
   (`settings.rs`)
+- **Execution environments** — turn a Docker/SSH profile into the process a
+  PTY session runs (`environment.rs`): per-session `docker run --rm` containers
+  (root, optional privileged/host-network/X11) and `ssh -tt` sessions with
+  optional X11 forwarding and remote directory
 - **Notifications** — desktop and ntfy push notifications (`notifications.rs`)
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
@@ -58,7 +62,7 @@ launch directory or on app-wide state.
 | Rust → JS   | `updater://done`                    | `{ version, path }` — update installed |
 | Rust → JS   | `api://request`                     | `{ id, action, params }` — a local HTTP API request for the frontend to execute (panes/workspaces/settings) |
 | JS → Rust   | `api_respond`                       | `{ id, ok, data?, error? }` — completes a bridged `api://request` |
-| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id → returns `sessionId` |
+| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows?, environment? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id; `environment` optionally routes the session through a Docker or SSH profile (`{ kind, image, dockerArgs, root, privileged, hostNetwork, x11, host, user, port, identityFile, remoteDir, sshArgs }`) → returns `sessionId` |
 | JS → Rust   | `editor_command`                    | () → the command the built-in Editor agent auto-runs: `$EDITOR` resolved with per-platform fallback (`${EDITOR:-vi}` on unix, `%EDITOR%`/`notepad` on Windows) |
 | JS → Rust   | `pty_write`                         | `{ sessionId, data }` |
 | JS → Rust   | `pty_resize`                        | `{ sessionId, cols, rows }` |

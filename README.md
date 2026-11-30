@@ -129,6 +129,12 @@ details, settings, and keybindings.
   worktree, so parallel agents never share a checkout. Raw terms and the
   Editor agent run in the launch directory; closing a tab force-deletes the
   worktree.
+- **Docker & SSH environments** — route sessions through **Settings →
+  Environments**: every Docker session gets its own ephemeral container with
+  the worktree mounted at `/workspace`, root inside, optional privileged /
+  host-network access and X11 forwarding; SSH profiles run sessions on a
+  remote host (with optional `ssh -X`). Assign environments per agent so each
+  worker gets its own machine-like sandbox.
 - **Tabs & splits** — dockview-powered pane layout. Drag tabs to split or
   regroup, vim-style `Ctrl+H/J/K/L` focus movement, `Ctrl+F` fullscreen,
   `Ctrl+Shift+M` pane maximize, tab activity indicators, and renameable tabs.

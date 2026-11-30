@@ -1,6 +1,7 @@
 mod api;
 mod commands;
 mod diagnostics;
+mod environment;
 mod fonts;
 mod git;
 mod logging;
