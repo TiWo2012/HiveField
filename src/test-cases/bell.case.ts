@@ -185,6 +185,21 @@ describe("handleBell sound", () => {
     expect(notifyCalls()).toHaveLength(1);
   });
 
+  test("an audio-device failure is swallowed and the notification still fires", () => {
+    const ctx = sharedAudio;
+    if (!ctx) throw new Error("expected a shared audio context from an earlier test");
+    const createGain = ctx.createGain;
+    ctx.createGain = () => {
+      throw new Error("audio device is gone");
+    };
+    try {
+      expect(() => handleBell(makeTerminal())).not.toThrow();
+      expect(notifyCalls()).toHaveLength(1);
+    } finally {
+      ctx.createGain = createGain;
+    }
+  });
+
   test("a missing WebAudio implementation is silent, not fatal", async () => {
     g.window = {} as unknown as Window;
     expect(() => handleBell(makeTerminal())).not.toThrow();

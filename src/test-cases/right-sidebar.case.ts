@@ -4,7 +4,7 @@
  * positioned commit-graph history rows.
  */
 
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, jest, mock, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { Window as HappyWindow } from "happy-dom";
 
@@ -68,6 +68,8 @@ mock.module("@tauri-apps/api/core", () => ({
 }));
 
 const rightSidebar = await import("../right-sidebar");
+const dom = await import("../right-sidebar/dom");
+const rs = (await import("../right-sidebar/state")).rs;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -172,5 +174,54 @@ describe("right sidebar shell", () => {
       .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await flush();
     expect(document.querySelector(".rs-git-head")?.firstElementChild).toBe(branchBefore);
+  });
+});
+
+describe("right sidebar DOM helpers", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    rs.messageEl = null;
+    rs.messageTimer = undefined;
+  });
+
+  test("shortOutput keeps the last few meaningful lines", () => {
+    expect(dom.shortOutput("  \nfirst\n\nsecond\nthird\nfourth\n")).toBe("second · third · fourth");
+    expect(dom.shortOutput("   \n\n ")).toBe("Done");
+  });
+
+  test("relativeTime renders coarse ages", () => {
+    const now = Date.now() / 1000;
+    expect(dom.relativeTime(0)).toBe("unknown");
+    expect(dom.relativeTime(now - 10)).toBe("just now");
+    expect(dom.relativeTime(now - 90)).toBe("1m ago");
+    expect(dom.relativeTime(now - 7200)).toBe("2h ago");
+    expect(dom.relativeTime(now - 3 * 86400)).toBe("3d ago");
+    expect(dom.relativeTime(now - 14 * 86400)).toBe("14d ago");
+    expect(dom.relativeTime(now - 60 * 86400)).toBe("2mo ago");
+  });
+
+  test("setMessage shows a transient status and clears it after a while", () => {
+    jest.useFakeTimers();
+    const el = document.createElement("span");
+    rs.messageEl = el as unknown as HTMLElement;
+    dom.setMessage("Committed", "ok");
+    expect(el.textContent).toBe("Committed");
+    expect(el.className).toBe("rs-message ok");
+    expect(el.hidden).toBe(false);
+
+    jest.advanceTimersByTime(6000);
+    expect(el.textContent).toBe("");
+    expect(el.hidden).toBe(true);
+  });
+
+  test("busy messages stay until replaced and an absent element is a no-op", () => {
+    const el = document.createElement("span");
+    rs.messageEl = el as unknown as HTMLElement;
+    dom.setMessage("Pulling…", "busy");
+    expect(el.hidden).toBe(false);
+    expect(rs.messageTimer).toBeUndefined();
+
+    rs.messageEl = null;
+    expect(() => dom.setMessage("Pushing…", "error")).not.toThrow();
   });
 });

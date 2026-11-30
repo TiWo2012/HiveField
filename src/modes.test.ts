@@ -4,8 +4,19 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { AGENTS, RAW_MODE } from "./agents";
-import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
+import { AGENTS, agentUsesWorktreeAll, RAW_MODE } from "./agents";
+import { defaultDockerProfile } from "./environments";
+import {
+  agentUsesWorktree,
+  customs,
+  DEFAULT_MODE,
+  defaultMode,
+  environmentForMode,
+  modeCommand,
+  profileFor,
+  sessionModes,
+  startupPrompt,
+} from "./modes";
 import { updateSettings } from "./settings";
 import {
   bumpPanelCounter,
@@ -63,6 +74,68 @@ describe("modes.ts (session-mode catalog)", () => {
       expect(defaultMode()).toBeUndefined();
     } finally {
       await updateSettings({ defaultMode: AGENTS[0].id });
+    }
+  });
+
+  test("profileFor() and modeCommand() apply the configured agent profile", async () => {
+    try {
+      await updateSettings({
+        agentProfiles: { [AGENTS[0].id]: { extraArgs: "--model small" } },
+      });
+      expect(profileFor(AGENTS[0].id)).toEqual({ extraArgs: "--model small" });
+      expect(modeCommand(AGENTS[0].id)).toBe(`${AGENTS[0].id} --model small`);
+
+      await updateSettings({
+        agentProfiles: { [AGENTS[0].id]: { command: "my-agent --fast" } },
+      });
+      expect(modeCommand(AGENTS[0].id)).toBe("my-agent --fast");
+    } finally {
+      await updateSettings({ agentProfiles: {} });
+    }
+  });
+
+  test("modeCommand() falls back to the registry command", () => {
+    expect(modeCommand(AGENTS[0].id)).toBe(AGENTS[0].id);
+  });
+
+  test("agentUsesWorktree() honors the profile override and registry default", async () => {
+    const registryDefault = agentUsesWorktreeAll(AGENTS[0].id, []);
+    expect(agentUsesWorktree(AGENTS[0].id)).toBe(registryDefault);
+    try {
+      await updateSettings({
+        agentProfiles: { [AGENTS[0].id]: { worktree: !registryDefault } },
+      });
+      expect(agentUsesWorktree(AGENTS[0].id)).toBe(!registryDefault);
+    } finally {
+      await updateSettings({ agentProfiles: {} });
+    }
+  });
+
+  test("startupPrompt() returns the profile prompt or nothing", async () => {
+    expect(startupPrompt(AGENTS[0].id)).toBeUndefined();
+    try {
+      await updateSettings({
+        agentProfiles: { [AGENTS[0].id]: { startupPrompt: "  review the diff " } },
+      });
+      expect(startupPrompt(AGENTS[0].id)).toBe("review the diff");
+    } finally {
+      await updateSettings({ agentProfiles: {} });
+    }
+  });
+
+  test("environmentForMode() resolves the configured Docker/SSH environment", async () => {
+    expect(environmentForMode(AGENTS[0].id)).toBeUndefined();
+    try {
+      await updateSettings({
+        environmentProfiles: [defaultDockerProfile("env-docker")],
+        defaultEnvironment: "env-docker",
+      });
+      expect(environmentForMode(AGENTS[0].id)).toMatchObject({
+        id: "env-docker",
+        kind: "docker",
+      });
+    } finally {
+      await updateSettings({ environmentProfiles: [], defaultEnvironment: "local" });
     }
   });
 

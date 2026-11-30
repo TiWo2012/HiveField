@@ -4,10 +4,18 @@
  * mapping a dockview tab element back to its panel.
  */
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
 import { Window as HappyWindow } from "happy-dom";
 
 const win = new HappyWindow({ url: "http://localhost/" }) as unknown as Window;
+// The DOM replaces the preload's `window`; restore the Tauri IPC stub so
+// notification paths do not throw in the DOM-less test environment.
+(win as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+  invoke: async () => undefined,
+  transformCallback: () => 0,
+  unregisterCallback: () => {},
+  convertFileSrc: (path: string) => path,
+};
 const g = globalThis as Record<string, unknown>;
 for (const key of [
   "window",
@@ -257,4 +265,76 @@ describe("panelForTabElement", () => {
 
 test("renaming uses the configured default mode label fallback", () => {
   expect(DEFAULT_SETTINGS.defaultMode).toBe("opencode");
+});
+
+describe("quiet timers", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test("armIdle marks a background tab done after the idle window", () => {
+    titles.ensurePanelStatus("panel-1", "opencode");
+    titles.armIdle("panel-1");
+    jest.advanceTimersByTime(2000);
+    expect(state.panelStatus.get("panel-1")?.indicator).toBe(titles.INDICATOR_DONE);
+    expect(panel.title).toBe(`✓ opencode`);
+  });
+
+  test("clearIdle cancels the pending done indicator", () => {
+    titles.ensurePanelStatus("panel-1", "opencode");
+    titles.armIdle("panel-1");
+    titles.clearIdle("panel-1");
+    jest.advanceTimersByTime(5000);
+    expect(state.panelStatus.get("panel-1")?.indicator).toBe("");
+  });
+
+  test("armNotify reports a finished background agent once", () => {
+    titles.ensurePanelStatus("panel-1", "opencode");
+    state.setWindowFocused(false);
+    const entry = { mode: "opencode", panel } as never;
+    titles.armNotify("panel-1", entry);
+    jest.advanceTimersByTime(8000);
+    expect(state.panelStatus.get("panel-1")?.notified).toBe(true);
+
+    // A second quiet window must not notify again for the same episode.
+    state.panelStatus.get("panel-1")!.notified = true;
+    titles.notifyAgentDone("panel-1", entry);
+    expect(state.panelStatus.get("panel-1")?.notified).toBe(true);
+  });
+
+  test("clearNotify cancels a pending agent-done notification", () => {
+    titles.ensurePanelStatus("panel-1", "opencode");
+    state.setWindowFocused(false);
+    titles.armNotify("panel-1", { mode: "opencode", panel } as never);
+    titles.clearNotify("panel-1");
+    jest.advanceTimersByTime(10_000);
+    expect(state.panelStatus.get("panel-1")?.notified).toBe(false);
+  });
+});
+
+describe("setPanelTitle", () => {
+  test("sets the base title and marks it as a user title", () => {
+    titles.ensurePanelStatus("panel-1", "sh");
+    titles.setPanelTitle("panel-1", "Web server");
+    expect(state.panelStatus.get("panel-1")).toMatchObject({
+      baseTitle: "Web server",
+      userTitle: true,
+      indicator: "",
+    });
+    expect(panel.title).toBe("Web server");
+  });
+
+  test("can set a title without claiming it as a user title", () => {
+    titles.ensurePanelStatus("panel-1", "sh");
+    titles.setPanelTitle("panel-1", "auto", false);
+    expect(state.panelStatus.get("panel-1")?.userTitle).toBe(false);
+  });
+
+  test("unknown panels are ignored", () => {
+    expect(() => titles.setPanelTitle("nope", "x")).not.toThrow();
+  });
 });
