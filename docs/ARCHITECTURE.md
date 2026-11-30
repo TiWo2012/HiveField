@@ -50,8 +50,9 @@ The Rust backend (`src-tauri/src/`) owns:
   images, WebView, git) (`demo.rs` + `src/demo.ts`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
-  the frontend over `api://request` / `api_respond` (`api.rs` +
-  `src/api-bridge.ts`). See [API.md](API.md).
+  the frontend over `api://request` / `api_respond` (`api/` +
+  `src/api-bridge.ts`). It also serves the embedded browser console from
+  `src-tauri/web/`. See [API.md](API.md).
 - **Plug-ins** — discovers manifests under `<app_config_dir>/plugins/` and
   serves entry modules with path scoping (`plugins.rs`); activation, the
   runtime API and palette contributions live in `src/plugins.ts` +

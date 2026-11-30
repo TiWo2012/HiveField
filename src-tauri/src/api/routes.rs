@@ -37,6 +37,7 @@ pub(crate) fn route(state: &ServerState, request: &Request) -> Result<Value, Api
             "version": env!("CARGO_PKG_VERSION"),
             "pid": std::process::id(),
             "url": format!("http://127.0.0.1:{}", state.port),
+            "dashboard": "/",
             "port": state.port,
             "uptimeSecs": state.started.elapsed().as_secs(),
             "tokenPath": state.token_path.to_string_lossy(),
@@ -159,6 +160,14 @@ pub(crate) fn route(state: &ServerState, request: &Request) -> Result<Value, Api
                 .map(parse_offset)
                 .transpose()?;
             let limit = request.query_str("limit").map(parse_limit).transpose()?;
+            // `tail=1` starts near the end of the retained transcript instead
+            // of replaying up to 2 MB; the dashboard uses it on first attach.
+            let since = if request.query_bool("tail") {
+                let window = limit.unwrap_or(64 * 1024) as u64;
+                Some(log.end().saturating_sub(window))
+            } else {
+                since
+            };
             let mut chunk = log.read(since, limit);
             if request.query_bool("stripAnsi") || request.query_bool("strip") {
                 chunk.data = strip_ansi(&chunk.data);

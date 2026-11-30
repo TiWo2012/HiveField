@@ -11,6 +11,12 @@ is part of the release tag rather than the app version.
 
 ### Added
 
+- A built-in **web dashboard** served by the local control API at
+  `http://127.0.0.1:4777/` (also **File → Web Dashboard** and the command
+  palette). It shares live state with the desktop windows: pane/session list,
+  terminal transcript with input and common keys, workspace switching,
+  broadcast/sidebar toggles, git status/commits, and a file browser — one
+  browser view of the whole project, token-protected like the API.
 - Pane maximize/zoom (`Ctrl+Shift+M`) to toggle the active pane full-size,
   also available in the pane/tab context menus and the command palette.
 - Open Directory (`Ctrl+Shift+O` and **File → Open Directory…**) to start a
