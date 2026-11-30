@@ -85,6 +85,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - `Ctrl+Shift+M` — **maximize** the active pane (tmux `Ctrl-b z` / iTerm
   Zoom); press again to restore the layout. Also available from the pane and
   tab context menus and the command palette
+- `Ctrl+Shift+L` — **balance panes**: every split is divided evenly so all
+  panes stay visible at the largest equal size. The pane topology (which pane
+  sits beside/below which) is preserved, terminals keep running, and any
+  maximize/fullscreen state is cleared first. Also in the command palette and
+  pane/tab context menus
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
 - `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the
@@ -283,6 +288,7 @@ Default bindings, as shipped (all rebindable):
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Maximize active pane | `Ctrl+Shift+M` |
+| Balance panes | `Ctrl+Shift+L` |
 | Fullscreen active pane | `Ctrl+F` |
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |

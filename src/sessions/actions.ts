@@ -20,6 +20,7 @@ import {
 } from "../state";
 import { clearIdle, clearNotify } from "../titles";
 
+import { balanceSerializedLayout } from "./balance";
 import { generateSessionName } from "./worktree";
 
 /** Short tab-title label for a directory: last path segment. */
@@ -170,6 +171,39 @@ export function toggleFullscreen(): boolean {
   } else {
     api.maximizeGroup(panel);
   }
+  return true;
+}
+
+/**
+ * Balance every split in the current workspace (Ctrl+Shift+L): keep the pane
+ * topology but divide each split evenly, so all panes stay visible and get the
+ * largest equal share of the available space. Returns true when there were
+ * panes to balance.
+ *
+ * The layout is applied through dockview's `fromJSON` with
+ * `reuseExistingPanels`, which rewrites the grid without recreating panels —
+ * terminals and their PTYs keep running. Any maximize/fullscreen state is
+ * cleared first, otherwise the balanced panes would stay hidden. The active
+ * pane is re-activated afterwards so keyboard focus does not jump.
+ */
+export function balanceWorkspace(): boolean {
+  const api = getApi();
+  if (api.panels.length === 0) return false;
+
+  // All panes must be visible for the result to be useful: leave pane zoom
+  // and group fullscreen before re-laying the grid.
+  if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+  const active = api.activePanel;
+  if (active?.api.isMaximized()) active.api.exitMaximized();
+
+  if (api.panels.length > 1) {
+    const balanced = balanceSerializedLayout(api.toJSON());
+    api.fromJSON(balanced, { reuseExistingPanels: true });
+  }
+
+  // Restoring the grid rebuilt groups around the reused panels; put focus
+  // back on the pane the user was looking at.
+  active?.api.setActive();
   return true;
 }
 

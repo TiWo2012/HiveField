@@ -41,6 +41,7 @@ const sessionCalls = {
   addPanelWithMode: [] as unknown[][],
   toggleFullscreen: 0,
   togglePaneMaximize: 0,
+  balanceWorkspace: 0,
 };
 let fullscreen = false;
 let paneMaximized = false;
@@ -48,6 +49,10 @@ mock.module("../sessions", () => ({
   addPanelWithMode: (...args: unknown[]) => {
     sessionCalls.addPanelWithMode.push(args);
     return { id: "new-panel" };
+  },
+  balanceWorkspace: () => {
+    sessionCalls.balanceWorkspace++;
+    return true;
   },
   isFullscreen: () => fullscreen,
   toggleFullscreen: () => {
@@ -152,6 +157,7 @@ beforeEach(() => {
   sessionCalls.addPanelWithMode = [];
   sessionCalls.toggleFullscreen = 0;
   sessionCalls.togglePaneMaximize = 0;
+  sessionCalls.balanceWorkspace = 0;
   titleCalls.rename = [];
   searchCalls.open = 0;
   clipboardCalls.copies = [];
@@ -196,6 +202,7 @@ describe("pane menu", () => {
       "Find",
       "Maximize pane",
       "Fullscreen",
+      "Balance panes",
       "Rename tab",
       "Close panel",
     ]);
@@ -237,6 +244,8 @@ describe("pane menu", () => {
     expect(sessionCalls.togglePaneMaximize).toBe(1);
     itemsByLabel(items, "Fullscreen").run?.();
     expect(sessionCalls.toggleFullscreen).toBe(1);
+    itemsByLabel(items, "Balance panes").run?.();
+    expect(sessionCalls.balanceWorkspace).toBe(1);
     itemsByLabel(items, "Rename tab").run?.();
     await flush();
     expect(titleCalls.rename).toEqual(["panel-1"]);
@@ -296,6 +305,7 @@ describe("tab and group menus", () => {
       "New split",
       "Maximize pane",
       "Fullscreen",
+      "Balance panes",
       "Rename tab",
       "Close tab",
     ]);

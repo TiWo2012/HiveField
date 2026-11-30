@@ -28,6 +28,7 @@ export type KeybindAction =
   | "nextTab"
   | "previousTab"
   | "maximizePane"
+  | "balancePanes"
   | "fullscreen"
   | "zoomIn"
   | "zoomOut"
@@ -85,6 +86,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
     label: "Maximize active pane",
     group: "Pane focus",
     default: "Ctrl+Shift+M",
+  },
+  {
+    id: "balancePanes",
+    label: "Balance panes",
+    group: "Pane focus",
+    default: "Ctrl+Shift+L",
   },
   { id: "fullscreen", label: "Fullscreen active pane", group: "Tabs", default: "Ctrl+F" },
   { id: "zoomIn", label: "Increase font size", group: "Font", default: "Ctrl+=" },

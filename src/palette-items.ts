@@ -16,6 +16,7 @@ import { openSearch } from "./search";
 import {
   activeSessionEntry,
   addPanelWithMode,
+  balanceWorkspace,
   cycleTab,
   isFullscreen,
   isPaneMaximized,
@@ -170,6 +171,12 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().fullscreen,
       icon: "⛶",
       run: () => toggleFullscreen(),
+    },
+    {
+      label: "Balance panes",
+      detail: kb().balancePanes,
+      icon: "▚",
+      run: () => balanceWorkspace(),
     },
     {
       label: "Close active panel",

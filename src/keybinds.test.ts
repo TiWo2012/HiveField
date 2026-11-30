@@ -59,6 +59,18 @@ describe("keybind registry", () => {
     expect(others).not.toContain(DEFAULT_KEYBINDS.maximizePane);
   });
 
+  test("balance panes default is Ctrl+Shift+L and unique", () => {
+    expect(DEFAULT_KEYBINDS.balancePanes).toBe("Ctrl+Shift+L");
+    const others = KEYBIND_ACTIONS.filter((a) => a.id !== "balancePanes").map((a) => a.default);
+    expect(others).not.toContain(DEFAULT_KEYBINDS.balancePanes);
+    expect(
+      matchesKeybind(
+        DEFAULT_KEYBINDS.balancePanes,
+        keyEvent({ key: "L", ctrlKey: true, shiftKey: true }),
+      ),
+    ).toBe(true);
+  });
+
   test("Ctrl+Shift+M matches the pane maximize binding", () => {
     expect(
       matchesKeybind(
