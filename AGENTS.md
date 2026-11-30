@@ -45,6 +45,34 @@ lets you (or another agent) pick it up later.
   but when a fix is still in progress, an explicit `wip:` commit that fails
   checks is still better than leaving the work uncommitted.
 
+## Use `act` to test GitHub Actions locally
+
+Do not push just to find out whether a workflow change works. GitHub Actions
+runs locally with [nektos/act](https://github.com/nektos/act), which uses
+Docker to execute the same jobs and steps.
+
+Install it (Linux x86_64; use `act_Linux_arm64.tar.gz` on arm64):
+
+```sh
+curl -sSL https://github.com/nektos/act/releases/latest/download/act_Linux_x86_64.tar.gz \
+  | sudo tar -xz -C /usr/local/bin act
+```
+
+Docker must be running; act pulls its runner image on first use. Typical use:
+
+```sh
+act -l                                    # list jobs/events
+act -W .github/workflows/test.yml         # run the full test workflow
+act -W .github/workflows/test.yml -j frontend  # one job
+act -W .github/workflows/release.yml -j prepare --dryrun
+```
+
+Pass secrets with `-s NAME=value` (for example
+`-s GITHUB_TOKEN="$(gh auth token)"`). act runs Linux jobs only, so the
+macOS/Windows build jobs in `release.yml` are skipped locally — run the
+`prepare`, `tests`, and `build-linux` jobs there and leave the platform
+matrix to CI.
+
 ## Hard rule: tick off your task in todo.txt
 
 `src-tauri/todo.txt` is the shared task list. Every task sent to an agent
