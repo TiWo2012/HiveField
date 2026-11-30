@@ -85,6 +85,7 @@ export interface AppSettings {
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
   /**
+  /**
    * Accessibility: disable non-essential UI animations and transitions. The
    * OS "reduce motion" preference is always honored on top of this.
    */
@@ -93,6 +94,11 @@ export interface AppSettings {
   alwaysShowFocus: boolean;
   /** Accessibility: force opaque backgrounds regardless of backgroundOpacity. */
   reduceTransparency: boolean;
+  /**
+   * Show the special-keys bar (Esc, Tab, Ctrl+C, arrows, …) above the status
+   * bar. Off frees ~28px of vertical space for terminals.
+   */
+  specialKeysBar: boolean;
   /**
    * Which release stream to update from: `stable` tracks releases built from
    * master, `dev` tracks prereleases built from the dev branch.
@@ -175,6 +181,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reduceMotion: false,
   alwaysShowFocus: false,
   reduceTransparency: false,
+  specialKeysBar: true,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
@@ -391,6 +398,7 @@ function normalize(value: unknown): AppSettings {
     reduceMotion: pickBool("reduceMotion", DEFAULT_SETTINGS.reduceMotion),
     alwaysShowFocus: pickBool("alwaysShowFocus", DEFAULT_SETTINGS.alwaysShowFocus),
     reduceTransparency: pickBool("reduceTransparency", DEFAULT_SETTINGS.reduceTransparency),
+    specialKeysBar: pickBool("specialKeysBar", DEFAULT_SETTINGS.specialKeysBar),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),

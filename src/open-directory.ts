@@ -14,6 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { RAW_MODE } from "./agents";
 import { defaultMode } from "./modes";
+import { emitPluginEvent } from "./plugins";
 import { refreshRightSidebar } from "./right-sidebar";
 import { addPanelWithMode, killParkedSession } from "./sessions";
 import { bumpPanelCounter, getApi, parkedSessions } from "./state";
@@ -61,6 +62,7 @@ export async function openDirectoryAt(path: string): Promise<void> {
   );
   // Git status/graph and the file explorer now point at another repo.
   refreshRightSidebar();
+  emitPluginEvent("workspace:changed", { cwd });
 }
 
 /**

@@ -216,13 +216,19 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## Appearance & Themes
 
 - **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized Light, GitHub Dark/Light, Abyss, and High Contrast
+  Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
+  (dark and Dawn), Kanagawa Wave, Everforest Dark, Abyss, and High Contrast
   Dark/Light. Drives both the terminal palette and window chrome (sidebar,
   tabs, modals, search bar)
 - **Accessibility** — a high contrast dark/light theme pair with WCAG
   AAA-readable text, plus reduce motion, always-show focus indicators, and
   reduce transparency toggles in **Settings → Accessibility** (the OS
   reduced-motion preference is always honored)
+- **Special-keys bar** — a compact row above the status bar with Esc, Tab,
+  Shift+Tab, Ctrl+C/D/Z/L, arrows, Home/End, PgUp/PgDn and `|` `-` `/`
+  buttons. Clicking writes the key to the active session; the buttons never
+  steal terminal focus. Toggle with `Ctrl+Shift+K`, the palette, or
+  Settings → Rendering
 - **Background opacity** — below 1 makes the terminal translucent with a
   backdrop blur (requires a compositor with transparent window support; see
   [TRANSPARENCY.md](TRANSPARENCY.md) for the per-platform status)
@@ -292,6 +298,7 @@ Default bindings, as shipped (all rebindable):
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
 | Toggle broadcast input | `Ctrl+Shift+B` |
+| Toggle special keys bar | `Ctrl+Shift+K` |
 
 ## Configuration
 
@@ -302,8 +309,8 @@ with a `localStorage` fallback:
 |----------|---------|
 | **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
 | **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
-| **Theme** | 13 built-in themes (incl. high contrast), background opacity |
-| **Rendering** | Cursor blink, minimum contrast ratio |
+| **Theme** | 19 built-in themes (incl. high contrast), background opacity |
+| **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
 | **Accessibility** | Reduce motion, always-show focus indicators, reduce transparency |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
@@ -322,6 +329,30 @@ with a `localStorage` fallback:
 - `hivefield --doctor` prints the same blob as pretty JSON to stdout and
   exits without opening the app (on Windows release builds the console is
   hidden, so use the palette action there)
+
+## Experimental TUI
+
+`hivefield --tui` runs a terminal-only alternative to the GUI in the current
+directory. It spawns the same real `$SHELL` PTYs, one per tab, and emulates
+the ANSI output (colours, cursor movement, scroll regions, alternate screen,
+window titles, 5,000 lines of scrollback) in the terminal you launched it
+from.
+
+| Key | Action |
+|-----|--------|
+| `F1` | show/hide help |
+| `F2` | new shell tab in the launch directory |
+| `F3` | close the active tab (closing the last tab quits) |
+| `F4` / `F5` | next / previous tab |
+| `F6` / `F7` (`Shift+PgUp`/`Shift+PgDn`) | scroll up / down |
+| `F10` | quit and terminate every shell |
+
+Everything else — including `Ctrl+C`, arrows and `Alt` chords — is forwarded
+to the active shell, so agents run exactly as they do in the GUI. The TUI is
+experimental and intentionally minimal: no splits, agent worktrees, settings,
+workspace persistence, mouse reporting or inline images. `--tui` requires an
+interactive stdout; Windows release builds hide the console, so launch it from
+a terminal that allocates one.
 
 ## Logs
 

@@ -38,10 +38,17 @@ The Rust backend (`src-tauri/src/`) owns:
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
   (`diagnostics.rs`)
+- **Experimental TUI** — terminal-only UI behind `hivefield --tui`: ratatui
+  chrome, a vte-based ANSI screen model with scrollback, and standalone PTY
+  sessions (`tui/`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
   the frontend over `api://request` / `api_respond` (`api.rs` +
   `src/api-bridge.ts`). See [API.md](API.md).
+- **Plug-ins** — discovers manifests under `<app_config_dir>/plugins/` and
+  serves entry modules with path scoping (`plugins.rs`); activation, the
+  runtime API and palette contributions live in `src/plugins.ts` +
+  `src/plugin-api.ts`. See [PLUGINS.md](PLUGINS.md).
 
 ## IPC contract
 
@@ -94,6 +101,9 @@ launch directory or on app-wide state.
 | JS → Rust   | `updater_check`                     | `{ source? }` → release info from TiWo2012/HiveField for `stable` (latest master release) or `dev` (newest dev-branch prerelease): `{ source, currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }` |
 | JS → Rust   | `updater_install`                   | `{ source? }` → download that release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
 | JS → Rust   | `diagnostics`                       | () → flat diagnostics blob for bug reports: `{ app, version, os, arch, installDir, launchDir, gitRepo, gitCommit, settingsSchemaVersion, worktreeBaseDir, logFile }` (same data as `hivefield --doctor`) |
+| JS → Rust   | `plugins_list`                      | () → plug-in directories under `<app_config_dir>/plugins/`: `[{ dir, name, manifest, error }]` (manifest is raw JSON; the frontend validates it) |
+| JS → Rust   | `plugins_dir`                       | () → absolute plug-ins directory, created on demand |
+| JS → Rust   | `plugin_read`                       | `{ dir, file }` → entry-module source. `dir` must be a direct child of the plug-ins root and `file` a relative `.js`/`.mjs` path inside it |
 
 Workspace persistence commands are keyed by the canonicalized launch directory
 (`cwd`), not by session.

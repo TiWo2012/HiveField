@@ -153,6 +153,13 @@ export function buildRenderingSection(): HTMLElement {
   );
   renderSection.appendChild(
     controlRow(
+      "Special keys bar",
+      toggleField(s.specialKeysBar, (specialKeysBar) => updateSettings({ specialKeysBar })),
+      "Row of Esc, Tab, Ctrl+C, arrow and Home/End buttons above the status bar",
+    ),
+  );
+  renderSection.appendChild(
+    controlRow(
       "Minimum contrast ratio",
       numberField(
         s.minimumContrastRatio,

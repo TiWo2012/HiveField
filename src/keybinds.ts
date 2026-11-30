@@ -41,7 +41,8 @@ export type KeybindAction =
   | "workspace8"
   | "workspace9"
   | "workspace10"
-  | "broadcastToggle";
+  | "broadcastToggle"
+  | "toggleSpecialKeys";
 
 export interface KeybindDef {
   id: KeybindAction;
@@ -104,6 +105,12 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
     label: "Broadcast to all panes",
     group: "Sessions",
     default: "Ctrl+Shift+B",
+  },
+  {
+    id: "toggleSpecialKeys",
+    label: "Toggle special keys bar",
+    group: "Layout",
+    default: "Ctrl+Shift+K",
   },
 ];
 

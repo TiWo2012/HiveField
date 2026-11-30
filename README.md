@@ -34,6 +34,24 @@ project (its saved layout is restored, new panes spawn there, and agent
 sessions get worktrees in that repo). To open a new window for a different
 project, press `Ctrl+Shift+N` or use **File → New Window**.
 
+### Experimental TUI
+
+```sh
+hivefield --tui
+```
+
+Starts a lightweight terminal-only UI in the current directory, for machines
+where the webview is unavailable or when you would rather stay in the shell.
+It runs real `$SHELL` PTYs in tabs and renders their ANSI output in place:
+`F1` help, `F2` new tab, `F3` close tab, `F4`/`F5` switch tabs, `F6`/`F7`
+scroll (or `Shift+PgUp`/`Shift+PgDn`), `F10` quit. Every other key, including
+`Ctrl+C`, arrows and `Alt` chords, goes straight to the active shell.
+
+The TUI is **experimental**: unlike the GUI it has no splits, agent
+worktrees, settings, workspace persistence or inline images, and its shells
+end when the TUI exits. `--tui` needs an interactive terminal; release builds
+on Windows hide the console, so run it from a terminal that allocates one.
+
 ---
 
 ## Installation
@@ -138,6 +156,8 @@ details, settings, and keybindings.
   screen listing recent projects.
 - **Broadcast input** (`Ctrl+Shift+B`) — mirror keystrokes and paste into every
   visible pane; background workspaces are excluded.
+- **Special-keys bar** (`Ctrl+Shift+K`) — clickable Esc/Tab/Ctrl/arrow/Home/End
+  keys above the status bar for keyboards that lack them.
 - **Search, copy & paste** — scrollback search (`Ctrl+Shift+F`) with
   case-sensitivity, whole-word and regular-expression toggles
   (`Alt+C` / `Alt+W` / `Alt+R`), copy
@@ -147,13 +167,14 @@ details, settings, and keybindings.
 - **Notifications** — desktop notifications and ntfy push when a background
   agent finishes, plus a synthesized terminal bell with optional desktop
   alerts.
-- **Appearance** — 13 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized, GitHub, Abyss, and a WCAG-readable High Contrast
-  dark/light pair), background opacity, font controls, ligatures, cursor
-  blink, and full Unicode support. Accessibility options include reduce
-  motion, always-show focus indicators, and reduce transparency. Terminals
-  also support the **kitty graphics protocol**, so inline images from `icat`,
-  `chafa` and similar tools render in place.
+- **Appearance** — 19 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
+  Gruvbox, Solarized, GitHub, Tokyo Night, Rosé Pine, Kanagawa, Everforest,
+  Abyss, and a WCAG-readable High Contrast dark/light pair), background
+  opacity, font controls, ligatures, cursor blink, and full Unicode support.
+  Accessibility options include reduce motion, always-show focus indicators,
+  and reduce transparency. Terminals also support the **kitty graphics
+  protocol**, so inline images from `icat`, `chafa` and similar tools render
+  in place.
 - **Comforts** — prompt snippets, file/folder drag & drop with shell quoting,
   a fuzzy command palette, a keyboard-navigable context menu, completely
   rebindable shortcuts, and `hivefield --doctor` diagnostics.
@@ -165,6 +186,11 @@ details, settings, and keybindings.
   git/file operations. Bearer-token protected; see
   [docs/API.md](docs/API.md) and the `hivefield-control`
   [agent skill](.opencode/skills/hivefield-control/SKILL.md).
+- **Plug-ins** — drop a folder with a `plugin.json` manifest and an ES-module
+  entry point into the app's `plugins/` directory to add command-palette
+  actions and react to session/workspace/settings events. Reload from the
+  palette; see [docs/PLUGINS.md](docs/PLUGINS.md) and the
+  [`hello` example](examples/plugins/hello).
 
 ---
 
@@ -207,6 +233,7 @@ and local release builds. Releases are cut by CI — see
 | [docs/INSTALL.md](docs/INSTALL.md) | Per-platform install, updating, launcher entries, checksums |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Frontend/backend layout, Rust modules, IPC command & event reference |
 | [docs/API.md](docs/API.md) | Local HTTP control API for AI agents and scripts |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Plug-in manifests, runtime API, events, and security model |
 | [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md) | Transparency wiring and per-platform status |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Requirements, dev setup, checks, release builds, contributing |
 | [docs/RELEASING.md](docs/RELEASING.md) | Version model, tags, changelog generation |

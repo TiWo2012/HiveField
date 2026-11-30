@@ -25,6 +25,16 @@ fn main() {
         );
         return;
     }
+    // `hivefield --tui`: run the experimental terminal UI instead of the
+    // Tauri window. It owns the terminal (raw mode/alternate screen) and
+    // restores it on exit; the GUI path below is never touched.
+    if std::env::args().any(|a| a == "--tui" || a == "tui") {
+        if let Err(err) = hivefield_lib::run_tui() {
+            eprintln!("hivefield --tui: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Install the panic hook before booting Tauri: a panic during startup gets
     // the same payload + backtrace trail as one after the logger is ready.
     hivefield_lib::install_panic_hook();

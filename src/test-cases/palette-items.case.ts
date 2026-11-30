@@ -63,6 +63,7 @@ mock.module("@tauri-apps/api/core", () => ({
   },
 }));
 mock.module("../agents", () => ({
+  RAW_MODE: "raw",
   isKnownModeAll: () => true,
   modeIconAll: () => "✦",
 }));
@@ -133,6 +134,7 @@ mock.module("../sessions", () => ({
   },
 }));
 mock.module("../settings", () => ({
+  subscribe: () => () => {},
   getSettings: () => ({
     keybinds: {
       newTab: "Ctrl+T",
@@ -156,6 +158,7 @@ mock.module("../settings", () => ({
     },
     promptSnippets: [{ name: "Prompt", content: "hello" }],
   }),
+  updateSettings: async () => {},
 }));
 mock.module("../settings-ui", () => ({
   openSettings: (tab: string) => calls.openSettings.push(tab),
@@ -178,6 +181,7 @@ mock.module("../snippets", () => ({
 mock.module("../state", () => ({
   getApi: () => api,
   isPanelActive: () => true,
+  panelStatus: new Map(),
   panelToSession,
   sessions,
 }));
@@ -193,6 +197,7 @@ mock.module("../windows", () => ({
 }));
 mock.module("../workspace", () => ({
   getCurrentSlot: () => 1,
+  getWorkspaceCwd: () => "/home/me/project",
   getWorkspaceSlots: () => [
     { slot: 1, name: "docs", hasLayout: true },
     { slot: 2, hasLayout: false },

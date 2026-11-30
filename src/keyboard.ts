@@ -27,6 +27,7 @@ import {
 import { FONT_SIZE_MAX, FONT_SIZE_MIN, getSettings, updateSettings } from "./settings";
 import { toggleSettings } from "./settings-ui";
 import { switchToWorkspace } from "./sidebar";
+import { toggleSpecialKeys } from "./special-keys";
 import { getApi } from "./state";
 import { renamePanel } from "./titles";
 import { openNewWindow } from "./windows";
@@ -203,6 +204,13 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         toggleFullscreen();
+        return;
+      }
+      // Show/hide the special-keys bar (Ctrl+Shift+K by default).
+      if (matchesKeybind(kb.toggleSpecialKeys, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleSpecialKeys();
         return;
       }
       // Broadcast toggle: stop the combo from reaching the shell when
