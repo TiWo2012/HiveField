@@ -6,6 +6,7 @@ mod git;
 mod logging;
 mod net;
 mod notifications;
+mod plugins;
 mod pty;
 mod settings;
 mod state;
@@ -120,6 +121,9 @@ pub fn run() {
             commands::files::file_read,
             commands::files::file_write,
             commands::system::open_url,
+            plugins::plugins_list,
+            plugins::plugins_dir,
+            plugins::plugin_read,
             fonts::list_system_fonts,
             notifications::notify_desktop,
             notifications::ntfy_send,

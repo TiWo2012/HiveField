@@ -49,3 +49,4 @@ x 2026-11-29 2026-11-29 add kitty graphics protocol image support to terminals
 x 2026-11-29 2026-11-29 add project logo (hive-ship mark) + README header
 x 2026-11-29 2026-11-29 regenerate app icons from the new logo (incl. install.sh icon blob)
 x 2026-11-30 2026-11-30 add experimental TUI (hivefield --tui)
+x 2026-11-30 2026-11-30 add a plug-in host/API (manifest discovery, runtime API, palette commands, events, docs + example)

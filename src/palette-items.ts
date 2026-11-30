@@ -12,6 +12,7 @@ import type { KeybindAction } from "./keybinds";
 import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
 import { openDirectory } from "./open-directory";
 import { openPaletteWith, type PaletteItem } from "./palette";
+import { pluginPaletteItems, reloadPlugins } from "./plugin-api";
 import { openSearch } from "./search";
 import {
   activeSessionEntry,
@@ -229,6 +230,16 @@ export function buildPaletteItems(): PaletteItem[] {
       },
     },
     {
+      label: "Reload plug-ins",
+      icon: "🔌",
+      run: () => {
+        // Deactivate every loaded plug-in, re-scan the plug-ins directory,
+        // and activate what is there now. Failures are logged per plug-in;
+        // the palette stays usable either way.
+        void reloadPlugins().catch((err) => console.error("[plugins] reload failed", err));
+      },
+    },
+    {
       label: "Settings",
       detail: kb().settings,
       icon: "⚙",
@@ -268,5 +279,7 @@ export function buildPaletteItems(): PaletteItem[] {
     group: "Workspaces",
     run: () => void renameWorkspacePrompt(getCurrentSlot()),
   });
+  // Plug-in commands live in their own palette group, after the built-ins.
+  items.push(...pluginPaletteItems());
   return items;
 }
