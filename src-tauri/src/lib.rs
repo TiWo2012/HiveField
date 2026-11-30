@@ -123,6 +123,8 @@ pub fn run() {
             commands::git::git_branch_delete,
             commands::git::git_remote,
             commands::projects::dir_exists,
+            commands::bootstrap::project_is_empty,
+            commands::bootstrap::project_bootstrap,
             commands::files::file_list,
             commands::files::file_read,
             commands::files::file_write,

@@ -1,5 +1,6 @@
 use crate::{windows, workspace};
 
+pub(crate) mod bootstrap;
 pub(crate) mod files;
 pub(crate) mod git;
 pub(crate) mod projects;

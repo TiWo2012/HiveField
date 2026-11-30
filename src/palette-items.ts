@@ -7,6 +7,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isKnownModeAll, modeIconAll, modeLabelAll } from "./agents";
 import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
+import { openBootstrapModal } from "./bootstrap";
 import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
 import type { KeybindAction } from "./keybinds";
@@ -43,7 +44,7 @@ import { getApi, isPanelActive, panelToSession, sessions } from "./state";
 import { renamePanel } from "./titles";
 import { openWebDashboard } from "./web-dashboard";
 import { openNewWindow } from "./windows";
-import { getCurrentSlot, getWorkspaceSlots } from "./workspace";
+import { getCurrentSlot, getWorkspaceCwd, getWorkspaceSlots } from "./workspace";
 
 export function buildPaletteItems(): PaletteItem[] {
   const kb = () => getSettings().keybinds;
@@ -149,6 +150,12 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().openDirectory,
       icon: "📂",
       run: () => void openDirectory(),
+    },
+    {
+      label: "Bootstrap project…",
+      detail: "AGENTS.md, README, license, git",
+      icon: "✦",
+      run: () => void openBootstrapModal(getWorkspaceCwd()),
     },
     {
       label: "New window",
