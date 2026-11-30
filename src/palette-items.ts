@@ -5,7 +5,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { isKnownModeAll, modeIconAll } from "./agents";
+import { isKnownModeAll, modeIconAll, modeLabelAll } from "./agents";
 import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
 import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
@@ -13,6 +13,12 @@ import type { KeybindAction } from "./keybinds";
 import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
 import { openDirectory } from "./open-directory";
 import { openPaletteWith, type PaletteItem } from "./palette";
+import {
+  detachedSessions,
+  killPersistentSession,
+  listPersistentSessions,
+  reattachPersistentSession,
+} from "./persistent";
 import { pluginPaletteItems, reloadPlugins } from "./plugin-api";
 import { openSearch } from "./search";
 import {
@@ -236,6 +242,53 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().reopenSession,
       icon: "↺",
       run: () => reopenLastClosedSession(),
+    },
+    {
+      label: "Reattach background session…",
+      icon: "⧉",
+      run: () => {
+        // Persistent tmux sessions that outlived their pane (crash before the
+        // layout was saved, or closed from another window) can be brought
+        // back into a new pane.
+        void listPersistentSessions().then((all) => {
+          const detached = detachedSessions(all);
+          openPaletteWith(
+            () =>
+              detached.length === 0
+                ? [
+                    {
+                      id: "persistent-none",
+                      label: "No detached background sessions",
+                      icon: "⧉",
+                      group: "Background sessions",
+                      run: () => {},
+                    },
+                  ]
+                : detached.map((session) => ({
+                    id: `persistent-${session.key}`,
+                    label:
+                      session.title ??
+                      `${modeLabelAll(session.mode, customs())} session (${session.key.slice(0, 8)})`,
+                    detail: session.cwd ? shortLabel(session.cwd) : session.key,
+                    icon: modeIconAll(session.mode, customs()),
+                    group: "Background sessions",
+                    run: () => reattachPersistentSession(session),
+                  })),
+            "Re-attach a background session…",
+          );
+        });
+      },
+    },
+    {
+      label: "Kill detached background sessions",
+      icon: "⏹",
+      run: () => {
+        void listPersistentSessions().then((all) => {
+          for (const session of detachedSessions(all)) {
+            void killPersistentSession(session.key);
+          }
+        });
+      },
     },
     {
       label: "Send SIGINT to all panes",

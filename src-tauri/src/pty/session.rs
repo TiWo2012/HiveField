@@ -7,6 +7,7 @@ use tauri::Runtime;
 use crate::{PtyState, Unpoisoned};
 
 use super::log::{OutputLog, SessionInfo};
+use super::tmux;
 
 /// Send input from the frontend into the session's PTY.
 pub fn write<R: Runtime>(state: &PtyState<R>, session_id: u64, data: &str) -> io::Result<()> {
@@ -83,25 +84,52 @@ pub fn kill<R: Runtime>(state: &PtyState<R>, session_id: u64) -> io::Result<()> 
     let mut guard = state.sessions.lock_unpoisoned();
     if let Some(mut session) = guard.remove(&session_id) {
         let _ = session.child.kill();
+        // A persistent session is a tmux client: closing the pane really
+        // closes it, so kill the backing session too (the agent included).
+        if let Some(name) = session.tmux_name.take() {
+            tmux::kill_session(&name);
+        }
     }
     Ok(())
 }
 
-/// Kill every session spawned by the window with the given label. Called when
-/// a window is destroyed so its shells do not keep running orphaned in the
-/// background (closing a terminal window ends its sessions, like any terminal
-/// emulator).
+/// Remove the session and kill only its local process, leaving a backing tmux
+/// session running. Used when a window is destroyed: the shell/agent should
+/// keep running in the background (that is the point of persistent sessions),
+/// and a later launch re-attaches to it.
+pub fn detach<R: Runtime>(state: &PtyState<R>, session_id: u64) {
+    let hub = state.hub.lock_unpoisoned().clone();
+    if let Some(hub) = hub {
+        hub.remove(session_id);
+    }
+    let mut guard = state.sessions.lock_unpoisoned();
+    if let Some(mut session) = guard.remove(&session_id) {
+        let _ = session.child.kill();
+    }
+}
+
+/// Tear down every session spawned by the window with the given label. Called
+/// when a window is destroyed.
+///
+/// Plain sessions are killed (closing a terminal window ends its shells, like
+/// any terminal emulator). Persistent sessions are only *detached*: the tmux
+/// client goes away but the shell/agent keeps running so it can be re-attached
+/// on the next launch.
 pub fn kill_window_sessions<R: Runtime>(state: &PtyState<R>, window_label: &str) {
-    // Collect ids under the lock, then kill outside it (kill takes the lock).
-    let ids: Vec<u64> = {
+    // Collect (id, persistent) under the lock, then act outside it.
+    let ids: Vec<(u64, bool)> = {
         let guard = state.sessions.lock_unpoisoned();
         guard
             .iter()
             .filter(|(_, s)| s.window_label.as_deref() == Some(window_label))
-            .map(|(id, _)| *id)
+            .map(|(id, s)| (*id, s.tmux_name.is_some()))
             .collect()
     };
-    for id in ids {
-        let _ = kill(state, id);
+    for (id, persistent) in ids {
+        if persistent {
+            detach(state, id);
+        } else {
+            let _ = kill(state, id);
+        }
     }
 }

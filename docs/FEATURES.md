@@ -179,6 +179,14 @@ output, exit status (when the shell reports it), and duration.
   continue working and terminals retain scrollback. Switching back re-attaches
   them exactly as you left them. A finished background agent fires the usual
   completion notification
+- **Persistent sessions (tmux)** — opt in under Settings → Sessions and every
+  session runs as a tmux client named `hivefield-<key>`. Closing the window or
+  crashing only detaches the client; the shell and agent keep running, and the
+  next launch re-attaches to the same session through the key saved in the
+  panel layout. Use **Reattach background session…** in the palette to recover
+  sessions that outlived their saved layout, or **Kill detached background
+  sessions** to clean up. Requires tmux; without it sessions fall back to
+  normal PTYs. Closing a pane (`Ctrl+Shift+W`) still kills its tmux session
 - **Splash screen** — every launch shows a welcome screen with:
   - **Continue latest** — resumes the saved layout for this directory
   - Quick-start session buttons for the current directory
@@ -384,6 +392,7 @@ with a `localStorage` fallback:
 | **Theme** | 19 built-in themes (incl. high contrast), background opacity |
 | **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
 | **Accessibility** | Reduce motion, always-show focus indicators, reduce transparency |
+| **Sessions** | tmux-backed persistent sessions (survive window close / crash) |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
 | **Environments** | Docker/SSH profiles, default environment, per-agent routing, root/privileged/host-network, X11 forwarding |
