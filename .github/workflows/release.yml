@@ -393,9 +393,14 @@ jobs:
       # them into a single directory tree, but each artifact preserves its
       # `release-artifacts/` and `updater-asset/` folders, so the files are
       # flattened into `release/` before checksumming and publishing.
-      - name: Download all build artifacts
+      # Only the per-platform build jobs' artifacts. The reusable `tests`
+      # workflow runs in this same run and uploads `coverage-*` artifacts,
+      # which must not be downloaded here or they leak into the release
+      # (their lcov.info files also collide once flattened).
+      - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: hivefield-*
           path: dist-artifacts
           merge-multiple: true
 
