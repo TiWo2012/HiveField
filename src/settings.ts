@@ -8,6 +8,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { AGENT_MODES, AGENTS, type CustomAgentDef, RAW_MODE } from "./agents";
+import {
+  type EnvironmentProfile,
+  LOCAL_ENVIRONMENT_ID,
+  normalizeAgentEnvironments,
+  normalizeEnvironmentProfiles,
+} from "./environments";
 import { DEFAULT_KEYBINDS, KEYBIND_ACTIONS, type KeybindAction, parseKeybind } from "./keybinds";
 import { DEFAULT_THEME_ID, getTheme } from "./themes";
 import type { UpdateSource } from "./updater";
@@ -148,6 +154,16 @@ export interface AppSettings {
    */
   customAgents: CustomAgentDef[];
   /**
+   * Saved Docker / SSH execution environments (Settings → Environments).
+   * Sessions run locally unless routed here by `defaultEnvironment` or a
+   * per-agent override in `agentEnvironments`.
+   */
+  environmentProfiles: EnvironmentProfile[];
+  /** Environment id used by sessions with no per-agent override. */
+  defaultEnvironment: string;
+  /** Per-agent environment override: agent id -> environment profile id. */
+  agentEnvironments: Record<string, string>;
+  /**
    * Keyboard shortcuts, keyed by action id (see keybinds.ts). An empty string
    * means the action is unbound. Missing/invalid entries fall back to the
    * action's default.
@@ -198,6 +214,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // existing behavior is preserved until the user picks something else.
   defaultMode: AGENTS[0].id,
   customAgents: [],
+  environmentProfiles: [],
+  defaultEnvironment: LOCAL_ENVIRONMENT_ID,
+  agentEnvironments: {},
   keybinds: { ...DEFAULT_KEYBINDS },
   promptSnippets: DEFAULT_PROMPT_SNIPPETS,
   apiEnabled: true,
@@ -342,6 +361,16 @@ function normalize(value: unknown): AppSettings {
   };
 
   const customAgents = pickCustomAgents(v.customAgents);
+  const environmentProfiles = normalizeEnvironmentProfiles(v.environmentProfiles);
+  // A stored default environment that no longer exists (profile deleted or
+  // renamed) falls back to local instead of pointing a session at nothing.
+  const defaultEnvironment =
+    typeof v.defaultEnvironment === "string" &&
+    (v.defaultEnvironment === LOCAL_ENVIRONMENT_ID ||
+      environmentProfiles.some((p) => p.id === v.defaultEnvironment))
+      ? v.defaultEnvironment
+      : LOCAL_ENVIRONMENT_ID;
+  const agentEnvironments = normalizeAgentEnvironments(v.agentEnvironments, environmentProfiles);
   // The "all agents" fallback for older settings files must include custom
   // agents, otherwise they would be hidden until the user re-checks them.
   const allDefaultVisible = [...DEFAULT_SETTINGS.visibleAgents, ...customAgents.map((a) => a.id)];
@@ -413,6 +442,9 @@ function normalize(value: unknown): AppSettings {
     visibleAgents: pickAgents("visibleAgents", allDefaultVisible, customAgents),
     defaultMode,
     customAgents,
+    environmentProfiles,
+    defaultEnvironment,
+    agentEnvironments,
     keybinds: pickKeybinds(v.keybinds),
     promptSnippets: pickSnippets("promptSnippets", DEFAULT_SETTINGS.promptSnippets),
     apiEnabled: pickBool("apiEnabled", DEFAULT_SETTINGS.apiEnabled),

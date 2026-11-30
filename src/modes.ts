@@ -9,6 +9,7 @@
  */
 
 import { AGENTS, allAgents, type CustomAgentDef, isKnownModeAll, RAW_MODE } from "./agents";
+import { type EnvironmentProfile, resolveEnvironment } from "./environments";
 import { getSettings, subscribe } from "./settings";
 
 /** What a session auto-runs: a coding agent, or a plain shell (`"raw"`). */
@@ -38,6 +39,16 @@ export function defaultMode(): Mode | undefined {
 /** The user-defined agents currently configured (shortcut for call sites). */
 export function customs(): readonly CustomAgentDef[] {
   return getSettings().customAgents;
+}
+
+/**
+ * The Docker/SSH environment a session of `mode` runs in, or undefined for a
+ * local session. A per-agent override wins over the configured default; both
+ * fall back to local when unset or stale.
+ */
+export function environmentForMode(mode: Mode): EnvironmentProfile | undefined {
+  const s = getSettings();
+  return resolveEnvironment(s.environmentProfiles, s.defaultEnvironment, s.agentEnvironments, mode);
 }
 
 type SessionModeEntry = { mode: Mode; label: string; icon: string };

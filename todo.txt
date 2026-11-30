@@ -54,3 +54,4 @@ x 2026-11-30 2026-11-30 add a plug-in host/API (manifest discovery, runtime API,
 x 2026-11-30 2026-11-30 improve sidebar and tab rendering performance
 x 2026-11-30 2026-11-30 add an auto-installed compatibility demo workspace + launcher to releases
 x 2026-11-30 2026-11-30 fix pane maximize: no PTY resize storm on maximize, context menus target the right-clicked pane
+x 2026-11-30 2026-11-30 add per-agent Docker/SSH execution environments with X11 forwarding

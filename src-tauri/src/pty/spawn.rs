@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::environment::{self, EnvironmentCleanup, EnvironmentSpec};
 use crate::Unpoisoned;
 
 use super::decoder::Utf8StreamDecoder;
@@ -33,6 +34,9 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     pub(crate) writer: Box<dyn Write + Send>,
     /// The process-wide output hub this session feeds.
     pub(crate) hub: Arc<OutputHub<R>>,
+    /// Force-removes the per-session Docker container when the session ends.
+    /// Held only for its `Drop` side effect.
+    pub(crate) _cleanup: EnvironmentCleanup,
 }
 
 impl<R: Runtime> PtySession<R> {
@@ -70,6 +74,8 @@ pub struct SpawnParams {
     pub rows: Option<u16>,
     /// Label of the window that owns the session, if known.
     pub window_label: Option<String>,
+    /// Optional Docker/SSH execution environment instead of the local shell.
+    pub environment: Option<EnvironmentSpec>,
 }
 
 /// Spawn a shell in a fresh PTY, store the session in Tauri state under
@@ -110,12 +116,18 @@ pub fn spawn<R: Runtime>(
         cols,
         rows,
         window_label,
+        environment,
     } = params;
 
-    let shell = if cfg!(windows) {
-        std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
-    } else {
-        std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string())
+    let resolved_dir = resolve_start_dir(start_dir.as_deref());
+    // A Docker/SSH profile replaces the local shell with `docker run …` /
+    // `ssh …`; the PTY still behaves exactly like a shell because the remote
+    // command ends in an interactive login shell.
+    let environment_command =
+        environment::build_command(environment.as_ref(), resolved_dir.as_deref(), session_id)?;
+    let cleanup = match &environment_command {
+        Some(command) => EnvironmentCleanup::new(command),
+        None => EnvironmentCleanup::default(),
     };
 
     let pty_system = native_pty_system();
@@ -127,23 +139,38 @@ pub fn spawn<R: Runtime>(
     })?;
     let (master, slave) = (pair.master, pair.slave);
 
-    let mut cmd = CommandBuilder::new(shell);
+    let mut cmd = match &environment_command {
+        Some(command) => {
+            let mut builder = CommandBuilder::new(&command.program);
+            for arg in &command.args {
+                builder.arg(arg);
+            }
+            builder
+        }
+        None => CommandBuilder::new(if cfg!(windows) {
+            std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
+        } else {
+            std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string())
+        }),
+    };
     cmd.env("TERM", "xterm-256color");
 
-    // Ensure a UTF-8 locale is visible to the shell so it emits full Unicode
-    // (emoji, CJK, Nerd Font codepoints, etc.). Only set vars the user has not
-    // configured, so an explicit locale is never clobbered.
-    for var in ["LC_ALL", "LC_CTYPE", "LANG"] {
-        if std::env::var_os(var).is_none() {
-            cmd.env(var, "C.UTF-8");
+    if environment_command.is_none() {
+        // Ensure a UTF-8 locale is visible to the shell so it emits full Unicode
+        // (emoji, CJK, Nerd Font codepoints, etc.). Only set vars the user has
+        // not configured, so an explicit locale is never clobbered.
+        for var in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            if std::env::var_os(var).is_none() {
+                cmd.env(var, "C.UTF-8");
+            }
         }
-    }
 
-    // Start the shell in the requested directory (e.g. a git worktree), or in
-    // the directory the app was launched from, falling back to the user's home
-    // directory if the candidate is gone or unreadable.
-    if let Some(dir) = resolve_start_dir(start_dir.as_deref()) {
-        cmd.cwd(dir);
+        // Start the shell in the requested directory (e.g. a git worktree), or
+        // in the directory the app was launched from, falling back to the
+        // user's home directory if the candidate is gone or unreadable.
+        if let Some(dir) = resolved_dir {
+            cmd.cwd(dir);
+        }
     }
 
     let child = slave.spawn_command(cmd)?;
@@ -168,6 +195,7 @@ pub fn spawn<R: Runtime>(
         child,
         writer,
         hub: hub.clone(),
+        _cleanup: cleanup,
     };
     app.state::<crate::PtyState<R>>()
         .sessions

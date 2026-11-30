@@ -18,6 +18,10 @@ use crate::{pty, windows, PtyState};
 /// worktree path). When omitted the shell starts in the invoking window's
 /// launch directory (see [`window_cwd`]), which is the directory the app was
 /// launched from for the main window.
+// Tauri maps each JS `invoke` argument to a separate function parameter, so
+// this command's flat signature grows with the spawn options. Keep it flat to
+// preserve the existing frontend contract rather than nesting a payload.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) fn pty_spawn(
     window: tauri::WebviewWindow,
@@ -27,6 +31,7 @@ pub(crate) fn pty_spawn(
     autorun: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
+    environment: Option<crate::environment::EnvironmentSpec>,
 ) -> Result<u64, String> {
     let session_id = state.next_id.fetch_add(1, Ordering::Relaxed);
     let mode = mode.unwrap_or_else(|| "opencode".to_string());
@@ -46,6 +51,7 @@ pub(crate) fn pty_spawn(
             cols,
             rows,
             window_label: Some(window_label),
+            environment,
         },
     )
     .map_err(|e| e.to_string())?;

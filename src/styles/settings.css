@@ -388,6 +388,104 @@
   text-align: center;
 }
 
+/* Environments tab (Docker / SSH profiles). */
+.settings-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.settings-env-card {
+  padding: 8px 10px 4px;
+  background: var(--hf-mantle);
+  border: 1px solid var(--hf-surface2);
+  border-radius: 8px;
+}
+
+.settings-env-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--hf-surface2);
+}
+
+.settings-env-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.settings-env-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hf-text);
+}
+
+.settings-env-kind {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--hf-accent);
+  border: 1px solid var(--hf-surface2);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+.settings-env-summary {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--hf-overlay0);
+  font-family: var(--hf-font, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-env-form {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.settings-env-form .settings-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-env-routing {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+}
+
+.settings-env-route {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--hf-surface1);
+}
+
+.settings-env-route-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--hf-subtext0);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-env-route .settings-select {
+  min-width: 190px;
+}
+
 .settings-preview {
   margin: 4px 0 8px;
   padding: 10px 12px;
