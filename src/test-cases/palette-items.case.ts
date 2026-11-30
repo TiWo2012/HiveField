@@ -67,6 +67,13 @@ mock.module("../agents", () => ({
   RAW_MODE: "raw",
   isKnownModeAll: () => true,
   modeIconAll: () => "✦",
+  modeLabelAll: () => "Agent",
+}));
+mock.module("../persistent", () => ({
+  detachedSessions: (sessions: Array<{ attached: boolean }>) => sessions.filter((s) => !s.attached),
+  killPersistentSession: async () => {},
+  listPersistentSessions: async () => [],
+  reattachPersistentSession: () => {},
 }));
 mock.module("../broadcast", () => ({
   isBroadcasting: () => broadcasting,

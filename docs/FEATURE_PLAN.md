@@ -314,6 +314,7 @@ branch/worktree cleanup, per the repo workflow (`AGENTS.md`).
 
 - Sixel support (kitty graphics is implemented in `src/kitty-graphics.ts`).
 - SSH/connection bookmarks and a connection manager.
-- tmux-style full session persistence across app restarts (PTYs die with the
-  process; would need an external multiplexer).
+- ~~tmux-style full session persistence across app restarts~~ — implemented
+  as opt-in tmux-backed sessions (`pty/tmux.rs`, `src/persistent.ts`); plain
+  sessions still die with the process when tmux is unavailable.
 - True multi-window broadcast (broadcast is per window by design).

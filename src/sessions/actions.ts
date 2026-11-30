@@ -35,6 +35,8 @@ export function addPanelWithMode(
   position?: AddPanelPositionOptions,
   cwd?: string,
   titleOverride?: string,
+  /** Extra serialized params (e.g. the persistent-session key to re-attach). */
+  options?: { sessionKey?: string },
 ): IDockviewPanel {
   // A fresh agent session without a pinned cwd gets a codename (the tab
   // title and the auto-created worktree's branch are both derived from it).
@@ -44,13 +46,20 @@ export function addPanelWithMode(
     isAgentModeAll(mode, customs()) && !cwd && worktree
       ? (titleOverride ?? generateSessionName())
       : undefined;
-  const base = isAgentModeAll(mode, customs()) ? (name ?? mode) : "shell";
+  // A recorded title (e.g. a re-attached background session) wins over the
+  // derived mode/codename label.
+  const base = titleOverride ?? (isAgentModeAll(mode, customs()) ? (name ?? mode) : "shell");
   const title = cwd ? `${base}@${shortLabel(cwd)}` : base;
   const panel = getApi().addPanel({
     id: nextPanelId(),
     component: "terminal",
     title,
-    params: { mode, cwd, ...(name ? { name } : {}) },
+    params: {
+      mode,
+      cwd,
+      ...(name ? { name } : {}),
+      ...(options?.sessionKey ? { sessionKey: options.sessionKey } : {}),
+    },
     ...(position ? { position } : {}),
   });
   panel.api.setActive();
