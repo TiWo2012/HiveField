@@ -154,4 +154,17 @@ describe("refreshStatusBar", () => {
     statusBar.refreshStatusBar();
     expect(bar.querySelector(".status-bar-hint kbd")?.textContent).toBe("Ctrl+Alt+B");
   });
+
+  test("refreshes that change nothing reuse the toggle and hint nodes", () => {
+    const bar = statusBar.initStatusBar();
+    const toggle = bar.querySelector<HTMLButtonElement>(".status-bar-toggle")!;
+    const icon = toggle.querySelector(".status-bar-toggle-icon");
+    const kbd = bar.querySelector(".status-bar-hint kbd");
+
+    statusBar.refreshStatusBar();
+    statusBar.refreshStatusBar();
+
+    expect(toggle.querySelector(".status-bar-toggle-icon")).toBe(icon);
+    expect(bar.querySelector(".status-bar-hint kbd")).toBe(kbd);
+  });
 });

@@ -18,10 +18,16 @@ let toggleBtn: HTMLButtonElement | null = null;
 let sessionIcon: HTMLElement | null = null;
 let sessionTitle: HTMLElement | null = null;
 let hintEl: HTMLElement | null = null;
+let lastToggleOn: boolean | undefined;
+let lastHintKey: string | undefined;
 
 function updateToggle(): void {
   if (!toggleBtn) return;
   const on = isBroadcasting();
+  // The status bar is refreshed on every active-tab title change; rebuilding
+  // the toggle's icon/text when broadcast state hasn't changed is wasted DOM.
+  if (on === lastToggleOn) return;
+  lastToggleOn = on;
   toggleBtn.classList.toggle("active", on);
   toggleBtn.textContent = "";
   const icon = document.createElement("span");
@@ -53,6 +59,8 @@ function updateSession(): void {
 function updateHint(): void {
   if (!hintEl) return;
   const kb = getSettings().keybinds.broadcastToggle || "Ctrl+Shift+B";
+  if (kb === lastHintKey) return;
+  lastHintKey = kb;
   hintEl.innerHTML = "";
   const kbd = document.createElement("kbd");
   kbd.textContent = kb;
@@ -73,6 +81,8 @@ export function initStatusBar(): HTMLElement {
   const existing = document.getElementById("status-bar");
   if (!existing) throw new Error("status-bar element not found in DOM");
   barEl = existing;
+  lastToggleOn = undefined;
+  lastHintKey = undefined;
 
   // Toggle button: "⤳ All panes" — click toggles broadcast.
   toggleBtn = document.createElement("button");

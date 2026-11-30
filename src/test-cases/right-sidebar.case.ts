@@ -42,6 +42,7 @@ const emptyStatus = {
   conflicted: [],
 };
 
+const invokes: string[] = [];
 mock.module("@tauri-apps/api/core", () => ({
   // Imported transitively by @tauri-apps/api/webview (via file-drop).
   SERIALIZE_TO_IPC_FN: "__TAURI_TO_IPC_KEY__",
@@ -49,6 +50,7 @@ mock.module("@tauri-apps/api/core", () => ({
   Resource: class {},
   Channel: class {},
   invoke: async (cmd: string) => {
+    invokes.push(cmd);
     if (cmd === "git_status") return emptyStatus;
     if (cmd === "git_log") return [];
     if (cmd === "git_branches") return { current: "dev", local: [], remote: [] };
@@ -59,6 +61,8 @@ mock.module("@tauri-apps/api/core", () => ({
 }));
 
 const rightSidebar = await import("../right-sidebar");
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setupDom(): HTMLElement {
   document.body.replaceChildren();
@@ -91,5 +95,35 @@ describe("right sidebar shell", () => {
     const match = /\.rs-commit-bar\s*\{([^}]*)\}/.exec(css);
     expect(match).not.toBeNull();
     expect(match?.[1]).not.toContain("position: absolute");
+  });
+
+  test("the hidden file tree is not loaded until the Files tab opens", async () => {
+    invokes.length = 0;
+    setupDom();
+    rightSidebar.initRightSidebar();
+    await flush();
+    expect(invokes).toContain("git_status");
+    expect(invokes).not.toContain("file_list");
+
+    document
+      .querySelector<HTMLButtonElement>('.rs-tab[data-tab="files"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+    expect(invokes).toContain("file_list");
+  });
+
+  test("an unchanged git poll reuses the rendered git DOM", async () => {
+    setupDom();
+    rightSidebar.initRightSidebar();
+    await flush();
+
+    const branchBefore = document.querySelector(".rs-git-head")?.firstElementChild;
+    expect(branchBefore).not.toBeNull();
+    // Re-selecting Git triggers another refresh with identical mock data.
+    document
+      .querySelector<HTMLButtonElement>('.rs-tab[data-tab="git"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await flush();
+    expect(document.querySelector(".rs-git-head")?.firstElementChild).toBe(branchBefore);
   });
 });
