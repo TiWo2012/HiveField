@@ -147,8 +147,9 @@ details, settings, and keybindings.
 - **Notifications** — desktop notifications and ntfy push when a background
   agent finishes, plus a synthesized terminal bell with optional desktop
   alerts.
-- **Appearance** — 11 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized, GitHub, Abyss), background opacity, font controls,
+- **Appearance** — 17 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
+  Gruvbox, Solarized, GitHub, Tokyo Night, Rosé Pine, Kanagawa, Everforest,
+  Abyss), background opacity, font controls,
   ligatures, cursor blink, and full Unicode support. Terminals also support
   the **kitty graphics protocol**, so inline images from `icat`, `chafa` and
   similar tools render in place.

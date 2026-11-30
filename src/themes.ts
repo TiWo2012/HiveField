@@ -14,6 +14,14 @@
 import { abyss } from "./themes/abyss";
 import { catppuccinLatte, catppuccinMocha } from "./themes/catppuccin";
 import { dracula, monokai, nord } from "./themes/dark";
+import {
+  everforestDark,
+  kanagawa,
+  rosePine,
+  rosePineDawn,
+  solarizedDark,
+  tokyoNight,
+} from "./themes/extra";
 import { githubDark, githubLight, solarizedLight } from "./themes/light-github";
 import type { HiveTheme } from "./themes/types";
 import { gruvboxDark, oneDark } from "./themes/warm";
@@ -32,6 +40,12 @@ export const THEMES: readonly HiveTheme[] = [
   solarizedLight,
   githubDark,
   githubLight,
+  tokyoNight,
+  rosePine,
+  rosePineDawn,
+  kanagawa,
+  everforestDark,
+  solarizedDark,
   abyss,
 ];
 
