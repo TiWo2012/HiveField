@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="referrer" content="no-referrer" />
+    <title>hiveField console</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d1117'/%3E%3Cpath d='M16 4l10 6v12l-10 6-10-6V10z' fill='none' stroke='%23f5b544' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23f5b544'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/web/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">⬢</span>
+        <span class="brand-name">hiveField</span>
+        <span class="brand-sub">console</span>
+      </div>
+      <div class="project" title="Project directory">
+        <span class="project-label">project</span>
+        <span id="project-cwd" class="project-cwd">…</span>
+      </div>
+      <div class="topbar-actions">
+        <label class="window-picker" id="window-picker" hidden>
+          <span>window</span>
+          <select id="window-select" aria-label="Target window"></select>
+        </label>
+        <span id="connection" class="status-pill" data-state="connecting" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="connection-text">connecting</span>
+        </span>
+        <button id="theme-toggle" class="ghost-button" type="button" title="Toggle theme">
+          ◐
+        </button>
+        <button id="token-button" class="ghost-button" type="button" title="Change API token">
+          token
+        </button>
+      </div>
+    </header>
+
+    <main id="app" class="app" hidden>
+      <section class="view-banner" aria-label="Project overview">
+        <div class="banner-copy">
+          <h1>One view of the whole project</h1>
+          <p>Every pane, session, workspace, commit and file — shared live with the desktop windows.</p>
+        </div>
+        <div class="stats" id="stats">
+          <div class="stat"><span class="stat-value" id="stat-panes">0</span><span class="stat-label">panes</span></div>
+          <div class="stat"><span class="stat-value" id="stat-sessions">0</span><span class="stat-label">sessions</span></div>
+          <div class="stat"><span class="stat-value" id="stat-changes">0</span><span class="stat-label">changes</span></div>
+          <div class="stat"><span class="stat-value" id="stat-branch">—</span><span class="stat-label">branch</span></div>
+        </div>
+      </section>
+
+      <div class="grid">
+        <aside class="column column-left">
+          <section class="card panes-card">
+            <div class="card-head">
+              <h2>Panes</h2>
+              <div class="card-tools">
+                <select id="new-mode" aria-label="Session mode" title="Mode for new panes">
+                  <option value="raw">raw shell</option>
+                  <option value="opencode">opencode</option>
+                  <option value="claude">Claude Code</option>
+                  <option value="codex">Codex</option>
+                  <option value="gemini">Gemini CLI</option>
+                  <option value="aider">Aider</option>
+                  <option value="copilot">Copilot</option>
+                  <option value="cursor">Cursor Agent</option>
+                  <option value="pi">pi agent</option>
+                </select>
+                <button id="new-pane" class="primary-button" type="button">New tab</button>
+                <button id="split-pane" class="ghost-button" type="button" title="Split the selected pane">Split →</button>
+              </div>
+            </div>
+            <div id="pane-list" class="pane-list" role="list"></div>
+            <p id="pane-empty" class="empty">No panes in this window yet.</p>
+          </section>
+
+          <section class="card workspaces-card">
+            <div class="card-head"><h2>Workspaces</h2></div>
+            <div id="workspace-strip" class="workspace-strip" role="group" aria-label="Workspaces"></div>
+            <div class="toggle-row">
+              <label class="switch">
+                <input id="broadcast-toggle" type="checkbox" />
+                <span>Broadcast input</span>
+              </label>
+              <label class="switch">
+                <input id="sidebar-toggle" type="checkbox" />
+                <span>Desktop sidebar</span>
+              </label>
+            </div>
+          </section>
+        </aside>
+
+        <section class="column column-center">
+          <section class="card terminal-card">
+            <div class="card-head">
+              <div class="terminal-title">
+                <h2 id="terminal-heading">Terminal</h2>
+                <span id="terminal-meta" class="muted"></span>
+              </div>
+              <div class="card-tools">
+                <button id="terminal-focus" class="ghost-button" type="button" title="Focus this pane in the desktop app">Focus desktop</button>
+                <button id="terminal-clear" class="ghost-button" type="button">Clear view</button>
+                <button id="terminal-close" class="danger-button" type="button" title="Close pane and kill its session">Close pane</button>
+              </div>
+            </div>
+            <pre id="terminal-output" class="terminal-output" tabindex="0" aria-label="Terminal output"></pre>
+            <div id="terminal-empty" class="terminal-empty">
+              <p>Select a pane to follow its live output.</p>
+            </div>
+            <div class="terminal-input-row">
+              <textarea
+                id="terminal-input"
+                rows="1"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Type into the selected session — Enter sends, Shift+Enter adds a line"
+                aria-label="Send input to the selected session"
+              ></textarea>
+              <button id="send-input" class="primary-button" type="button">Send</button>
+            </div>
+            <div class="key-row" id="key-row">
+              <button class="key" data-key="enter" type="button">Enter</button>
+              <button class="key" data-key="tab" type="button">Tab</button>
+              <button class="key" data-key="esc" type="button">Esc</button>
+              <button class="key" data-key="up" type="button">↑</button>
+              <button class="key" data-key="down" type="button">↓</button>
+              <button class="key" data-key="ctrl+c" type="button">Ctrl+C</button>
+              <button class="key" data-key="ctrl+d" type="button">Ctrl+D</button>
+              <button class="key" data-key="ctrl+l" type="button">Ctrl+L</button>
+            </div>
+          </section>
+        </section>
+
+        <aside class="column column-right">
+          <section class="card git-card">
+            <div class="card-head">
+              <h2>Repository</h2>
+              <button id="git-refresh" class="ghost-button" type="button" title="Refresh git data">↻</button>
+            </div>
+            <div id="git-summary" class="git-summary muted">Loading…</div>
+            <div id="git-changes" class="file-list"></div>
+            <details class="git-log-wrap" open>
+              <summary>Recent commits</summary>
+              <ol id="git-log" class="commit-list"></ol>
+            </details>
+          </section>
+
+          <section class="card files-card">
+            <div class="card-head">
+              <h2>Files</h2>
+              <div class="card-tools">
+                <button id="files-root" class="ghost-button" type="button" title="Back to project root">Root</button>
+                <button id="files-refresh" class="ghost-button" type="button" title="Refresh files">↻</button>
+              </div>
+            </div>
+            <div id="files-breadcrumb" class="breadcrumb muted"></div>
+            <div id="file-list" class="file-list" role="list"></div>
+            <div id="file-view" class="file-view" hidden>
+              <div class="file-view-head">
+                <span id="file-view-name" class="file-view-name"></span>
+                <button id="file-view-close" class="ghost-button" type="button">Close</button>
+              </div>
+              <pre id="file-view-content" class="file-content"></pre>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <div id="gate" class="gate" hidden>
+      <form id="gate-form" class="gate-card" autocomplete="off">
+        <div class="gate-mark" aria-hidden="true">⬢</div>
+        <h1>Connect to hiveField</h1>
+        <p>
+          This is the local console for the running app. Paste the API token to share state with the
+          desktop windows.
+        </p>
+        <label for="token-input">API token</label>
+        <input id="token-input" type="password" placeholder="32 hex characters" autocomplete="off" spellcheck="false" />
+        <p class="hint">
+          Find it with <code>hivefield --api-info</code>. Tokens are stored only in this browser.
+        </p>
+        <button class="primary-button" type="submit">Connect</button>
+        <p id="gate-error" class="gate-error" role="alert"></p>
+      </form>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script src="/web/app.js"></script>
+  </body>
+</html>

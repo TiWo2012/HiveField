@@ -40,8 +40,9 @@ The Rust backend (`src-tauri/src/`) owns:
   (`diagnostics.rs`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
-  the frontend over `api://request` / `api_respond` (`api.rs` +
-  `src/api-bridge.ts`). See [API.md](API.md).
+  the frontend over `api://request` / `api_respond` (`api/` +
+  `src/api-bridge.ts`). It also serves the embedded browser console from
+  `src-tauri/web/`. See [API.md](API.md).
 
 ## IPC contract
 

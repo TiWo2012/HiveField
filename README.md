@@ -157,11 +157,14 @@ details, settings, and keybindings.
   rebindable shortcuts, and `hivefield --doctor` diagnostics.
 - **Multiple windows** — every window is independent, scoped to its own launch
   directory, with its own tabs, sessions, and saved layout.
-- **Agent control API** — a loopback-only HTTP API on `127.0.0.1` lets AI
-  coding agents create/split/close panes, type into sessions, read terminal
-  output, switch workspaces, toggle broadcast, change settings, and run
-  git/file operations. Bearer-token protected; see
-  [docs/API.md](docs/API.md) and the `hivefield-control`
+- **Agent control API + web console** — a loopback-only HTTP API on
+  `127.0.0.1` lets AI coding agents create/split/close panes, type into
+  sessions, read terminal output, switch workspaces, toggle broadcast, change
+  settings, and run git/file operations. The same server hosts a built-in
+  **browser console** (`http://127.0.0.1:4777/`, or **File → Web Dashboard**)
+  with one live view of every pane, terminal transcript, workspace, commit and
+  file — shared state with the desktop windows, no extra install. Bearer-token
+  protected; see [docs/API.md](docs/API.md) and the `hivefield-control`
   [agent skill](.opencode/skills/hivefield-control/SKILL.md).
 
 ---

@@ -31,6 +31,7 @@ const calls = {
   openDirectory: 0,
   openSearch: 0,
   newWindow: 0,
+  webDashboard: 0,
 };
 
 let broadcasting = false;
@@ -191,6 +192,11 @@ mock.module("../windows", () => ({
     calls.newWindow++;
   },
 }));
+mock.module("../web-dashboard", () => ({
+  openWebDashboard: async () => {
+    calls.webDashboard++;
+  },
+}));
 mock.module("../workspace", () => ({
   getCurrentSlot: () => 1,
   getWorkspaceSlots: () => [
@@ -262,6 +268,7 @@ describe("action items", () => {
     find(items, "Find in terminal").run();
     find(items, "Open directory…").run();
     find(items, "New window").run();
+    find(items, "Open web dashboard").run();
     find(items, "Focus pane left").run();
     find(items, "Focus pane right").run();
     find(items, "Focus pane up").run();
@@ -291,6 +298,7 @@ describe("action items", () => {
     expect(calls.openDirectory).toBe(1);
     expect(calls.openSearch).toBe(1);
     expect(calls.newWindow).toBe(1);
+    expect(calls.webDashboard).toBe(1);
     expect(calls.movePaneFocus).toEqual(["left", "right", "up", "down"]);
     expect(calls.cycleTab).toEqual([1, -1]);
     expect(calls.renamePanel).toBe(1);

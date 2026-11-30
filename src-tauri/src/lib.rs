@@ -120,7 +120,8 @@ pub fn run() {
             updater::install::updater_check,
             updater::install::updater_install,
             commands::system::diagnostics,
-            api::api_respond
+            api::api_respond,
+            api::web_dashboard_url
         ])
         // A minimal File menu exposing "Open Directory…" and "New Window"
         // (plus the standard app menu on macOS). The menu items ask the
@@ -135,11 +136,15 @@ pub fn run() {
             let new_window = tauri::menu::MenuItemBuilder::with_id("new_window", "New Window")
                 .accelerator("CmdOrCtrl+Shift+N")
                 .build(app)?;
+            let web_dashboard =
+                tauri::menu::MenuItemBuilder::with_id("web_dashboard", "Web Dashboard")
+                    .build(app)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let file = SubmenuBuilder::new(app, "File")
                 .item(&open_directory)
                 .item(&separator)
                 .item(&new_window)
+                .item(&web_dashboard)
                 .build()?;
             #[cfg(target_os = "macos")]
             let menu = {
@@ -158,6 +163,18 @@ pub fn run() {
                 let _ = app.emit("menu://open-directory", ());
             } else if event.id() == "new_window" {
                 let _ = app.emit("menu://new-window", ());
+            } else if event.id() == "web_dashboard" {
+                // Open the built-in browser console in the user's browser. The
+                // URL carries the API token in its fragment, so the page can
+                // authenticate without a copy/paste step.
+                match api::dashboard_url(app) {
+                    Ok(url) => {
+                        if let Err(e) = commands::system::open_url(url) {
+                            log::warn!("failed to open the web dashboard: {e}");
+                        }
+                    }
+                    Err(e) => log::warn!("web dashboard unavailable: {e}"),
+                }
             }
         })
         // When a window closes, tear down the sessions it spawned (the shells

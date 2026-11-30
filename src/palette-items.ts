@@ -31,6 +31,7 @@ import { renameWorkspacePrompt, switchToWorkspace } from "./sidebar";
 import { snippetPickerItems } from "./snippets";
 import { getApi, isPanelActive, panelToSession, sessions } from "./state";
 import { renamePanel } from "./titles";
+import { openWebDashboard } from "./web-dashboard";
 import { openNewWindow } from "./windows";
 import { getCurrentSlot, getWorkspaceSlots } from "./workspace";
 
@@ -120,6 +121,14 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().newWindow,
       icon: "▭",
       run: () => openNewWindow(),
+    },
+    {
+      label: "Open web dashboard",
+      detail: "one browser view of this project",
+      icon: "◫",
+      run: () => {
+        void openWebDashboard().catch((err) => console.error(err));
+      },
     },
     {
       label: "Focus pane left",
