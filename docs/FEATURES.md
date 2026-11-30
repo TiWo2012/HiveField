@@ -324,6 +324,30 @@ with a `localStorage` fallback:
   exits without opening the app (on Windows release builds the console is
   hidden, so use the palette action there)
 
+## Experimental TUI
+
+`hivefield --tui` runs a terminal-only alternative to the GUI in the current
+directory. It spawns the same real `$SHELL` PTYs, one per tab, and emulates
+the ANSI output (colours, cursor movement, scroll regions, alternate screen,
+window titles, 5,000 lines of scrollback) in the terminal you launched it
+from.
+
+| Key | Action |
+|-----|--------|
+| `F1` | show/hide help |
+| `F2` | new shell tab in the launch directory |
+| `F3` | close the active tab (closing the last tab quits) |
+| `F4` / `F5` | next / previous tab |
+| `F6` / `F7` (`Shift+PgUp`/`Shift+PgDn`) | scroll up / down |
+| `F10` | quit and terminate every shell |
+
+Everything else — including `Ctrl+C`, arrows and `Alt` chords — is forwarded
+to the active shell, so agents run exactly as they do in the GUI. The TUI is
+experimental and intentionally minimal: no splits, agent worktrees, settings,
+workspace persistence, mouse reporting or inline images. `--tui` requires an
+interactive stdout; Windows release builds hide the console, so launch it from
+a terminal that allocates one.
+
 ## Logs
 
 Backend logs go to `<app log dir>/hivefield.log` (the exact path is in the

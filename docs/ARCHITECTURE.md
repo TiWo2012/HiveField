@@ -38,6 +38,9 @@ The Rust backend (`src-tauri/src/`) owns:
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
   (`diagnostics.rs`)
+- **Experimental TUI** — terminal-only UI behind `hivefield --tui`: ratatui
+  chrome, a vte-based ANSI screen model with scrollback, and standalone PTY
+  sessions (`tui/`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
   the frontend over `api://request` / `api_respond` (`api.rs` +

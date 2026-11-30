@@ -9,6 +9,7 @@ mod notifications;
 mod pty;
 mod settings;
 mod state;
+mod tui;
 mod updater;
 mod windows;
 mod workspace;
@@ -19,6 +20,11 @@ pub fn api_info_cli() -> serde_json::Value {
     api::info_cli()
 }
 pub use commands::system::{diagnostics_cli, install_panic_hook};
+
+/// Launch the experimental terminal UI (`hivefield --tui`).
+pub fn run_tui() -> Result<(), String> {
+    tui::run()
+}
 pub use state::{PtyState, Unpoisoned};
 
 use std::path::PathBuf;
