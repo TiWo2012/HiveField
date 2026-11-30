@@ -216,7 +216,8 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## Appearance & Themes
 
 - **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized Light, GitHub Dark/Light, and Abyss. Drives both the
+  Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
+  (dark and Dawn), Kanagawa Wave, Everforest Dark, and Abyss. Drives both the
   terminal palette and window chrome (sidebar, tabs, modals, search bar)
 - **Background opacity** — below 1 makes the terminal translucent with a
   backdrop blur (requires a compositor with transparent window support; see
@@ -297,7 +298,7 @@ with a `localStorage` fallback:
 |----------|---------|
 | **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
 | **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
-| **Theme** | 11 built-in themes, background opacity |
+| **Theme** | 17 built-in themes, background opacity |
 | **Rendering** | Cursor blink, minimum contrast ratio |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
