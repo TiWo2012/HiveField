@@ -85,6 +85,11 @@ export interface AppSettings {
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
   /**
+   * Show the special-keys bar (Esc, Tab, Ctrl+C, arrows, …) above the status
+   * bar. Off frees ~28px of vertical space for terminals.
+   */
+  specialKeysBar: boolean;
+  /**
    * Which release stream to update from: `stable` tracks releases built from
    * master, `dev` tracks prereleases built from the dev branch.
    */
@@ -163,6 +168,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: true,
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
+  specialKeysBar: true,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
@@ -376,6 +382,7 @@ function normalize(value: unknown): AppSettings {
       OPACITY_MIN,
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
+    specialKeysBar: pickBool("specialKeysBar", DEFAULT_SETTINGS.specialKeysBar),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),

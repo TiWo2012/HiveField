@@ -29,6 +29,7 @@ import { getSettings } from "./settings";
 import { openSettings, toggleSettings } from "./settings-ui";
 import { renameWorkspacePrompt, switchToWorkspace } from "./sidebar";
 import { snippetPickerItems } from "./snippets";
+import { isSpecialKeysVisible, toggleSpecialKeys } from "./special-keys";
 import { getApi, isPanelActive, panelToSession, sessions } from "./state";
 import { renamePanel } from "./titles";
 import { openNewWindow } from "./windows";
@@ -175,6 +176,12 @@ export function buildPaletteItems(): PaletteItem[] {
       label: "Close active panel",
       detail: kb().closePanel,
       run: () => getApi().activePanel?.api.close(),
+    },
+    {
+      label: isSpecialKeysVisible() ? "Hide special keys bar" : "Show special keys bar",
+      detail: kb().toggleSpecialKeys,
+      icon: "⌨",
+      run: () => toggleSpecialKeys(),
     },
     {
       label: isBroadcasting() ? "Stop broadcasting input" : "Broadcast input to all panes",
