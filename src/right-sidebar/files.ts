@@ -11,18 +11,32 @@ import type { FileEntry } from "./types";
  * File explorer
  * --------------------------------------------------------------------------- */
 
-async function loadDir(path: string): Promise<void> {
-  if (rs.fileLoading.has(path)) return;
-  rs.fileLoading.add(path);
-  try {
-    const entries = await invoke<FileEntry[]>("file_list", { path });
-    rs.fileCache.set(path, entries);
-  } catch (err) {
-    rs.fileCache.set(path, []);
-    setMessage(String(err), "error");
-  } finally {
-    rs.fileLoading.delete(path);
-  }
+/**
+ * In-flight directory loads, keyed by path. Every caller that needs a
+ * directory awaits the same promise, so a second request while the first is
+ * still running still re-renders once the results arrive instead of resolving
+ * immediately against an empty cache (which left newly expanded folders stuck
+ * on "Loading…").
+ */
+const inFlightLoads = new Map<string, Promise<void>>();
+
+function loadDir(path: string): Promise<void> {
+  const pending = inFlightLoads.get(path);
+  if (pending) return pending;
+  const task = (async () => {
+    rs.fileLoading.add(path);
+    try {
+      const entries = await invoke<FileEntry[]>("file_list", { path });
+      rs.fileCache.set(path, entries);
+    } catch (err) {
+      rs.fileCache.set(path, []);
+      setMessage(String(err), "error");
+    } finally {
+      rs.fileLoading.delete(path);
+    }
+  })().finally(() => inFlightLoads.delete(path));
+  inFlightLoads.set(path, task);
+  return task;
 }
 
 export async function refreshFileTree(force = false): Promise<void> {

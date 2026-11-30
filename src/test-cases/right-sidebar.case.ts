@@ -43,19 +43,26 @@ const emptyStatus = {
 };
 
 const invokes: string[] = [];
+/** Per-directory `file_list` results, so tests can model a small tree. */
+let fileListResults: Record<string, unknown[]> = {};
 mock.module("@tauri-apps/api/core", () => ({
   // Imported transitively by @tauri-apps/api/webview (via file-drop).
   SERIALIZE_TO_IPC_FN: "__TAURI_TO_IPC_KEY__",
   transformCallback: () => 0,
   Resource: class {},
   Channel: class {},
-  invoke: async (cmd: string) => {
+  invoke: async (cmd: string, args?: Record<string, unknown>) => {
     invokes.push(cmd);
     if (cmd === "git_status") return emptyStatus;
     if (cmd === "git_log") return [];
     if (cmd === "git_branches") return { current: "dev", local: [], remote: [] };
     if (cmd === "workspace_cwd") return "/home/me/project";
-    if (cmd === "file_list") return [];
+    if (cmd === "file_list") {
+      // Real IPC is asynchronous; the explorer must re-render on completion
+      // rather than during the same microtask turn.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return fileListResults[String(args?.path)] ?? [];
+    }
     return undefined;
   },
 }));
@@ -110,6 +117,46 @@ describe("right sidebar shell", () => {
       .dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await flush();
     expect(invokes).toContain("file_list");
+  });
+
+  test("expanding a folder renders its contents once the load finishes", async () => {
+    const entry = (name: string, path: string, isDir: boolean) => ({
+      name,
+      path,
+      isDir,
+      isSymlink: false,
+      hidden: false,
+    });
+    fileListResults = {
+      "/home/me/project": [entry("src", "/home/me/project/src", true)],
+      "/home/me/project/src": [entry("main.ts", "/home/me/project/src/main.ts", false)],
+    };
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
+    setupDom();
+    rightSidebar.initRightSidebar();
+    rightSidebar.refreshRightSidebar();
+    await settle();
+
+    document
+      .querySelector<HTMLButtonElement>('.rs-tab[data-tab="files"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+
+    const dirRow = document.querySelector<HTMLElement>(
+      '.rs-file-row[title="/home/me/project/src"]',
+    );
+    expect(dirRow).not.toBeNull();
+    dirRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    // The row is rendered before `file_list` resolves; the explorer must
+    // re-render when the request completes instead of showing "Loading…".
+    await settle();
+
+    expect(
+      document.querySelector('.rs-file-row[title="/home/me/project/src/main.ts"]'),
+    ).not.toBeNull();
+    expect(document.querySelector(".rs-files-tree")?.textContent).not.toContain("Loading");
+    fileListResults = {};
   });
 
   test("an unchanged git poll reuses the rendered git DOM", async () => {
