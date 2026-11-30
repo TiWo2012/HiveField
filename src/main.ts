@@ -21,6 +21,7 @@ import "dockview/dist/styles/dockview.css";
 import "./styles.css";
 import { isKnownModeAll, RAW_MODE } from "./agents";
 import { initApiBridge } from "./api-bridge";
+import { fetchDemoReport, showDemoReport } from "./demo";
 import {
   isHiveFieldDrag,
   markDragOpenedSession,
@@ -412,48 +413,71 @@ async function init() {
     }
   }
 
-  // Always show the welcome screen *before* auto-resuming — except when this
-  // window was opened with a session start request (an agent dragged out of
-  // another window): then open the requested session directly, so the drag-out
-  // gesture lands the agent in the new window without a welcome step.
-  const startMode = new URLSearchParams(location.search).get("start");
-  if (startMode && isKnownModeAll(startMode, customs())) {
-    addPanelWithMode(startMode);
-  } else {
-    splash = mountSplash(document.getElementById("terminal")!, {
-      cwd: getWorkspaceCwd(),
-      hasSavedWorkspace,
-      // Whether a default session is configured (the resume button label
-      // and the skip link reflect it: "nothing" opens an empty workspace).
-      hasDefaultSession: defaultMode() !== undefined,
-      // The first few visible agents (respecting the settings filter) plus
-      // the raw shell, matching the sidebar's session sources.
-      quickAgents: sessionModes().slice(0, 4),
-      onContinue: () => void continueFromSplash(),
-      onOpenProject: (path) => {
-        // Switch this window to the chosen project: its saved workspace is
-        // restored (or the default agent starts there), and every later pane
-        // and worktree belongs to that directory.
-        void openDirectoryAt(path);
-      },
-      onNewSession: (mode) => addPanelWithMode(mode),
-      onSkip: () => {
-        // "Skip — open a fresh session here": open the configured default
-        // agent; with the setting at "nothing", dismiss the splash and leave
-        // the workspace empty (sessions are started from the sidebar or
-        // palette).
-        const mode = defaultMode();
-        if (mode) addPanelWithMode(mode);
-        else splash.hide();
-      },
-      onForgetProject: (path) => {
-        void invoke("workspace_set", { cwd: path, layout: null }).catch(() => {});
-      },
-      onDropPath: (path) => void continueFromSplash(path),
+  // A `--demo` launch (the installer's "hiveField Demo" launcher) opens the
+  // sample workspace and its compatibility report instead of the welcome
+  // screen. A failed report falls back to the normal splash flow.
+  const demo = await fetchDemoReport().catch((err) => {
+    console.error("failed to load the demo report", err);
+    return null;
+  });
+  if (demo?.active) {
+    // Two live shells side by side, with the Todo.txt renderer below them.
+    // The demo report stays on top until dismissed, then the panes are ready
+    // to explore.
+    const left = addPanelWithMode(RAW_MODE);
+    const right = addPanelWithMode(RAW_MODE, {
+      direction: "right",
+      referencePanel: left,
     });
-    // Any panel appearing (sidebar drop, palette action, keyboard shortcut, …)
-    // dismisses the splash.
-    getApi().onDidAddPanel(() => splash.hide());
+    addPanelWithMode("todotxt", {
+      direction: "below",
+      referencePanel: right,
+    });
+    showDemoReport(demo);
+  } else {
+    // Always show the welcome screen *before* auto-resuming — except when this
+    // window was opened with a session start request (an agent dragged out of
+    // another window): then open the requested session directly, so the drag-out
+    // gesture lands the agent in the new window without a welcome step.
+    const startMode = new URLSearchParams(location.search).get("start");
+    if (startMode && isKnownModeAll(startMode, customs())) {
+      addPanelWithMode(startMode);
+    } else {
+      splash = mountSplash(document.getElementById("terminal")!, {
+        cwd: getWorkspaceCwd(),
+        hasSavedWorkspace,
+        // Whether a default session is configured (the resume button label
+        // and the skip link reflect it: "nothing" opens an empty workspace).
+        hasDefaultSession: defaultMode() !== undefined,
+        // The first few visible agents (respecting the settings filter) plus
+        // the raw shell, matching the sidebar's session sources.
+        quickAgents: sessionModes().slice(0, 4),
+        onContinue: () => void continueFromSplash(),
+        onOpenProject: (path) => {
+          // Switch this window to the chosen project: its saved workspace is
+          // restored (or the default agent starts there), and every later pane
+          // and worktree belongs to that directory.
+          void openDirectoryAt(path);
+        },
+        onNewSession: (mode) => addPanelWithMode(mode),
+        onSkip: () => {
+          // "Skip — open a fresh session here": open the configured default
+          // agent; with the setting at "nothing", dismiss the splash and leave
+          // the workspace empty (sessions are started from the sidebar or
+          // palette).
+          const mode = defaultMode();
+          if (mode) addPanelWithMode(mode);
+          else splash.hide();
+        },
+        onForgetProject: (path) => {
+          void invoke("workspace_set", { cwd: path, layout: null }).catch(() => {});
+        },
+        onDropPath: (path) => void continueFromSplash(path),
+      });
+      // Any panel appearing (sidebar drop, palette action, keyboard shortcut, …)
+      // dismisses the splash.
+      getApi().onDidAddPanel(() => splash.hide());
+    }
   }
 
   // Persist subsequent layout changes for this launch directory.

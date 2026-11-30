@@ -38,6 +38,9 @@ The Rust backend (`src-tauri/src/`) owns:
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
   (`diagnostics.rs`)
+- **Compatibility demo** — `--demo` seeds a throwaway sample project, opens a
+  few panes there, and reports host compatibility (shell, PTY, UTF-8, inline
+  images, WebView, git) (`demo.rs` + `src/demo.ts`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
   the frontend over `api://request` / `api_respond` (`api.rs` +
@@ -94,6 +97,7 @@ launch directory or on app-wide state.
 | JS → Rust   | `updater_check`                     | `{ source? }` → release info from TiWo2012/HiveField for `stable` (latest master release) or `dev` (newest dev-branch prerelease): `{ source, currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }` |
 | JS → Rust   | `updater_install`                   | `{ source? }` → download that release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
 | JS → Rust   | `diagnostics`                       | () → flat diagnostics blob for bug reports: `{ app, version, os, arch, installDir, launchDir, gitRepo, gitCommit, settingsSchemaVersion, worktreeBaseDir, logFile }` (same data as `hivefield --doctor`) |
+| JS → Rust   | `demo_report`                       | () → compatibility report for the `--demo` overlay: `{ active, dir, os, arch, version, checks: [{ id, label, status, detail }], summary }` |
 
 Workspace persistence commands are keyed by the canonicalized launch directory
 (`cwd`), not by session.

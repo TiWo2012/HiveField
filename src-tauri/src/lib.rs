@@ -1,5 +1,6 @@
 mod api;
 mod commands;
+mod demo;
 mod diagnostics;
 mod fonts;
 mod git;
@@ -19,6 +20,7 @@ pub fn api_info_cli() -> serde_json::Value {
     api::info_cli()
 }
 pub use commands::system::{diagnostics_cli, install_panic_hook};
+pub use demo::{prepare_cli as prepare_demo_cli, prepare_launch as prepare_demo_launch};
 pub use state::{PtyState, Unpoisoned};
 
 use std::path::PathBuf;
@@ -120,6 +122,7 @@ pub fn run() {
             updater::install::updater_check,
             updater::install::updater_install,
             commands::system::diagnostics,
+            demo::demo_report,
             api::api_respond
         ])
         // A minimal File menu exposing "Open Directory…" and "New Window"

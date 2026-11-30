@@ -48,3 +48,4 @@ x 2026-11-29 2026-11-29 fix dev-release CI (platform-specific unused imports, co
 x 2026-11-29 2026-11-29 add kitty graphics protocol image support to terminals
 x 2026-11-29 2026-11-29 add project logo (hive-ship mark) + README header
 x 2026-11-29 2026-11-29 regenerate app icons from the new logo (incl. install.sh icon blob)
+x 2026-11-30 2026-11-30 add an auto-installed compatibility demo workspace + launcher to releases
