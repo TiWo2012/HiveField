@@ -34,6 +34,24 @@ project (its saved layout is restored, new panes spawn there, and agent
 sessions get worktrees in that repo). To open a new window for a different
 project, press `Ctrl+Shift+N` or use **File → New Window**.
 
+### Experimental TUI
+
+```sh
+hivefield --tui
+```
+
+Starts a lightweight terminal-only UI in the current directory, for machines
+where the webview is unavailable or when you would rather stay in the shell.
+It runs real `$SHELL` PTYs in tabs and renders their ANSI output in place:
+`F1` help, `F2` new tab, `F3` close tab, `F4`/`F5` switch tabs, `F6`/`F7`
+scroll (or `Shift+PgUp`/`Shift+PgDn`), `F10` quit. Every other key, including
+`Ctrl+C`, arrows and `Alt` chords, goes straight to the active shell.
+
+The TUI is **experimental**: unlike the GUI it has no splits, agent
+worktrees, settings, workspace persistence or inline images, and its shells
+end when the TUI exits. `--tui` needs an interactive terminal; release builds
+on Windows hide the console, so run it from a terminal that allocates one.
+
 ---
 
 ## Installation

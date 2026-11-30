@@ -46,6 +46,13 @@ flate2 = "1"
 # SHA-256 verification of downloaded release assets against the release's
 # checksums.txt (see updater.rs verify_checksum).
 sha2 = "0.11"
+# Experimental terminal UI (`hivefield --tui`, see src/tui/): ratatui draws
+# the tab/status chrome and the emulated terminal grid, crossterm (re-exported
+# by ratatui) handles raw mode/input/resize, and vte parses the shell's ANSI
+# stream. The crates are only compiled into the binary, not the GUI path.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "underline-color"] }
+vte = "0.15"
+unicode-width = "0.2"
 
 [features]
 default = []
