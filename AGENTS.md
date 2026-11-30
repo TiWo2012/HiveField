@@ -58,13 +58,21 @@ curl -sSL https://github.com/nektos/act/releases/latest/download/act_Linux_x86_6
   | sudo tar -xz -C /usr/local/bin act
 ```
 
-Docker must be running; act pulls its runner image on first use. Typical use:
+Docker must be running; act pulls its runner image on first use. The workflows
+skip `actions/checkout` when `env.ACT` is set, because act runs the working
+tree (including uncommitted changes) directly.
+
+Run with the bind mount and an artifact server so upload steps work too:
 
 ```sh
+# one job (fastest useful check)
+act --bind -W .github/workflows/test.yml -j frontend \
+  -P ubuntu-latest=catthehacker/ubuntu:act-latest \
+  --artifact-server-path /tmp/opencode/act-artifacts
+
 act -l                                    # list jobs/events
-act -W .github/workflows/test.yml         # run the full test workflow
-act -W .github/workflows/test.yml -j frontend  # one job
-act -W .github/workflows/release.yml -j prepare --dryrun
+act --bind -W .github/workflows/test.yml  # the whole Linux job set
+act --bind -W .github/workflows/release.yml -j prepare
 ```
 
 Pass secrets with `-s NAME=value` (for example

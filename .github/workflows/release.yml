@@ -89,7 +89,10 @@ jobs:
       dry_run: ${{ steps.vars.outputs.dry_run }}
       prerelease: ${{ steps.vars.outputs.prerelease }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/release.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -217,7 +220,10 @@ jobs:
     env:
       HF_BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/release.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -288,7 +294,10 @@ jobs:
     env:
       HF_BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/release.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -339,7 +348,10 @@ jobs:
     env:
       HF_BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/release.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -384,7 +396,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/release.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0

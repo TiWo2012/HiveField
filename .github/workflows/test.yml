@@ -23,7 +23,10 @@ jobs:
     name: Frontend (bundle + typecheck)
     runs-on: ubuntu-latest
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/test.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -68,7 +71,10 @@ jobs:
         os: [ubuntu-24.04, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/test.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -170,7 +176,10 @@ jobs:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/test.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
 
@@ -185,7 +194,10 @@ jobs:
     name: install.ps1 — windows
     runs-on: windows-latest
     steps:
+      # act mounts the working tree; skip the remote fetch so unpushed
+      # commits can be tested locally (`act -W .github/workflows/test.yml`).
       - uses: actions/checkout@v4
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
 
