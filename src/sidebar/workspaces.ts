@@ -1,5 +1,5 @@
-import { openPromptModal } from "../modal";
 import { transferAwareness } from "../agent-awareness";
+import { openPromptModal } from "../modal";
 import { addPanelWithMode } from "../sessions";
 import { getSettings } from "../settings";
 import {
