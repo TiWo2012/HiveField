@@ -19,6 +19,7 @@ use crate::{pty, windows, PtyState};
 /// launch directory (see [`window_cwd`]), which is the directory the app was
 /// launched from for the main window.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // one flat arg per frontend option
 pub(crate) fn pty_spawn(
     window: tauri::WebviewWindow,
     state: State<'_, PtyState>,
@@ -27,6 +28,8 @@ pub(crate) fn pty_spawn(
     autorun: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
+    persistent: Option<bool>,
+    session_key: Option<String>,
 ) -> Result<u64, String> {
     let session_id = state.next_id.fetch_add(1, Ordering::Relaxed);
     let mode = mode.unwrap_or_else(|| "opencode".to_string());
@@ -46,10 +49,50 @@ pub(crate) fn pty_spawn(
             cols,
             rows,
             window_label: Some(window_label),
+            persistent: persistent.unwrap_or(false),
+            session_key,
         },
     )
     .map_err(|e| e.to_string())?;
     Ok(session_id)
+}
+
+/// Status of the optional tmux backend for persistent sessions.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TmuxStatus {
+    /// Whether tmux is installed/runnable on this machine.
+    available: bool,
+    /// `tmux -V` output when available.
+    version: Option<String>,
+}
+
+/// IPC command: report whether tmux is available (Settings shows a hint when
+/// persistence is enabled without it).
+#[tauri::command]
+pub(crate) fn tmux_status() -> TmuxStatus {
+    let version = pty::tmux::version();
+    TmuxStatus {
+        available: version.is_some(),
+        version,
+    }
+}
+
+/// IPC command: list every hiveField-owned tmux session (attached to a pane or
+/// running detached in the background), so the palette can re-attach orphans.
+#[tauri::command]
+pub(crate) fn tmux_sessions() -> Vec<pty::tmux::TmuxSession> {
+    pty::tmux::list_sessions()
+}
+
+/// IPC command: kill a persistent session by its frontend key, including every
+/// process running in it.
+#[tauri::command]
+pub(crate) fn tmux_kill(key: String) -> Result<(), String> {
+    let name =
+        pty::tmux::session_name(&key).ok_or_else(|| format!("invalid session key {key:?}"))?;
+    pty::tmux::kill_session(&name);
+    Ok(())
 }
 
 /// IPC command: send input (keystrokes) from the frontend to a session's PTY.

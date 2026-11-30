@@ -15,6 +15,7 @@ import {
 } from "../input-line";
 import { customs, DEFAULT_MODE, type Mode } from "../modes";
 import { ackOutput } from "../output-acks";
+import { newSessionKey, persistenceEnabled } from "../persistent";
 import { emitPluginEvent } from "../plugins";
 import { getSettings } from "../settings";
 import {
@@ -93,6 +94,13 @@ export function createTerminalComponent(): IContentRenderer {
       const cwd = typeof params.cwd === "string" ? params.cwd : undefined;
       const requestedName = typeof params.name === "string" ? params.name : undefined;
       const userTitle = typeof params.userTitle === "string" ? params.userTitle : undefined;
+      // Stable key for tmux-backed persistence. Restored layouts carry the
+      // key that names the still-running background session; fresh panels
+      // mint one and persist it below.
+      const sessionKey =
+        typeof params.sessionKey === "string" && params.sessionKey
+          ? params.sessionKey
+          : newSessionKey();
 
       // Track this panel's tab title (OSC / input-line / user override).
       const st = ensurePanelStatus(panelApi.id, panelApi.title ?? "", userTitle);
@@ -352,6 +360,10 @@ export function createTerminalComponent(): IContentRenderer {
               ...(autorun !== undefined ? { autorun } : {}),
               ...(spawnCols !== undefined ? { cols: spawnCols } : {}),
               ...(spawnRows !== undefined ? { rows: spawnRows } : {}),
+              // Persistent sessions run under tmux under this key, so a
+              // restart can re-attach to the still-running agent.
+              persistent: persistenceEnabled(),
+              sessionKey,
             });
           } catch (err) {
             console.error("failed to spawn session", err);
@@ -379,7 +391,12 @@ export function createTerminalComponent(): IContentRenderer {
           // Persist the sessionId in the panel params so the saved workspace
           // layout can re-attach this session (instead of spawning a new one)
           // when the workspace is restored while the session is still alive.
-          panelApi.updateParameters({ sessionId: id });
+          panelApi.updateParameters({
+            sessionId: id,
+            sessionKey,
+            ...(resolved.cwd ? { cwd: resolved.cwd } : {}),
+            ...(resolved.name ? { name: resolved.name } : {}),
+          });
           emitPluginEvent("session:spawned", {
             sessionId: id,
             mode,

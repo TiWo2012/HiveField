@@ -90,6 +90,13 @@ export interface AppSettings {
    */
   specialKeysBar: boolean;
   /**
+   * Run sessions inside tmux so shells and agents keep running when the
+   * window closes or the app crashes, and are re-attached on the next launch
+   * by session key. Requires tmux; without it sessions fall back to normal
+   * PTYs that die with the app.
+   */
+  persistentSessions: boolean;
+  /**
    * Which release stream to update from: `stable` tracks releases built from
    * master, `dev` tracks prereleases built from the dev branch.
    */
@@ -169,6 +176,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
   specialKeysBar: true,
+  persistentSessions: false,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
@@ -383,6 +391,7 @@ function normalize(value: unknown): AppSettings {
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
     specialKeysBar: pickBool("specialKeysBar", DEFAULT_SETTINGS.specialKeysBar),
+    persistentSessions: pickBool("persistentSessions", DEFAULT_SETTINGS.persistentSessions),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),

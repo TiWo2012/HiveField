@@ -11,6 +11,7 @@ use crate::Unpoisoned;
 use super::decoder::Utf8StreamDecoder;
 use super::log::{OutputLog, SessionInfo};
 use super::output::{output_hub, ExitPayload, OutputHub};
+use super::tmux;
 use super::{AUTORUN_DELAY_MS, INITIAL_PTY_COLS, INITIAL_PTY_ROWS, READ_BUF_SIZE};
 
 /// A live PTY session: the master end of the pseudo-terminal plus the shell
@@ -22,6 +23,10 @@ pub struct PtySession<R: tauri::Runtime = tauri::Wry> {
     pub(crate) window_label: Option<String>,
     /// The session type the PTY was spawned as (agent id or `"raw"`).
     mode: String,
+    /// tmux session this client is attached to, when the session is
+    /// persistent. Closing the pane kills it; closing the window only
+    /// detaches so the agent keeps running.
+    pub(crate) tmux_name: Option<String>,
     /// Directory the shell was started in, when it differed from the default.
     start_dir: Option<PathBuf>,
     /// Wall-clock spawn time (epoch ms), for `GET /v1/sessions`.
@@ -70,6 +75,11 @@ pub struct SpawnParams {
     pub rows: Option<u16>,
     /// Label of the window that owns the session, if known.
     pub window_label: Option<String>,
+    /// Run the session inside tmux so it survives the app (see [`tmux`]).
+    pub persistent: bool,
+    /// Stable per-panel key used as the tmux session name suffix. Required
+    /// for `persistent`; ignored otherwise.
+    pub session_key: Option<String>,
 }
 
 /// Spawn a shell in a fresh PTY, store the session in Tauri state under
@@ -110,6 +120,8 @@ pub fn spawn<R: Runtime>(
         cols,
         rows,
         window_label,
+        persistent,
+        session_key,
     } = params;
 
     let shell = if cfg!(windows) {
@@ -117,6 +129,28 @@ pub fn spawn<R: Runtime>(
     } else {
         std::env::var("SHELL").unwrap_or_else(|_| "bash".to_string())
     };
+
+    // Persistent sessions run inside tmux so the shell/agent survives this
+    // process. Resolve the session name up front; fall back to a plain PTY when
+    // tmux is missing or the key is invalid (never fail a spawn over this).
+    let tmux_name = if persistent {
+        match session_key.as_deref().and_then(tmux::session_name) {
+            Some(name) if tmux::available() => Some(name),
+            Some(_) => {
+                log::warn!("persistent session requested but tmux is not installed");
+                None
+            }
+            None => {
+                log::warn!("persistent session requested with an invalid session key");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // A pre-existing tmux session means we are re-attaching after a restart:
+    // the agent is already running, so do not auto-run it again.
+    let reattaching = tmux_name.as_deref().is_some_and(tmux::has_session);
 
     let pty_system = native_pty_system();
     let pair = pty_system.openpty(PtySize {
@@ -127,7 +161,17 @@ pub fn spawn<R: Runtime>(
     })?;
     let (master, slave) = (pair.master, pair.slave);
 
-    let mut cmd = CommandBuilder::new(shell);
+    let mut cmd = match tmux_name.as_deref() {
+        Some(name) => {
+            // `-A` attaches when the session already exists, so a restored
+            // layout reconnects to the running agent instead of starting a
+            // second one.
+            let mut cmd = CommandBuilder::new("tmux");
+            cmd.args(["-u", "new-session", "-A", "-s", name]);
+            cmd
+        }
+        None => CommandBuilder::new(shell),
+    };
     cmd.env("TERM", "xterm-256color");
 
     // Ensure a UTF-8 locale is visible to the shell so it emits full Unicode
@@ -141,8 +185,13 @@ pub fn spawn<R: Runtime>(
 
     // Start the shell in the requested directory (e.g. a git worktree), or in
     // the directory the app was launched from, falling back to the user's home
-    // directory if the candidate is gone or unreadable.
+    // directory if the candidate is gone or unreadable. tmux also needs `-c`
+    // because it creates the session shell itself.
     if let Some(dir) = resolve_start_dir(start_dir.as_deref()) {
+        if tmux_name.is_some() {
+            cmd.arg("-c");
+            cmd.arg(&dir);
+        }
         cmd.cwd(dir);
     }
 
@@ -158,6 +207,7 @@ pub fn spawn<R: Runtime>(
     let session = PtySession {
         window_label,
         mode: mode.clone(),
+        tmux_name: tmux_name.clone(),
         start_dir,
         started_at_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -232,18 +282,36 @@ pub fn spawn<R: Runtime>(
     // so quitting the agent returns to the prompt. Writes go through the same
     // sessions mutex as `pty_write`, so input cannot interleave. `raw` sessions
     // skip this entirely.
-    if let Some(cmd) = autorun_command(&mode, autorun_override.as_deref()) {
-        let bytes = format!("{cmd}\r\n").into_bytes();
-        let autorun_app = app.clone();
+    // Record the mode/title on the tmux session (once it exists) so a
+    // detached agent can be listed and re-attached from the palette even if
+    // the saved layout is gone. Best-effort and off the spawn path.
+    if let Some(name) = tmux_name.clone() {
+        let mode = mode.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(AUTORUN_DELAY_MS));
-            let state = autorun_app.state::<crate::PtyState<R>>();
-            let mut guard = state.sessions.lock_unpoisoned();
-            if let Some(session) = guard.get_mut(&session_id) {
-                let _ = session.writer.write_all(&bytes);
-                let _ = session.writer.flush();
+            for _ in 0..40 {
+                if tmux::has_session(&name) {
+                    tmux::set_metadata(&name, &mode, None);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
         });
+    }
+
+    if !reattaching {
+        if let Some(cmd) = autorun_command(&mode, autorun_override.as_deref()) {
+            let bytes = format!("{cmd}\r\n").into_bytes();
+            let autorun_app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(AUTORUN_DELAY_MS));
+                let state = autorun_app.state::<crate::PtyState<R>>();
+                let mut guard = state.sessions.lock_unpoisoned();
+                if let Some(session) = guard.get_mut(&session_id) {
+                    let _ = session.writer.write_all(&bytes);
+                    let _ = session.writer.flush();
+                }
+            });
+        }
     }
 
     Ok(())

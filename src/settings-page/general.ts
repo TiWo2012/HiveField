@@ -15,6 +15,7 @@ import {
 } from "./appearance";
 import { controlRow, el, section, textField } from "./dom";
 import { buildBellSection, buildNotificationsSection } from "./notifications";
+import { buildSessionsSection } from "./sessions";
 
 export function buildGeneralTab(): HTMLElement {
   const s = getSettings();
@@ -26,6 +27,7 @@ export function buildGeneralTab(): HTMLElement {
   body.appendChild(buildRenderingSection());
   body.appendChild(buildMouseSection());
   body.appendChild(buildAgentsSection());
+  body.appendChild(buildSessionsSection());
 
   /* --- Worktrees --- */
   const worktreeSection = section("Worktrees");

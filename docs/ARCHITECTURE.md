@@ -65,7 +65,8 @@ launch directory or on app-wide state.
 | Rust → JS   | `updater://done`                    | `{ version, path }` — update installed |
 | Rust → JS   | `api://request`                     | `{ id, action, params }` — a local HTTP API request for the frontend to execute (panes/workspaces/settings) |
 | JS → Rust   | `api_respond`                       | `{ id, ok, data?, error? }` — completes a bridged `api://request` |
-| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id → returns `sessionId` |
+| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows?, persistent?, sessionKey? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id; `persistent` runs the session under tmux as `hivefield-<sessionKey>` → returns `sessionId` |
+| JS → Rust   | `tmux_status` / `tmux_sessions` / `tmux_kill` | tmux availability (`{ available, version }`), live hiveField-owned sessions for re-attach, and `{ key }` to kill one |
 | JS → Rust   | `editor_command`                    | () → the command the built-in Editor agent auto-runs: `$EDITOR` resolved with per-platform fallback (`${EDITOR:-vi}` on unix, `%EDITOR%`/`notepad` on Windows) |
 | JS → Rust   | `pty_write`                         | `{ sessionId, data }` |
 | JS → Rust   | `pty_resize`                        | `{ sessionId, cols, rows }` |

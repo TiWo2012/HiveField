@@ -154,6 +154,10 @@ details, settings, and keybindings.
 - **Ten workspaces** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — independent layouts per
   launch directory, with background sessions that keep running and a splash
   screen listing recent projects.
+- **Persistent sessions** — opt into tmux-backed sessions that survive closing
+  the window or a crash, and re-attach on the next launch (Settings →
+  Sessions). Sessions that outlive their saved layout can be recovered from
+  the palette.
 - **Broadcast input** (`Ctrl+Shift+B`) — mirror keystrokes and paste into every
   visible pane; background workspaces are excluded.
 - **Special-keys bar** (`Ctrl+Shift+K`) — clickable Esc/Tab/Ctrl/arrow/Home/End
