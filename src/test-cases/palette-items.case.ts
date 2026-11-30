@@ -14,6 +14,7 @@ const calls = {
   cycleTab: [] as number[],
   maximize: 0,
   fullscreen: 0,
+  balance: 0,
   closePanel: 0,
   setActive: 0,
   focus: 0,
@@ -112,6 +113,10 @@ mock.module("../sessions", () => ({
   addPanelWithMode: (mode: string, position?: unknown) => {
     calls.addPanel.push([mode, position]);
   },
+  balanceWorkspace: () => {
+    calls.balance++;
+    return true;
+  },
   cycleTab: (direction: number) => {
     calls.cycleTab.push(direction);
     return true;
@@ -154,6 +159,7 @@ mock.module("../settings", () => ({
       previousTab: "Ctrl+Shift+Tab",
       renameTab: "F2",
       maximizePane: "Ctrl+Shift+M",
+      balancePanes: "Ctrl+Shift+L",
       fullscreen: "Ctrl+F",
       closePanel: "Ctrl+W",
       broadcastToggle: "Ctrl+Shift+B",
@@ -281,6 +287,7 @@ describe("action items", () => {
     find(items, "Rename active tab").run();
     find(items, "Maximize active pane").run();
     find(items, "Fullscreen active pane").run();
+    find(items, "Balance panes").run();
     find(items, "Close active panel").run();
     find(items, "Broadcast input to all panes").run();
     find(items, "Reopen last closed session").run();
@@ -306,6 +313,7 @@ describe("action items", () => {
     expect(calls.renamePanel).toBe(1);
     expect(calls.maximize).toBe(1);
     expect(calls.fullscreen).toBe(1);
+    expect(calls.balance).toBe(1);
     expect(calls.closePanel).toBe(2);
     expect(calls.broadcast).toBe(1);
     expect(calls.reopen).toBe(1);

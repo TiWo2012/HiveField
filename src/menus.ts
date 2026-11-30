@@ -14,6 +14,7 @@ import { sessionModes } from "./modes";
 import { openSearch } from "./search";
 import {
   addPanelWithMode,
+  balanceWorkspace,
   isFullscreen,
   isPaneMaximized,
   toggleFullscreen,
@@ -195,6 +196,12 @@ function buildPaneContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       run: () => toggleFullscreen(),
     },
     {
+      label: "Balance panes",
+      icon: "▚",
+      shortcut: getSettings().keybinds.balancePanes,
+      run: () => balanceWorkspace(),
+    },
+    {
       label: "Rename tab",
       icon: "✎",
       shortcut: getSettings().keybinds.renameTab,
@@ -227,6 +234,12 @@ function buildTabContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       icon: "⛶",
       shortcut: getSettings().keybinds.fullscreen,
       run: () => toggleFullscreen(),
+    },
+    {
+      label: "Balance panes",
+      icon: "▚",
+      shortcut: getSettings().keybinds.balancePanes,
+      run: () => balanceWorkspace(),
     },
     {
       label: "Rename tab",

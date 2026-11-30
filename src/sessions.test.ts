@@ -121,6 +121,88 @@ describe("togglePaneMaximize", () => {
   });
 });
 
+describe("balanceWorkspace", () => {
+  function fakeBalanceApi(options: { panels?: number; fullscreen?: boolean } = {}) {
+    let maximized = false;
+    const calls = {
+      exitGroup: 0,
+      exitPanel: 0,
+      fromJSON: [] as Array<{ layout: unknown; options: unknown }>,
+      setActive: 0,
+    };
+    const panels = Array.from({ length: options.panels ?? 2 }, (_, index) => ({
+      id: `panel-${index + 1}`,
+      api: {
+        isMaximized: () => maximized,
+        exitMaximized: () => {
+          maximized = false;
+          calls.exitPanel++;
+        },
+        setActive: () => calls.setActive++,
+      },
+    }));
+    const api = {
+      panels,
+      activePanel: panels[0],
+      hasMaximizedGroup: () => options.fullscreen ?? false,
+      exitMaximizedGroup: () => calls.exitGroup++,
+      toJSON: () => ({
+        grid: {
+          root: {
+            type: "branch",
+            data: [
+              { type: "leaf", data: { id: "panel-1", views: ["panel-1"] }, size: 700 },
+              { type: "leaf", data: { id: "panel-2", views: ["panel-2"] }, size: 300 },
+            ],
+          },
+          width: 1000,
+          height: 800,
+          orientation: "HORIZONTAL",
+        },
+        panels: {},
+      }),
+      fromJSON: (layout: unknown, fromOptions: unknown) => {
+        calls.fromJSON.push({ layout, options: fromOptions });
+      },
+    };
+    return { api, calls, setMaximized: () => (maximized = true) };
+  }
+
+  test("does nothing when the workspace has no panes", () => {
+    const { api, calls } = fakeBalanceApi({ panels: 0 });
+    state.setApi(api as never);
+    expect(sessions.balanceWorkspace()).toBe(false);
+    expect(calls.fromJSON).toEqual([]);
+  });
+
+  test("clears maximize/fullscreen and applies an even layout", () => {
+    const { api, calls, setMaximized } = fakeBalanceApi({ fullscreen: true });
+    setMaximized();
+    state.setApi(api as never);
+
+    expect(sessions.balanceWorkspace()).toBe(true);
+    expect(calls.exitGroup).toBe(1);
+    expect(calls.exitPanel).toBe(1);
+    expect(calls.fromJSON).toHaveLength(1);
+    expect(calls.fromJSON[0].options).toEqual({ reuseExistingPanels: true });
+
+    const layout = calls.fromJSON[0].layout as {
+      grid: { root: { data: Array<{ size: number }> } };
+    };
+    expect(layout.grid.root.data.map((child) => child.size)).toEqual([500, 500]);
+    // Focus returns to the pane the user was looking at.
+    expect(calls.setActive).toBe(1);
+  });
+
+  test("a single pane is already balanced and is not reloaded", () => {
+    const { api, calls } = fakeBalanceApi({ panels: 1 });
+    state.setApi(api as never);
+    expect(sessions.balanceWorkspace()).toBe(true);
+    expect(calls.fromJSON).toEqual([]);
+    expect(calls.setActive).toBe(1);
+  });
+});
+
 describe("generateSessionName", () => {
   test("produces a lowercase adjective-noun codename", () => {
     const name = sessions.generateSessionName();

@@ -19,6 +19,7 @@ import { isSearchOpen } from "./search";
 import {
   activeSessionEntry,
   addPanelWithMode,
+  balanceWorkspace,
   cycleTab,
   movePaneFocus,
   reopenLastClosedSession,
@@ -222,6 +223,14 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         togglePaneMaximize();
+        return;
+      }
+      // Balance every split so all panes stay visible at their largest equal
+      // size (Ctrl+Shift+L).
+      if (matchesKeybind(kb.balancePanes, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        balanceWorkspace();
         return;
       }
       // Fullscreen the active split/tab (Ctrl+F): maximize its group so it

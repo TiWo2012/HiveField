@@ -37,6 +37,7 @@ const calls = {
   movePaneFocus: [] as string[],
   toggleFullscreen: 0,
   togglePaneMaximize: 0,
+  balanceWorkspace: 0,
   reopenLastClosedSession: 0,
   switchToWorkspace: [] as number[],
   renamePanel: [] as string[],
@@ -74,6 +75,10 @@ mock.module("@tauri-apps/plugin-clipboard-manager", () => ({
 mock.module("../sessions", () => ({
   activeSessionEntry: () => entry,
   addPanelWithMode: (...args: unknown[]) => calls.addPanelWithMode.push(args),
+  balanceWorkspace: () => {
+    calls.balanceWorkspace++;
+    return true;
+  },
   cycleTab: (delta: number) => calls.cycleTab.push(delta),
   movePaneFocus: (direction: string) => {
     calls.movePaneFocus.push(direction);
@@ -166,6 +171,7 @@ beforeEach(async () => {
   calls.movePaneFocus = [];
   calls.toggleFullscreen = 0;
   calls.togglePaneMaximize = 0;
+  calls.balanceWorkspace = 0;
   calls.reopenLastClosedSession = 0;
   calls.switchToWorkspace = [];
   calls.renamePanel = [];
@@ -299,6 +305,13 @@ describe("capture-phase navigation", () => {
     const event = press("M", { ctrlKey: true, shiftKey: true });
     expect(event.defaultPrevented).toBe(true);
     expect(calls.togglePaneMaximize).toBe(1);
+  });
+
+  test("Ctrl+Shift+L balances the panes", () => {
+    const event = press("L", { ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.cancelBubble).toBe(true);
+    expect(calls.balanceWorkspace).toBe(1);
   });
 
   test("focus keys only intercept when an adjacent pane exists", () => {
