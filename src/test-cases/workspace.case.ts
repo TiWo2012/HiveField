@@ -50,13 +50,17 @@ function makeApi(
     activePanel?: Panel;
     saved?: unknown;
     onDidLayoutChange?: (cb: () => void) => void;
+    maximized?: boolean;
   } = {},
 ) {
   const panels = options.panels ?? [];
   const api = {
     panels,
     activePanel: options.activePanel,
-    toJSON: () => options.saved ?? layout(),
+    toJSON: () => {
+      api.toJSONCalls++;
+      return options.saved ?? layout();
+    },
     clear: () => {
       api.cleared++;
       panels.length = 0;
@@ -64,8 +68,16 @@ function makeApi(
     fromJSON: (value: unknown) => {
       api.restored.push(value);
     },
+    maximized: options.maximized ?? false,
+    hasMaximizedGroup: () => api.maximized,
+    exitMaximizedGroup: () => {
+      api.exitMaximizedCalls++;
+      api.maximized = false;
+    },
     cleared: 0,
     restored: [] as unknown[],
+    exitMaximizedCalls: 0,
+    toJSONCalls: 0,
     onDidLayoutChange: (cb: () => void) => {
       options.onDidLayoutChange?.(cb);
     },
@@ -213,6 +225,26 @@ describe("switchWorkspace", () => {
     expect(workspace.getCurrentSlot()).toBe(2);
   });
 
+  test("exits a maximized group before capturing the outgoing layout", async () => {
+    const api = makeApi({
+      panels: [{ id: "old-panel", api: { setActive() {} } }],
+      maximized: true,
+    });
+    const capturedIn: boolean[] = [];
+    const toJSON = api.toJSON;
+    api.toJSON = () => {
+      capturedIn.push(api.maximized);
+      return toJSON();
+    };
+
+    await workspace.switchWorkspace(api as never, 2);
+
+    // A maximized group must be restored first: serializing it in place makes
+    // dockview unhide and re-fit every hidden pane (and save a transient view).
+    expect(api.exitMaximizedCalls).toBe(1);
+    expect(capturedIn).toEqual([false]);
+  });
+
   test("returns false for an empty target slot", async () => {
     const api = makeApi({ panels: [{ id: "p", api: { setActive() {} } }] });
     expect(await workspace.switchWorkspace(api as never, 3)).toBe(false);
@@ -285,6 +317,35 @@ describe("bindWorkspaceSave", () => {
     api.toJSON = () => ({ grid: {}, panels: {} });
     notify?.();
     await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(setCalls).toHaveLength(1);
+  });
+
+  test("skips serialization while a group is maximized, then saves on restore", async () => {
+    savedDoc = { current: 1, slots: {} };
+    await workspace.loadWorkspaces();
+    let notify: (() => void) | undefined;
+    const api = makeApi({
+      panels: [{ id: "p", api: { setActive() {} } }],
+      onDidLayoutChange: (cb) => {
+        notify = cb;
+      },
+      maximized: true,
+    });
+    setCalls.length = 0;
+
+    workspace.bindWorkspaceSave(api as never);
+    notify?.();
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(api.toJSONCalls).toBe(0);
+    expect(api.exitMaximizedCalls).toBe(0);
+    expect(setCalls).toHaveLength(0);
+
+    // Leaving maximize is a layout change of its own; that save captures the
+    // restored (normal) grid.
+    api.maximized = false;
+    notify?.();
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    expect(api.toJSONCalls).toBe(1);
     expect(setCalls).toHaveLength(1);
   });
 });

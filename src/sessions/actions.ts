@@ -122,27 +122,29 @@ export function cycleTab(direction: 1 | -1): boolean {
 }
 
 /**
- * True when the active panel is maximized (Ctrl+Shift+M). This is dockview's
- * per-panel maximize, which fills the terminal area with the panel's group —
- * the same visual as fullscreen, but tracked on the active panel so the
- * action follows the pane the user is looking at.
+ * True when `panel` (default: the active panel) is maximized. This is
+ * dockview's per-panel maximize, which fills the terminal area with the
+ * panel's group — the same visual as fullscreen, but tracked on the panel so
+ * the action follows the pane being acted on. Context menus pass the
+ * right-clicked panel explicitly: a right-click does not activate its group,
+ * so the active panel can be a different pane.
  */
-export function isPaneMaximized(): boolean {
-  return getApi().activePanel?.api.isMaximized() ?? false;
+export function isPaneMaximized(panel?: IDockviewPanel): boolean {
+  return (panel ?? getApi().activePanel)?.api.isMaximized() ?? false;
 }
 
 /**
- * Toggle maximize on the active pane (Ctrl+Shift+M): the pane's group fills
- * the whole terminal area; pressing again restores the layout. Returns true
- * when a panel was active.
+ * Toggle maximize on `panel` (default: the active pane, for Ctrl+Shift+M):
+ * the pane's group fills the whole terminal area; pressing again restores the
+ * layout. Returns true when a panel was available.
  */
-export function togglePaneMaximize(): boolean {
-  const panel = getApi().activePanel;
-  if (!panel) return false;
-  if (panel.api.isMaximized()) {
-    panel.api.exitMaximized();
+export function togglePaneMaximize(panel?: IDockviewPanel): boolean {
+  const target = panel ?? getApi().activePanel;
+  if (!target) return false;
+  if (target.api.isMaximized()) {
+    target.api.exitMaximized();
   } else {
-    panel.api.maximize();
+    target.api.maximize();
   }
   return true;
 }

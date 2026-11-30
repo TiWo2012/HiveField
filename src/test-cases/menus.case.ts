@@ -41,6 +41,7 @@ const sessionCalls = {
   addPanelWithMode: [] as unknown[][],
   toggleFullscreen: 0,
   togglePaneMaximize: 0,
+  maximizeTarget: undefined as unknown,
 };
 let fullscreen = false;
 let paneMaximized = false;
@@ -54,8 +55,9 @@ mock.module("../sessions", () => ({
     sessionCalls.toggleFullscreen++;
   },
   isPaneMaximized: () => paneMaximized,
-  togglePaneMaximize: () => {
+  togglePaneMaximize: (panel?: unknown) => {
     sessionCalls.togglePaneMaximize++;
+    sessionCalls.maximizeTarget = panel;
   },
 }));
 
@@ -152,6 +154,7 @@ beforeEach(() => {
   sessionCalls.addPanelWithMode = [];
   sessionCalls.toggleFullscreen = 0;
   sessionCalls.togglePaneMaximize = 0;
+  sessionCalls.maximizeTarget = undefined;
   titleCalls.rename = [];
   searchCalls.open = 0;
   clipboardCalls.copies = [];
@@ -235,6 +238,9 @@ describe("pane menu", () => {
     expect(searchCalls.open).toBe(1);
     itemsByLabel(items, "Maximize pane").run?.();
     expect(sessionCalls.togglePaneMaximize).toBe(1);
+    // A right-click does not activate its group, so the menu must maximize the
+    // panel it was opened on, not whichever pane happens to be active.
+    expect(sessionCalls.maximizeTarget).toBe(panel);
     itemsByLabel(items, "Fullscreen").run?.();
     expect(sessionCalls.toggleFullscreen).toBe(1);
     itemsByLabel(items, "Rename tab").run?.();
@@ -299,6 +305,8 @@ describe("tab and group menus", () => {
       "Rename tab",
       "Close tab",
     ]);
+    itemsByLabel(shown[0].items, "Maximize pane").run?.();
+    expect(sessionCalls.maximizeTarget).toBe(panel);
     itemsByLabel(shown[0].items, "Close tab").run?.();
     expect(panel.closed).toBe(1);
   });

@@ -156,10 +156,10 @@ function buildPaneContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       run: () => openSearch(),
     },
     {
-      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      label: isPaneMaximized(panel) ? "Restore pane size" : "Maximize pane",
       icon: "⛶",
       shortcut: getSettings().keybinds.maximizePane,
-      run: () => togglePaneMaximize(),
+      run: () => togglePaneMaximize(panel),
     },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",
@@ -190,10 +190,10 @@ function buildTabContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
     { label: "New split", icon: "▣", submenu: newSplitMenuItems(panel) },
     { separator: true },
     {
-      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      label: isPaneMaximized(panel) ? "Restore pane size" : "Maximize pane",
       icon: "⛶",
       shortcut: getSettings().keybinds.maximizePane,
-      run: () => togglePaneMaximize(),
+      run: () => togglePaneMaximize(panel),
     },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",

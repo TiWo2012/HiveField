@@ -61,6 +61,20 @@ function isPlausibleLayout(saved: unknown): saved is SerializedDockview {
   );
 }
 
+/**
+ * Snapshot the live layout without dockview's maximize side effects.
+ *
+ * `toJSON()` has to leave a maximized group to serialize the underlying grid,
+ * so it unhides every pane, resizes/re-fits their terminals, and maximizes
+ * again — a PTY SIGWINCH storm that can reflow scrollback at the wrong width.
+ * Maximize is a transient view, not part of the saved layout, so exit it first
+ * and serialize the normal grid.
+ */
+function captureLayout(api: DockviewApi): SerializedDockview {
+  if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+  return api.toJSON();
+}
+
 /** Whether a serialized layout contains at least one panel entry. */
 function hasPanels(layout: unknown): boolean {
   if (!layout || typeof layout !== "object") return false;
@@ -256,7 +270,7 @@ export async function switchWorkspace(
   switching = true;
   try {
     // Save the layout of the slot we're leaving (keeps its name).
-    const leaving = api.toJSON();
+    const leaving = captureLayout(api);
     if (hasPanels(leaving)) {
       const data = slots.get(currentSlot) ?? {};
       data.layout = leaving;
@@ -307,7 +321,7 @@ export async function switchProject(api: DockviewApi, path: string): Promise<boo
   // Capture and persist the outgoing project's live layout before the cwd
   // changes, so reopening it later restores exactly what was on screen.
   if (cwd !== undefined) {
-    const leaving = api.toJSON();
+    const leaving = captureLayout(api);
     if (hasPanels(leaving)) {
       const data = slots.get(currentSlot) ?? {};
       data.layout = leaving;
@@ -388,6 +402,12 @@ export function bindWorkspaceSave(api: DockviewApi): void {
 
   const persistNow = () => {
     if (restoring || !ready || cwd === undefined) return;
+    // Never serialize a maximized layout: besides persisting a view state we
+    // treat as transient, `toJSON()` temporarily restores every hidden pane
+    // (and re-fits its terminal) just to snapshot the grid. Keep the last
+    // un-maximized layout instead; exiting maximize fires another layout
+    // change that saves the restored grid.
+    if (api.hasMaximizedGroup()) return;
     const layout = api.toJSON();
     if (!hasPanels(layout)) return;
     const data = slots.get(currentSlot) ?? {};
