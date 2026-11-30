@@ -9,6 +9,7 @@ import {
   type InputLineState,
   inputLineToTitle,
   sanitizeTitle,
+  splitShellIntegration,
   trackInputLine,
 } from "./input-line";
 
@@ -63,6 +64,29 @@ describe("analyzeOutput (OSC 133 shell-integration markers)", () => {
         text: `chunk${i}`,
       });
     }
+  });
+});
+
+describe("splitShellIntegration (ordered segments with payloads)", () => {
+  test("keeps text and markers in their original order", () => {
+    expect(splitShellIntegration("a\x1b]133;A\x07b\x1b]133;D;2\x07c")).toEqual([
+      { kind: "text", text: "a" },
+      { kind: "marker", marker: { type: "A" } },
+      { kind: "text", text: "b" },
+      { kind: "marker", marker: { type: "D", payload: "2" } },
+      { kind: "text", text: "c" },
+    ]);
+  });
+
+  test("passes plain text through as a single segment", () => {
+    expect(splitShellIntegration("hello")).toEqual([{ kind: "text", text: "hello" }]);
+  });
+
+  test("captures multi-field payloads (cl=m) intact", () => {
+    expect(splitShellIntegration("\x1b]133;C;cl=m;foo\x07x")).toEqual([
+      { kind: "marker", marker: { type: "C", payload: "cl=m;foo" } },
+      { kind: "text", text: "x" },
+    ]);
   });
 });
 

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AddPanelPositionOptions, GroupNavigationDirection, IDockviewPanel } from "dockview";
 
 import { agentUsesWorktreeAll, isAgentModeAll } from "../agents";
+import { blocksFor } from "../blocks";
 import { customs, type Mode } from "../modes";
 import {
   discardSession,
@@ -275,6 +276,7 @@ export function killParkedSession(sessionId: number): void {
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
     removeSessionWorktree(entry);
+    blocksFor(entry.terminal).dispose();
     entry.terminal.dispose();
   }
   const parked = parkedSessions.get(sessionId);

@@ -101,6 +101,11 @@ mock.module("../search", () => ({
     calls.openSearch++;
   },
 }));
+mock.module("../blocks-ui", () => ({
+  toggleBlocks: () => {},
+  jumpToAdjacentBlock: () => false,
+  jumpToLastFailure: () => false,
+}));
 mock.module("../sessions", () => ({
   activeSessionEntry: () => activeEntry,
   addPanelWithMode: (mode: string, position?: unknown) => {

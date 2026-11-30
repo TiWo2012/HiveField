@@ -5,6 +5,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { GroupPanelPartInitParameters, IContentRenderer } from "dockview";
 
 import { EDITOR_CMD, isAgentModeAll, isKnownModeAll, modeCommandAll } from "../agents";
+import { blocksFor } from "../blocks";
 import { broadcastToAll } from "../broadcast";
 import { registerTerminalRoot } from "../file-drop";
 import {
@@ -276,6 +277,9 @@ export function createTerminalComponent(): IContentRenderer {
           // Track the line being typed; when it is submitted (Enter) it
           // becomes this pane's title before being forwarded to the agent.
           inputState = trackInputLine(inputState, data, (line) => {
+            // Fallback block boundaries for shells without OSC 133: every
+            // submitted line becomes a navigable command block.
+            blocksFor(terminal!).submitInput(line);
             if (isAgentModeAll(mode, customs()) && !oscTitleSeen) {
               const livePanelId = sessions.get(sid)?.panel?.id ?? panelApi.id;
               if (!livePanelId) return;

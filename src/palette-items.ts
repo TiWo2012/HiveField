@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isKnownModeAll, modeIconAll } from "./agents";
+import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
 import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
 import type { KeybindAction } from "./keybinds";
@@ -108,6 +109,30 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().find,
       icon: "⌕",
       run: () => openSearch(),
+    },
+    {
+      label: "Command blocks…",
+      detail: kb().toggleBlocks,
+      icon: "▤",
+      run: () => toggleBlocks(),
+    },
+    {
+      label: "Jump to previous command block",
+      detail: kb().prevBlock,
+      icon: "↑",
+      run: () => jumpToAdjacentBlock(-1),
+    },
+    {
+      label: "Jump to next command block",
+      detail: kb().nextBlock,
+      icon: "↓",
+      run: () => jumpToAdjacentBlock(1),
+    },
+    {
+      label: "Jump to last failed command",
+      detail: kb().jumpToFailure,
+      icon: "⚠",
+      run: () => jumpToLastFailure(),
     },
     {
       label: "Open directory…",

@@ -8,6 +8,7 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - [Sessions & Agents](#sessions--agents)
 - [Inline Images](#inline-images)
 - [Tabs, Splits & Navigation](#tabs-splits--navigation)
+- [Command Blocks](#command-blocks)
 - [Workspaces & Persistence](#workspaces--persistence)
 - [Sidebar & Session Info](#sidebar--session-info)
 - [Multiple Windows](#multiple-windows)
@@ -98,6 +99,29 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Tab activity indicators** — a background tab whose session prints output
   gets a `●` prefix, flipping to `✓` once output goes quiet. Switching to the
   tab clears the indicator
+
+## Command Blocks
+
+Every command in a pane's scrollback becomes a navigable block with its
+output, exit status (when the shell reports it), and duration.
+
+- `Ctrl+Shift+K` — open the floating **Command blocks** panel for the active
+  pane. Newest first; click a block to jump to it, or use its buttons to
+  **rerun** the command or **copy only its output**
+- `Ctrl+Shift+Up` / `Ctrl+Shift+Down` — jump to the previous/next command
+  block relative to the viewport, so you can walk the scrollback without
+  scrolling by hand
+- `Ctrl+Shift+J` — jump to the most recent **failed** command (also the
+  panel's **⚠ Jump to failure** button)
+- **Prompt-boundary detection** — shells that emit OSC 133 shell-integration
+  markers get exact prompt/command/output boundaries and exit codes. Plain
+  shells fall back to submitted input lines, which still gives navigable
+  command/output ranges and a conservative error-signature heuristic for
+  failures
+- Blocks are anchored with xterm buffer markers, so jumping/copying keeps
+  working after resizes, reflow, and scrollback trimming
+- The panel follows the active pane; each terminal remembers its last 500
+  commands
 
 ## Workspaces & Persistence
 
@@ -278,6 +302,9 @@ Default bindings, as shipped (all rebindable):
 | Copy selection | `Ctrl+Shift+C` |
 | Find in terminal | `Ctrl+Shift+F` |
 | Command palette | `Ctrl+Shift+P` |
+| Toggle command blocks | `Ctrl+Shift+K` |
+| Previous / next command block | `Ctrl+Shift+ArrowUp` / `Ctrl+Shift+ArrowDown` |
+| Jump to last failed command | `Ctrl+Shift+J` |
 | Toggle right sidebar | `Ctrl+Shift+E` |
 | Open settings | `Ctrl+,` |
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
