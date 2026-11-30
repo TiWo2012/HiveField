@@ -9,6 +9,8 @@ is part of the release tag rather than the app version.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - A built-in **web dashboard** served by the local control API at
@@ -17,18 +19,56 @@ is part of the release tag rather than the app version.
   terminal transcript with input and common keys, workspace switching,
   broadcast/sidebar toggles, git status/commits, and a file browser — one
   browser view of the whole project, token-protected like the API.
-- Pane maximize/zoom (`Ctrl+Shift+M`) to toggle the active pane full-size,
-  also available in the pane/tab context menus and the command palette.
-- Open Directory (`Ctrl+Shift+O` and **File → Open Directory…**) to start a
-  session in a chosen folder.
+- A **loopback HTTP control API** with the `hivefield` agent skill, so agents
+  can open, split, focus, and close panes, send input, read output, and drive
+  workspaces.
+- A **plug-in host and runtime API**: manifest discovery, palette commands,
+  lifecycle events, documentation, and a runnable example plug-in.
+- **Agent awareness** — sessions are classified as starting/working/waiting/
+  idle/exited in the sidebar, status bar, and API, with a notification when an
+  agent is blocked — plus per-agent **profiles** (command, args, worktree,
+  startup prompt) and **task dispatch** that assigns `todo.txt` tasks to
+  independent agent sessions.
+- **Docker and SSH execution environments** per agent, including X11
+  forwarding.
+- **tmux-backed persistent sessions** that survive window and app restarts.
+- **Command blocks**: prompt-boundary detection turns scrollback into
+  navigable blocks that can be rerun, have their output copied, or be jumped
+  to the first failure.
+- A **right sidebar** with a git graph, commit controls, and a file explorer,
+  plus **Open Directory** (`Ctrl+Shift+O` and **File → Open Directory…**).
+- A **special-keys bar** above the status bar, a broadcast palette command,
+  and better terminal find with regular expressions and whole-word search.
+- **Pane maximize/zoom** (`Ctrl+Shift+M`), the **balance-panes** action, and
+  **reopen last closed session** (`Ctrl+Shift+Z`).
+- **Kitty graphics protocol** support for inline terminal images.
+- Six new bundled themes plus **high-contrast themes** and accessibility
+  options (reduce motion, focus indicators, reduce transparency).
+- An experimental terminal UI behind `hivefield --tui`.
+- Bootstrapping of blank projects (AGENTS.md/README/license/.gitignore and
+  optional `git init`) from the splash screen and command palette.
+- An auto-installed **compatibility demo workspace** and launcher entry,
+  shipped with every release.
+- An icon for the Linux installer and updater bundles, a dev-build indicator
+  in the window title bar, and an update check on startup.
 - Cross-platform CI: tests on Linux, macOS, and Windows, with release
   executables and launcher entries for every platform (`.desktop` entry on
-  Linux, Start Menu on Windows, Launchpad on macOS).
+  Linux, Start Menu on Windows, Launchpad on macOS), coverage reporting and
+  CI gates, and dev prereleases with a selectable stable/dev update source.
 - `CHANGELOG.md` and `.editorconfig` to keep release notes and editor settings
   consistent.
 - A `bun run setup` command that installs the checked-in `.githooks/pre-commit`
   hook. It runs the frontend build/typecheck and Rust tests when their files
   change, and can be bypassed with `git commit --no-verify`.
+
+### Changed
+
+- The frontend is split into feature modules instead of a handful of large
+  files, with a shared Tauri IPC preload stub for tests.
+- One release-asset naming contract is shared by the updater, `install.sh`,
+  and `install.ps1`.
+- Dependencies were upgraded to the latest compatible versions, and the README
+  was trimmed with detail moved into `docs/`.
 
 ### Fixed
 
@@ -45,6 +85,14 @@ is part of the release tag rather than the app version.
   webview, the sidebar re-renders at most once per frame, unchanged tab titles
   no longer trigger a full re-render, and per-tab quiet timers are no longer
   re-armed for every output chunk.
+- Maximizing a pane no longer sends a PTY resize storm, and context menus now
+  target the right-clicked pane.
+- The file explorer no longer hangs when expanding a folder.
+- Git controls are no longer pinned to the window's left edge.
+- A CSP is enforced and file IPC paths are scoped.
+- `todo.txt` task text is escaped before tag highlighting.
+- Dev-release CI passes on the full platform matrix, and coverage artifacts no
+  longer leak into published releases.
 
 ## [0.1.2] - 2026-08-09
 

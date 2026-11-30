@@ -64,3 +64,4 @@ x 2026-11-30 2026-11-30 add built-in web dashboard (one live view of panes, sess
 x 2026-11-30 2026-11-30 add special-keys bar, more themes, and tmux-backed persistent sessions
 x 2026-11-30 2026-11-30 bootstrap empty folders with AGENTS.md/README/license/.gitignore + optional git init
 x 2026-11-30 2026-11-30 fix file explorer getting stuck (infinite re-render) when expanding a folder
+x 2026-11-30 2026-11-30 bump to 0.2.0 and cut a dev release

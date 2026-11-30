@@ -1,6 +1,6 @@
 [package]
 name = "hivefield"
-version = "0.1.2"
+version = "0.2.0"
 description = "A basic terminal built with Tauri and xterm.js"
 edition = "2021"
 
