@@ -6,6 +6,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { IDockviewPanel } from "dockview";
+import { blocksFor, lastFailure } from "./blocks";
+import { jumpToAdjacentBlock, jumpToLastFailure, openBlocks } from "./blocks-ui";
 import { copyText, readClipboardText } from "./clipboard";
 import { type ContextMenuItem, showContextMenu } from "./context-menu";
 import { sessionModes } from "./modes";
@@ -154,6 +156,31 @@ function buildPaneContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       icon: "⌕",
       shortcut: getSettings().keybinds.find,
       run: () => openSearch(),
+    },
+    {
+      label: "Command blocks…",
+      icon: "▤",
+      shortcut: getSettings().keybinds.toggleBlocks,
+      run: () => openBlocks(),
+    },
+    {
+      label: "Previous command block",
+      icon: "↑",
+      shortcut: getSettings().keybinds.prevBlock,
+      run: () => jumpToAdjacentBlock(-1),
+    },
+    {
+      label: "Next command block",
+      icon: "↓",
+      shortcut: getSettings().keybinds.nextBlock,
+      run: () => jumpToAdjacentBlock(1),
+    },
+    {
+      label: "Jump to last failure",
+      icon: "⚠",
+      shortcut: getSettings().keybinds.jumpToFailure,
+      disabled: !entry || !lastFailure(blocksFor(entry.terminal).blocks),
+      run: () => jumpToLastFailure(),
     },
     {
       label: isPaneMaximized(panel) ? "Restore pane size" : "Maximize pane",

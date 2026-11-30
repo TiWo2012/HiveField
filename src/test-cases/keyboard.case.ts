@@ -42,6 +42,9 @@ const calls = {
   renamePanel: [] as string[],
   readText: 0,
   writeText: [] as string[],
+  toggleBlocks: 0,
+  blockJumps: [] as number[],
+  failureJumps: 0,
 };
 let moveResult = true;
 let paletteOpen = false;
@@ -85,6 +88,17 @@ mock.module("../sessions", () => ({
 }));
 mock.module("../broadcast", () => ({
   toggleBroadcast: () => calls.toggleBroadcast++,
+}));
+mock.module("../blocks-ui", () => ({
+  toggleBlocks: () => calls.toggleBlocks++,
+  jumpToAdjacentBlock: (direction: number) => {
+    calls.blockJumps.push(direction);
+    return true;
+  },
+  jumpToLastFailure: () => {
+    calls.failureJumps++;
+    return true;
+  },
 }));
 mock.module("../context-menu", () => ({
   isContextMenuOpen: () => contextMenuOpen,
@@ -157,6 +171,9 @@ beforeEach(async () => {
   calls.renamePanel = [];
   calls.readText = 0;
   calls.writeText = [];
+  calls.toggleBlocks = 0;
+  calls.blockJumps = [];
+  calls.failureJumps = 0;
   moveResult = true;
   paletteOpen = false;
   searchOpen = false;
@@ -262,6 +279,20 @@ describe("capture-phase navigation", () => {
   test("Ctrl+F toggles fullscreen", () => {
     press("F", { ctrlKey: true });
     expect(calls.toggleFullscreen).toBe(1);
+  });
+
+  test("command-block shortcuts toggle, walk and jump to failure", () => {
+    const toggle = press("K", { ctrlKey: true, shiftKey: true });
+    expect(toggle.defaultPrevented).toBe(true);
+    expect(calls.toggleBlocks).toBe(1);
+
+    press("ArrowUp", { ctrlKey: true, shiftKey: true });
+    press("ArrowDown", { ctrlKey: true, shiftKey: true });
+    expect(calls.blockJumps).toEqual([-1, 1]);
+
+    const failure = press("J", { ctrlKey: true, shiftKey: true });
+    expect(failure.defaultPrevented).toBe(true);
+    expect(calls.failureJumps).toBe(1);
   });
 
   test("Ctrl+Shift+M toggles maximize on the active pane", () => {

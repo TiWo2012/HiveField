@@ -19,6 +19,10 @@ export type KeybindAction =
   | "copy"
   | "find"
   | "palette"
+  | "toggleBlocks"
+  | "prevBlock"
+  | "nextBlock"
+  | "jumpToFailure"
   | "toggleSidebar"
   | "settings"
   | "focusLeft"
@@ -68,6 +72,30 @@ export const KEYBIND_ACTIONS: KeybindDef[] = [
   { id: "copy", label: "Copy selection", group: "Clipboard", default: "Ctrl+Shift+C" },
   { id: "find", label: "Find in terminal", group: "Navigation", default: "Ctrl+Shift+F" },
   { id: "palette", label: "Command palette", group: "Navigation", default: "Ctrl+Shift+P" },
+  {
+    id: "toggleBlocks",
+    label: "Toggle command blocks",
+    group: "Command blocks",
+    default: "Ctrl+Shift+K",
+  },
+  {
+    id: "prevBlock",
+    label: "Jump to previous command block",
+    group: "Command blocks",
+    default: "Ctrl+Shift+ArrowUp",
+  },
+  {
+    id: "nextBlock",
+    label: "Jump to next command block",
+    group: "Command blocks",
+    default: "Ctrl+Shift+ArrowDown",
+  },
+  {
+    id: "jumpToFailure",
+    label: "Jump to last failed command",
+    group: "Command blocks",
+    default: "Ctrl+Shift+J",
+  },
   {
     id: "toggleSidebar",
     label: "Toggle right sidebar",

@@ -89,36 +89,70 @@ export function trackInputLine(
   return { line, escape: escapeState };
 }
 
-/** OSC 133 shell-integration marker regex (ESC ] 133 ; A/B/C/D ; … BEL|ST). */
-const OSC133_RE = /\x1b\]133;([ABCD])(?:[^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+/** A parsed OSC 133 shell-integration boundary marker. */
+export interface ShellMarker {
+  /** A = prompt start, B = prompt end, C = command output start, D = done. */
+  type: "A" | "B" | "C" | "D";
+  /** Marker payload (`D;0` -> `"0"`); may carry a command line or metadata. */
+  payload?: string;
+}
+
+/** One ordered piece of a PTY chunk: visible text or a boundary marker. */
+export type ShellSegment = { kind: "text"; text: string } | { kind: "marker"; marker: ShellMarker };
+
+/** OSC 133 shell-integration marker regex (ESC ] 133 ; A/B/C/D [;payload] BEL|ST). */
+const OSC133_RE = /\x1b\]133;([ABCD])(?:;([^\x07\x1b]*))?(?:\x07|\x1b\\)/g;
 
 /**
- * Split a terminal output chunk into shell-integration markers (OSC 133) and
- * the remaining visible text. Only complete markers (with a BEL/ST terminator)
- * are stripped; a marker split across reads is left in the text so xterm can
- * buffer it like any other OSC instead of leaking its payload bytes.
+ * Split a terminal output chunk into ordered shell-integration markers (OSC
+ * 133) and the visible text around them. Callers that anchor command blocks
+ * need the order: text before a marker must be parsed by xterm before the
+ * marker's buffer line is recorded.
  *
- * Resets the regex's `lastIndex` before scanning: the `g` flag persists state
- * across calls, so a preceding chunk whose last match ended at a non-zero
- * position would cause the regex to start scanning the next chunk from that
- * offset, silently missing markers at the beginning of the chunk.
+ * Only complete markers (with a BEL/ST terminator) are stripped; a marker
+ * split across reads is left in the text so xterm can buffer it like any
+ * other OSC instead of leaking its payload bytes.
  */
-export function analyzeOutput(data: string): { markers: string[]; text: string } {
+export function splitShellIntegration(data: string): ShellSegment[] {
   // Fast path: the overwhelmingly common case is ordinary text with no shell
   // integration markers. Skip the regex scan (and the string slices) then.
-  if (!data.includes("\x1b]133;")) return { markers: [], text: data };
+  if (!data.includes("\x1b]133;")) return [{ kind: "text", text: data }];
 
-  const markers: string[] = [];
-  let text = "";
+  const segments: ShellSegment[] = [];
   let last = 0;
+  // Reset `lastIndex` before scanning: the `g` flag persists state across
+  // calls, so a preceding chunk whose last match ended at a non-zero position
+  // would cause the regex to start scanning the next chunk from that offset,
+  // silently missing markers at the beginning of the chunk.
   OSC133_RE.lastIndex = 0;
   for (;;) {
     const match = OSC133_RE.exec(data);
     if (!match) break;
-    text += data.slice(last, match.index);
-    markers.push(match[1]);
+    if (match.index > last) segments.push({ kind: "text", text: data.slice(last, match.index) });
+    segments.push({
+      kind: "marker",
+      marker: {
+        type: match[1] as ShellMarker["type"],
+        ...(match[2] !== undefined ? { payload: match[2] } : {}),
+      },
+    });
     last = match.index + match[0].length;
   }
-  text += data.slice(last);
+  if (last < data.length) segments.push({ kind: "text", text: data.slice(last) });
+  return segments;
+}
+
+/**
+ * Split a terminal output chunk into shell-integration marker types and the
+ * remaining visible text (the compact form used by the tab indicators).
+ */
+export function analyzeOutput(data: string): { markers: string[]; text: string } {
+  if (!data.includes("\x1b]133;")) return { markers: [], text: data };
+  const markers: string[] = [];
+  let text = "";
+  for (const segment of splitShellIntegration(data)) {
+    if (segment.kind === "text") text += segment.text;
+    else markers.push(segment.marker.type);
+  }
   return { markers, text };
 }

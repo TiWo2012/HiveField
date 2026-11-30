@@ -165,6 +165,10 @@ mock.module("../palette", () => ({
   },
 }));
 mock.module("../palette-items", () => ({ buildPaletteItems: () => [] }));
+mock.module("../blocks-ui", () => ({
+  initBlocksUi: () => {},
+  refreshBlocks: () => {},
+}));
 let searchOpen = false;
 mock.module("../search", () => ({
   initSearch: () => {

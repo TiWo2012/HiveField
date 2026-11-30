@@ -77,6 +77,15 @@ mock.module("../search", () => ({
   },
 }));
 
+const blockCalls = { opened: 0 };
+mock.module("../blocks-ui", () => ({
+  openBlocks: () => {
+    blockCalls.opened++;
+  },
+  jumpToAdjacentBlock: () => false,
+  jumpToLastFailure: () => false,
+}));
+
 const clipboardCalls = { copies: [] as string[], paste: "clipboard text" };
 mock.module("../clipboard", () => ({
   copyText: async (text: string) => {
@@ -197,6 +206,10 @@ describe("pane menu", () => {
       "Paste",
       "Send selection to",
       "Find",
+      "Command blocks…",
+      "Previous command block",
+      "Next command block",
+      "Jump to last failure",
       "Maximize pane",
       "Fullscreen",
       "Rename tab",

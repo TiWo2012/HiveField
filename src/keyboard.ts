@@ -7,6 +7,7 @@
 
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { RAW_MODE } from "./agents";
+import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
 import { toggleBroadcast } from "./broadcast";
 import { isContextMenuOpen } from "./context-menu";
 import { type KeybindAction, matchesKeybind } from "./keybinds";
@@ -148,6 +149,33 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         void zoomBy(-1);
+        return;
+      }
+      // Command blocks: open the navigator, walk blocks in the scrollback, or
+      // jump straight to the most recent failure. These are consumed even when
+      // there is no block, so they never reach the shell as modified arrows.
+      if (matchesKeybind(kb.toggleBlocks, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleBlocks();
+        return;
+      }
+      if (matchesKeybind(kb.prevBlock, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToAdjacentBlock(-1);
+        return;
+      }
+      if (matchesKeybind(kb.nextBlock, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToAdjacentBlock(1);
+        return;
+      }
+      if (matchesKeybind(kb.jumpToFailure, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToLastFailure();
         return;
       }
       // Reopen the most recently closed session. Intercepted unconditionally

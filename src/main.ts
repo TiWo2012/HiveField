@@ -21,6 +21,8 @@ import "dockview/dist/styles/dockview.css";
 import "./styles.css";
 import { isKnownModeAll, RAW_MODE } from "./agents";
 import { initApiBridge } from "./api-bridge";
+import { blocksFor } from "./blocks";
+import { initBlocksUi, refreshBlocks } from "./blocks-ui";
 import { fetchDemoReport, showDemoReport } from "./demo";
 import {
   isHiveFieldDrag,
@@ -277,6 +279,7 @@ async function init() {
         invoke("pty_kill", { sessionId }).catch(() => {});
         // Auto-created throwaway worktrees are torn down with the session.
         removeSessionWorktree(entry);
+        blocksFor(entry.terminal).dispose();
         entry.terminal.dispose();
         sessions.delete(sessionId);
         discardSession(sessionId);
@@ -309,6 +312,10 @@ async function init() {
     toggleKeybind: () => getSettings().keybinds.find,
   });
 
+  // Floating command-block navigator (Ctrl+Shift+K): rerun / copy output /
+  // jump to any command in the active pane's scrollback.
+  initBlocksUi({ container: document.getElementById("terminal")! });
+
   // Command palette (Ctrl+Shift+P): fuzzy finder over panes and actions.
   initPalette({
     getItems: buildPaletteItems,
@@ -329,6 +336,7 @@ async function init() {
   // clear any activity/completion indicator on the newly focused tab.
   getApi().onDidActivePanelChange(() => {
     if (isSearchOpen()) rerunSearch();
+    refreshBlocks();
     refreshSidebarRunning();
     const panel = getApi().activePanel;
     if (panel) clearIndicator(panel.id);
