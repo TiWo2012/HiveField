@@ -156,6 +156,7 @@ mock.module("../settings", () => ({
     },
     promptSnippets: [{ name: "Prompt", content: "hello" }],
   }),
+  updateSettings: async () => {},
 }));
 mock.module("../settings-ui", () => ({
   openSettings: (tab: string) => calls.openSettings.push(tab),

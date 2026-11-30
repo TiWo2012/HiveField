@@ -219,6 +219,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
   (dark and Dawn), Kanagawa Wave, Everforest Dark, and Abyss. Drives both the
   terminal palette and window chrome (sidebar, tabs, modals, search bar)
+- **Special-keys bar** — a compact row above the status bar with Esc, Tab,
+  Shift+Tab, Ctrl+C/D/Z/L, arrows, Home/End, PgUp/PgDn and `|` `-` `/`
+  buttons. Clicking writes the key to the active session; the buttons never
+  steal terminal focus. Toggle with `Ctrl+Shift+K`, the palette, or
+  Settings → Rendering
 - **Background opacity** — below 1 makes the terminal translucent with a
   backdrop blur (requires a compositor with transparent window support; see
   [TRANSPARENCY.md](TRANSPARENCY.md) for the per-platform status)
@@ -288,6 +293,7 @@ Default bindings, as shipped (all rebindable):
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
 | Toggle broadcast input | `Ctrl+Shift+B` |
+| Toggle special keys bar | `Ctrl+Shift+K` |
 
 ## Configuration
 
@@ -299,7 +305,7 @@ with a `localStorage` fallback:
 | **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
 | **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
 | **Theme** | 17 built-in themes, background opacity |
-| **Rendering** | Cursor blink, minimum contrast ratio |
+| **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
 | **Mouse** | Copy on select, middle-click paste |

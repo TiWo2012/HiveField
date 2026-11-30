@@ -53,6 +53,7 @@ import {
   scheduleWorkspaceRefresh,
   syncSidebarSourcesToSettings,
 } from "./sidebar";
+import { applySpecialKeysSetting, initSpecialKeys } from "./special-keys";
 import { mountSplash, type SplashHandle } from "./splash";
 import {
   bumpPanelCounter,
@@ -124,6 +125,8 @@ async function init() {
     applyUiTheme(settings);
     // Keep the status bar's keybind hint current.
     refreshStatusBar();
+    // Show/hide the special-keys bar as configured.
+    applySpecialKeysSetting();
     // Re-apply search highlights so they pick up the new theme colors.
     if (isSearchOpen()) rerunSearch();
   });
@@ -285,6 +288,8 @@ async function init() {
 
   // Status bar (below the terminal area): broadcast toggle + active session info.
   initStatusBar();
+  // Special-keys bar sits between the terminal and the status bar.
+  initSpecialKeys(document.getElementById("terminal-area")!);
 
   // Floating search bar (Ctrl+Shift+F) over the terminal workspace.
   initSearch({

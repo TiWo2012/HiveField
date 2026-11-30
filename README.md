@@ -138,6 +138,8 @@ details, settings, and keybindings.
   screen listing recent projects.
 - **Broadcast input** (`Ctrl+Shift+B`) — mirror keystrokes and paste into every
   visible pane; background workspaces are excluded.
+- **Special-keys bar** (`Ctrl+Shift+K`) — clickable Esc/Tab/Ctrl/arrow/Home/End
+  keys above the status bar for keyboards that lack them.
 - **Search, copy & paste** — scrollback search (`Ctrl+Shift+F`) with
   case-sensitivity, whole-word and regular-expression toggles
   (`Alt+C` / `Alt+W` / `Alt+R`), copy
