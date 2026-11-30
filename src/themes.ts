@@ -14,6 +14,7 @@
 import { abyss } from "./themes/abyss";
 import { catppuccinLatte, catppuccinMocha } from "./themes/catppuccin";
 import { dracula, monokai, nord } from "./themes/dark";
+import { highContrastDark, highContrastLight } from "./themes/high-contrast";
 import { githubDark, githubLight, solarizedLight } from "./themes/light-github";
 import type { HiveTheme } from "./themes/types";
 import { gruvboxDark, oneDark } from "./themes/warm";
@@ -33,6 +34,8 @@ export const THEMES: readonly HiveTheme[] = [
   githubDark,
   githubLight,
   abyss,
+  highContrastDark,
+  highContrastLight,
 ];
 
 const themeById = new Map<string, HiveTheme>(THEMES.map((t) => [t.id, t]));

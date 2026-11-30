@@ -196,6 +196,30 @@ describe("settings normalization", () => {
     expect(getSettings().visibleAgents).toContain("custom-1");
   });
 
+  test("accessibility toggles default off, persist, and reject wrong types", async () => {
+    expect(DEFAULT_SETTINGS.reduceMotion).toBe(false);
+    expect(DEFAULT_SETTINGS.alwaysShowFocus).toBe(false);
+    expect(DEFAULT_SETTINGS.reduceTransparency).toBe(false);
+
+    await updateSettings({
+      reduceMotion: true,
+      alwaysShowFocus: true,
+      reduceTransparency: true,
+    });
+    expect(getSettings().reduceMotion).toBe(true);
+    expect(getSettings().alwaysShowFocus).toBe(true);
+    expect(getSettings().reduceTransparency).toBe(true);
+
+    await updateSettings({
+      reduceMotion: "yes",
+      alwaysShowFocus: 1,
+      reduceTransparency: null,
+    } as never);
+    expect(getSettings().reduceMotion).toBe(DEFAULT_SETTINGS.reduceMotion);
+    expect(getSettings().alwaysShowFocus).toBe(DEFAULT_SETTINGS.alwaysShowFocus);
+    expect(getSettings().reduceTransparency).toBe(DEFAULT_SETTINGS.reduceTransparency);
+  });
+
   test("invalid keybind values fall back to their defaults", async () => {
     await updateSettings({
       keybinds: { newTab: 42, copy: "" } as never,

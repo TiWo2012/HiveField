@@ -89,13 +89,19 @@ export function terminalFontReady(): boolean {
   return loadedFonts.has(fontKey(s.fontFamily, s.fontSize));
 }
 
+/** The opacity actually applied, honoring the reduce-transparency option. */
+export function effectiveOpacity(settings: AppSettings): number {
+  return settings.reduceTransparency ? 1 : settings.backgroundOpacity;
+}
+
 /** Push the current settings into a terminal's xterm options and Unicode version. */
 export function applyTerminalSettings(terminal: Terminal, settings: AppSettings): void {
   const theme = getTheme(settings.theme);
   const themeCopy = { ...theme.terminal };
   // When transparency is enabled, the terminal background carries the alpha.
-  if (settings.backgroundOpacity < 1 && themeCopy.background) {
-    themeCopy.background = hexToRgba(themeCopy.background, settings.backgroundOpacity);
+  const opacity = effectiveOpacity(settings);
+  if (opacity < 1 && themeCopy.background) {
+    themeCopy.background = hexToRgba(themeCopy.background, opacity);
   }
   terminal.options.theme = themeCopy;
   terminal.options.fontFamily = settings.fontFamily;
@@ -136,7 +142,7 @@ export function applyUiTheme(settings: AppSettings): void {
   root.style.setProperty("--hf-yellow", ui.yellow);
   root.style.setProperty("--hf-teal", ui.teal);
   root.style.setProperty("--hf-backdrop", hexToRgba(ui.crust, 0.72));
-  const alpha = settings.backgroundOpacity;
+  const alpha = effectiveOpacity(settings);
   const termBg =
     alpha >= 1
       ? (theme.terminal.background ?? ui.base)
@@ -146,6 +152,11 @@ export function applyUiTheme(settings: AppSettings): void {
   root.dataset.theme = theme.id;
   if (alpha < 1) root.dataset.transparent = "true";
   else delete root.dataset.transparent;
+  // Accessibility toggles consumed by the stylesheet (base.css).
+  if (settings.reduceMotion) root.dataset.reduceMotion = "true";
+  else delete root.dataset.reduceMotion;
+  if (settings.alwaysShowFocus) root.dataset.alwaysShowFocus = "true";
+  else delete root.dataset.alwaysShowFocus;
 
   const api = getApi();
   if (api) api.updateOptions({ theme: theme.dockview });

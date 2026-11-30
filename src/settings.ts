@@ -85,6 +85,15 @@ export interface AppSettings {
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
   /**
+   * Accessibility: disable non-essential UI animations and transitions. The
+   * OS "reduce motion" preference is always honored on top of this.
+   */
+  reduceMotion: boolean;
+  /** Accessibility: always draw a strong focus ring, even for pointer focus. */
+  alwaysShowFocus: boolean;
+  /** Accessibility: force opaque backgrounds regardless of backgroundOpacity. */
+  reduceTransparency: boolean;
+  /**
    * Which release stream to update from: `stable` tracks releases built from
    * master, `dev` tracks prereleases built from the dev branch.
    */
@@ -163,6 +172,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: true,
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
+  reduceMotion: false,
+  alwaysShowFocus: false,
+  reduceTransparency: false,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
@@ -376,6 +388,9 @@ function normalize(value: unknown): AppSettings {
       OPACITY_MIN,
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
+    reduceMotion: pickBool("reduceMotion", DEFAULT_SETTINGS.reduceMotion),
+    alwaysShowFocus: pickBool("alwaysShowFocus", DEFAULT_SETTINGS.alwaysShowFocus),
+    reduceTransparency: pickBool("reduceTransparency", DEFAULT_SETTINGS.reduceTransparency),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),

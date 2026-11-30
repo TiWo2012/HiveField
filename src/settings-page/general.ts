@@ -6,6 +6,7 @@
 import { getSettings, updateSettings } from "../settings";
 import { buildAgentsSection } from "./agents";
 import {
+  buildAccessibilitySection,
   buildFontSection,
   buildMouseSection,
   buildPreviewSection,
@@ -25,6 +26,7 @@ export function buildGeneralTab(): HTMLElement {
   body.appendChild(buildThemeSection());
   body.appendChild(buildRenderingSection());
   body.appendChild(buildMouseSection());
+  body.appendChild(buildAccessibilitySection());
   body.appendChild(buildAgentsSection());
 
   /* --- Worktrees --- */
