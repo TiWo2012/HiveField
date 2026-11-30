@@ -114,6 +114,9 @@ interface TestSettings {
   cursorBlink: boolean;
   unicodeVersion: string;
   fontLigatures: boolean;
+  reduceMotion: boolean;
+  alwaysShowFocus: boolean;
+  reduceTransparency: boolean;
 }
 
 let settings: TestSettings;
@@ -146,6 +149,9 @@ function freshSettings(overrides: Partial<TestSettings> = {}): TestSettings {
     cursorBlink: true,
     unicodeVersion: "11",
     fontLigatures: true,
+    reduceMotion: false,
+    alwaysShowFocus: false,
+    reduceTransparency: false,
     ...overrides,
   };
 }
@@ -259,6 +265,13 @@ describe("applyTerminalSettings", () => {
     );
   });
 
+  test("reduce transparency keeps the terminal background opaque", () => {
+    settings = freshSettings({ backgroundOpacity: 0.5, reduceTransparency: true });
+    const term = new FakeTerminal();
+    terminal.applyTerminalSettings(term as never, settings as never);
+    expect((term.options.theme as { background: string }).background).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
   test("sets ligature features only once the terminal is attached", () => {
     const term = new FakeTerminal();
     terminal.applyFontLigatures(term as never, true);
@@ -294,6 +307,27 @@ describe("applyUiTheme", () => {
     expect(document.documentElement.style.getPropertyValue("--hf-terminal-bg")).toMatch(
       /^#[0-9a-f]{6}$/i,
     );
+  });
+
+  test("exposes accessibility flags and reduce-transparency override", () => {
+    const root = document.documentElement;
+    settings = freshSettings({
+      theme: "high-contrast-dark",
+      backgroundOpacity: 0.5,
+      reduceMotion: true,
+      alwaysShowFocus: true,
+      reduceTransparency: true,
+    });
+    terminal.applyUiTheme(settings as never);
+    expect(root.dataset.reduceMotion).toBe("true");
+    expect(root.dataset.alwaysShowFocus).toBe("true");
+    expect(root.dataset.transparent).toBeUndefined();
+    expect(root.style.getPropertyValue("--hf-terminal-bg")).toMatch(/^#[0-9a-f]{6}$/i);
+
+    settings = freshSettings();
+    terminal.applyUiTheme(settings as never);
+    expect(root.dataset.reduceMotion).toBeUndefined();
+    expect(root.dataset.alwaysShowFocus).toBeUndefined();
   });
 });
 

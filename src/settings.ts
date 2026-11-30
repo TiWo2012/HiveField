@@ -85,6 +85,16 @@ export interface AppSettings {
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
   /**
+  /**
+   * Accessibility: disable non-essential UI animations and transitions. The
+   * OS "reduce motion" preference is always honored on top of this.
+   */
+  reduceMotion: boolean;
+  /** Accessibility: always draw a strong focus ring, even for pointer focus. */
+  alwaysShowFocus: boolean;
+  /** Accessibility: force opaque backgrounds regardless of backgroundOpacity. */
+  reduceTransparency: boolean;
+  /**
    * Show the special-keys bar (Esc, Tab, Ctrl+C, arrows, …) above the status
    * bar. Off frees ~28px of vertical space for terminals.
    */
@@ -168,6 +178,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: true,
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
+  reduceMotion: false,
+  alwaysShowFocus: false,
+  reduceTransparency: false,
   specialKeysBar: true,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
@@ -382,6 +395,9 @@ function normalize(value: unknown): AppSettings {
       OPACITY_MIN,
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
+    reduceMotion: pickBool("reduceMotion", DEFAULT_SETTINGS.reduceMotion),
+    alwaysShowFocus: pickBool("alwaysShowFocus", DEFAULT_SETTINGS.alwaysShowFocus),
+    reduceTransparency: pickBool("reduceTransparency", DEFAULT_SETTINGS.reduceTransparency),
     specialKeysBar: pickBool("specialKeysBar", DEFAULT_SETTINGS.specialKeysBar),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),

@@ -217,8 +217,13 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 - **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
   Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
-  (dark and Dawn), Kanagawa Wave, Everforest Dark, and Abyss. Drives both the
-  terminal palette and window chrome (sidebar, tabs, modals, search bar)
+  (dark and Dawn), Kanagawa Wave, Everforest Dark, Abyss, and High Contrast
+  Dark/Light. Drives both the terminal palette and window chrome (sidebar,
+  tabs, modals, search bar)
+- **Accessibility** — a high contrast dark/light theme pair with WCAG
+  AAA-readable text, plus reduce motion, always-show focus indicators, and
+  reduce transparency toggles in **Settings → Accessibility** (the OS
+  reduced-motion preference is always honored)
 - **Special-keys bar** — a compact row above the status bar with Esc, Tab,
   Shift+Tab, Ctrl+C/D/Z/L, arrows, Home/End, PgUp/PgDn and `|` `-` `/`
   buttons. Clicking writes the key to the active session; the buttons never
@@ -304,8 +309,9 @@ with a `localStorage` fallback:
 |----------|---------|
 | **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
 | **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
-| **Theme** | 17 built-in themes, background opacity |
+| **Theme** | 19 built-in themes (incl. high contrast), background opacity |
 | **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
+| **Accessibility** | Reduce motion, always-show focus indicators, reduce transparency |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
 | **Mouse** | Copy on select, middle-click paste |

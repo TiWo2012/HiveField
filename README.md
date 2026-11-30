@@ -177,12 +177,14 @@ details, settings, and keybindings.
 - **Notifications** — desktop notifications and ntfy push when a background
   agent finishes, plus a synthesized terminal bell with optional desktop
   alerts.
-- **Appearance** — 17 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
+- **Appearance** — 19 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
   Gruvbox, Solarized, GitHub, Tokyo Night, Rosé Pine, Kanagawa, Everforest,
-  Abyss), background opacity, font controls,
-  ligatures, cursor blink, and full Unicode support. Terminals also support
-  the **kitty graphics protocol**, so inline images from `icat`, `chafa` and
-  similar tools render in place.
+  Abyss, and a WCAG-readable High Contrast dark/light pair), background
+  opacity, font controls, ligatures, cursor blink, and full Unicode support.
+  Accessibility options include reduce motion, always-show focus indicators,
+  and reduce transparency. Terminals also support the **kitty graphics
+  protocol**, so inline images from `icat`, `chafa` and similar tools render
+  in place.
 - **Comforts** — prompt snippets, file/folder drag & drop with shell quoting,
   a fuzzy command palette, a keyboard-navigable context menu, completely
   rebindable shortcuts, and `hivefield --doctor` diagnostics.
