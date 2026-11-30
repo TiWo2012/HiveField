@@ -29,6 +29,7 @@ const calls = {
   pasted: [] as string[],
   paletteTitles: [] as string[],
   openDirectory: 0,
+  openBootstrap: [] as string[],
   openSearch: 0,
   newWindow: 0,
 };
@@ -66,6 +67,12 @@ mock.module("../agents", () => ({
   RAW_MODE: "raw",
   isKnownModeAll: () => true,
   modeIconAll: () => "✦",
+}));
+mock.module("../bootstrap", () => ({
+  openBootstrapModal: (cwd: string) => {
+    calls.openBootstrap.push(cwd);
+  },
+  offerBootstrapIfEmpty: async () => {},
 }));
 mock.module("../broadcast", () => ({
   isBroadcasting: () => broadcasting,
@@ -257,6 +264,11 @@ describe("action items", () => {
     expect(find(items, "Exit fullscreen")).toBeDefined();
     paneMaximized = false;
     fullscreen = false;
+  });
+
+  test("the bootstrap action opens the dialog for the current project", () => {
+    find(buildPaletteItems(), "Bootstrap project…").run();
+    expect(calls.openBootstrap).toEqual(["/home/me/project"]);
   });
 
   test("every action run callback is wired to its helper", () => {

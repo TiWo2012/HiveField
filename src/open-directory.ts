@@ -13,6 +13,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { RAW_MODE } from "./agents";
+import { offerBootstrapIfEmpty } from "./bootstrap";
 import { defaultMode } from "./modes";
 import { emitPluginEvent } from "./plugins";
 import { refreshRightSidebar } from "./right-sidebar";
@@ -63,6 +64,10 @@ export async function openDirectoryAt(path: string): Promise<void> {
   // Git status/graph and the file explorer now point at another repo.
   refreshRightSidebar();
   emitPluginEvent("workspace:changed", { cwd });
+  // A blank folder gets an offer to seed it with agent instructions, a
+  // README, a license and a git repository. Non-blocking: the shell is
+  // already usable if the user dismisses the dialog.
+  void offerBootstrapIfEmpty(cwd);
 }
 
 /**
