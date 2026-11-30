@@ -306,3 +306,54 @@
   display: block;
   margin: 4px 0 6px;
 }
+
+/* Project bootstrap dialog (bootstrap.ts). */
+.bootstrap-modal .settings-label {
+  display: block;
+  margin: 10px 0 6px;
+}
+.bootstrap-intro {
+  margin: 4px 0 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bootstrap-section-title {
+  margin-top: 14px;
+}
+.bootstrap-check {
+  align-items: flex-start;
+  padding: 6px;
+  gap: 9px;
+}
+.bootstrap-check input {
+  margin-top: 2px;
+  accent-color: var(--hf-accent);
+}
+.bootstrap-check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.bootstrap-check-hint {
+  color: var(--hf-overlay0);
+  font-size: 11px;
+}
+.bootstrap-modal .bootstrap-license {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 12px 0 0;
+}
+.bootstrap-status {
+  margin: 10px 0 0;
+  color: var(--hf-red);
+  line-height: 1.4;
+}
+.bootstrap-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, 90vw);
+}

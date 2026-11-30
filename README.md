@@ -34,6 +34,12 @@ project (its saved layout is restored, new panes spawn there, and agent
 sessions get worktrees in that repo). To open a new window for a different
 project, press `Ctrl+Shift+N` or use **File → New Window**.
 
+Opening a folder with nothing in it offers to bootstrap the project: an
+`AGENTS.md` starter, `README.md`, `.gitignore`, an optional MIT/ISC `LICENSE`,
+and a fresh `git init` with an initial commit. Run the same flow any time from
+the command palette (**Bootstrap project…**); existing files are never
+overwritten.
+
 ### Experimental TUI
 
 ```sh

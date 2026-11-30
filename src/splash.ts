@@ -43,6 +43,10 @@ export interface SplashOptions {
   hasDefaultSession: boolean;
   /** Session quick-start buttons (first one is the primary action). */
   quickAgents: SplashAgent[];
+  /** Whether the launch directory is blank, so bootstrapping is offered. */
+  cwdIsEmpty?: boolean;
+  /** Open the bootstrap dialog for the launch directory. */
+  onBootstrap?: () => void;
   /** Resume the launch directory's latest session (deferred auto-resume). */
   onContinue: () => void;
   /** Open a session pinned to `cwd` (default agent mode). */
@@ -173,10 +177,23 @@ export function mountSplash(container: HTMLElement, opts: SplashOptions): Splash
   cwdPath.title = opts.cwd ?? "";
   const actions = document.createElement("div");
   actions.className = "splash-actions";
+  const bootstrapping = Boolean(opts.cwdIsEmpty && opts.onBootstrap);
+  if (bootstrapping && opts.onBootstrap) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "splash-action primary";
+    btn.textContent = "✦ Bootstrap project";
+    btn.title = "Seed this folder with AGENTS.md, README, .gitignore, a license and git";
+    btn.addEventListener("click", () => {
+      opts.onBootstrap?.();
+      hide();
+    });
+    actions.appendChild(btn);
+  }
   opts.quickAgents.forEach((agent, i) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    if (i === 0) btn.className = "splash-action primary";
+    if (i === 0 && !bootstrapping) btn.className = "splash-action primary";
     else btn.className = "splash-action";
     btn.textContent = `${agent.icon} ${agent.label}`;
     btn.addEventListener("click", () => opts.onNewSession(agent.mode));

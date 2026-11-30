@@ -23,6 +23,7 @@ import { isKnownModeAll, RAW_MODE } from "./agents";
 import { initApiBridge } from "./api-bridge";
 import { blocksFor } from "./blocks";
 import { initBlocksUi, refreshBlocks } from "./blocks-ui";
+import { openBootstrapModal } from "./bootstrap";
 import { fetchDemoReport, showDemoReport } from "./demo";
 import {
   isHiveFieldDrag,
@@ -358,6 +359,9 @@ async function init() {
   // can label the resume action (idempotent; restoreWorkspace re-reads too).
   await loadWorkspaces();
   const hasSavedWorkspace = getWorkspaceSlots().some((slot) => slot.hasLayout);
+  // A blank launch directory gets a non-blocking bootstrap offer on the
+  // splash (starters like AGENTS.md plus an optional git repository).
+  const launchDirEmpty = await invoke<boolean>("project_is_empty").catch(() => false);
 
   /**
    * Restore the saved layout for the launch directory. Restored panels carry
@@ -475,6 +479,11 @@ async function init() {
         // The first few visible agents (respecting the settings filter) plus
         // the raw shell, matching the sidebar's session sources.
         quickAgents: sessionModes().slice(0, 4),
+        cwdIsEmpty: launchDirEmpty,
+        onBootstrap: () => {
+          splash.hide();
+          void openBootstrapModal(getWorkspaceCwd());
+        },
         onContinue: () => void continueFromSplash(),
         onOpenProject: (path) => {
           // Switch this window to the chosen project: its saved workspace is

@@ -15,6 +15,7 @@ import { join } from "node:path";
 
 const CASES = [
   "bell",
+  "bootstrap",
   "clipboard",
   "context-menu",
   "diagnostics",

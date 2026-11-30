@@ -71,6 +71,7 @@ const callbacks = {
   onNewSession: [] as string[],
   onSkip: 0,
   onForgetProject: [] as string[],
+  onBootstrap: 0,
 };
 
 const quickAgents = [
@@ -94,6 +95,7 @@ function mount(overrides: Record<string, unknown> = {}) {
     onForgetProject: async (cwd) => {
       callbacks.onForgetProject.push(cwd);
     },
+    onBootstrap: () => callbacks.onBootstrap++,
     ...overrides,
   });
 }
@@ -111,6 +113,7 @@ beforeEach(() => {
   callbacks.onNewSession = [];
   callbacks.onSkip = 0;
   callbacks.onForgetProject = [];
+  callbacks.onBootstrap = 0;
 });
 
 describe("layout", () => {
@@ -161,6 +164,21 @@ describe("layout", () => {
     expect(buttons[0].classList.contains("primary")).toBe(true);
     buttons[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(callbacks.onNewSession).toEqual(["codex"]);
+  });
+
+  test("offers bootstrapping for a blank directory as the primary action", async () => {
+    mount({ cwdIsEmpty: true });
+    await flush();
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".splash-action"));
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "✦ Bootstrap project",
+      "✦ opencode",
+      "◈ Codex",
+    ]);
+    expect(buttons[0].classList.contains("primary")).toBe(true);
+    buttons[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(callbacks.onBootstrap).toBe(1);
+    expect(document.querySelector("#splash")).toBeNull();
   });
 });
 
