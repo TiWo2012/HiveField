@@ -43,10 +43,27 @@ export async function refreshWorkspaceInfo(): Promise<void> {
   renderWorkspaceSection();
 }
 
+/** Last rendered Workspace-section state, so debounced refreshes can be no-ops. */
+let infoContainer: HTMLElement | null = null;
+let infoSignature = "";
+
 /** Re-render the cached workspace info into the sidebar. */
 function renderWorkspaceSection(): void {
-  if (!sidebarState.workspaceEl) return;
-  sidebarState.workspaceEl.replaceChildren();
+  const container = sidebarState.workspaceEl;
+  if (!container) return;
+  const sessionCount = (getApi()?.panels.length ?? 0) + parkedSessions.size;
+  const signature = [
+    launchCwd ?? "",
+    gitRoot ?? "",
+    gitBranch ?? "",
+    gitWorktreeCount,
+    sessionCount,
+  ].join("\u0000");
+  if (container === infoContainer && signature === infoSignature) return;
+  infoContainer = container;
+  infoSignature = signature;
+
+  container.replaceChildren();
 
   const addRow = (label: string, value: string | undefined, title?: string) => {
     const row = document.createElement("div");
@@ -59,12 +76,12 @@ function renderWorkspaceSection(): void {
     val.textContent = value ?? "—";
     if (title) val.title = title;
     row.append(lab, val);
-    sidebarState.workspaceEl!.appendChild(row);
+    container.appendChild(row);
   };
 
   addRow("Directory", launchCwd ? shortLabel(launchCwd) : "…", launchCwd);
   // "—" while the fetch is pending or when the launch dir isn't a git repo.
   addRow("Branch", gitRoot === undefined ? undefined : (gitBranch ?? "detached"));
   if (gitRoot !== undefined) addRow("Worktrees", String(gitWorktreeCount));
-  addRow("Sessions", String((getApi()?.panels.length ?? 0) + parkedSessions.size));
+  addRow("Sessions", String(sessionCount));
 }

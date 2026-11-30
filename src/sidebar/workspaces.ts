@@ -96,12 +96,27 @@ export function switchToWorkspace(slot: number): void {
   });
 }
 
+/** Last rendered strip state, so layout churn doesn't rebuild identical rows. */
+let stripContainer: HTMLElement | null = null;
+let stripSignature = "";
+
 /** Re-render the sidebar workspace-slot strip from the workspace module. */
 export function renderWorkspaceStrip(): void {
-  if (!sidebarState.workspacesEl) return;
-  sidebarState.workspacesEl.replaceChildren();
+  const container = sidebarState.workspacesEl;
+  if (!container) return;
   const current = getCurrentSlot();
-  for (const ws of getWorkspaceSlots()) {
+  const slots = getWorkspaceSlots();
+  const signature = `${current}|${slots
+    .map((ws) => `${ws.slot}:${ws.hasLayout ? 1 : 0}:${ws.name ?? ""}`)
+    .join(",")}`;
+  // Dockview fires layout changes for drags/resizes that don't change the
+  // slot list; rebuilding ten rows with fresh listeners each time is wasted.
+  if (container === stripContainer && signature === stripSignature) return;
+  stripContainer = container;
+  stripSignature = signature;
+
+  container.replaceChildren();
+  for (const ws of slots) {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "workspace-slot";
@@ -125,7 +140,7 @@ export function renderWorkspaceStrip(): void {
       e.stopPropagation();
       void renameWorkspacePrompt(ws.slot);
     });
-    sidebarState.workspacesEl!.appendChild(row);
+    container.appendChild(row);
   }
 }
 

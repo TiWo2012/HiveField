@@ -218,6 +218,16 @@ describe("buildSidebar", () => {
     );
   });
 
+  test("an unchanged workspace strip is not rebuilt on layout churn", () => {
+    sidebar.buildSidebar();
+    const before = Array.from(document.querySelectorAll<HTMLElement>(".workspace-slot"));
+    sidebar.renderWorkspaceStrip();
+    sidebar.renderWorkspaceStrip();
+    const after = Array.from(document.querySelectorAll<HTMLElement>(".workspace-slot"));
+    expect(after).toHaveLength(before.length);
+    expect(after[0]).toBe(before[0]);
+  });
+
   test("shows shortcut hints and opens settings from the gear", () => {
     sidebar.buildSidebar();
     const kbds = Array.from(document.querySelectorAll(".sidebar-shortcuts kbd")).map(
@@ -362,6 +372,26 @@ describe("Running list", () => {
     await flush();
     expect(workspaceCalls.switchWorkspace).toEqual([4]);
   });
+
+  test("a title change reuses every row and patches only the changed one", () => {
+    sidebar.buildSidebar();
+    sidebar.refreshSidebarRunning();
+
+    const before = Array.from(document.querySelectorAll<HTMLElement>(".sidebar-session"));
+    expect(before).toHaveLength(2);
+
+    // Newest first: panel-b, then panel-a. Rename only panel-a.
+    panelA.title = "build (done)";
+    sidebar.refreshSidebarRunning();
+
+    const after = Array.from(document.querySelectorAll<HTMLElement>(".sidebar-session"));
+    expect(after).toHaveLength(2);
+    // The unchanged row and the changed row keep their DOM nodes instead of
+    // being torn down and recreated with fresh listeners.
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[1].querySelector(".sidebar-session-title")?.textContent).toBe("build (done)");
+  });
 });
 
 describe("workspace info and switching", () => {
@@ -380,6 +410,16 @@ describe("workspace info and switching", () => {
     ]);
     expect(invoked.some((i) => i.cmd === "workspace_cwd")).toBe(true);
     expect(invoked.some((i) => i.cmd === "git_worktrees")).toBe(true);
+  });
+
+  test("an unchanged workspace section is not rebuilt on debounced refreshes", async () => {
+    sidebar.buildSidebar();
+    await sidebar.refreshWorkspaceInfo();
+    const before = Array.from(document.querySelectorAll<HTMLElement>(".workspace-row"));
+    await sidebar.refreshWorkspaceInfo();
+    const after = Array.from(document.querySelectorAll<HTMLElement>(".workspace-row"));
+    expect(after).toHaveLength(before.length);
+    expect(after[0]).toBe(before[0]);
   });
 
   test("workspace row clicks switch to that slot", async () => {

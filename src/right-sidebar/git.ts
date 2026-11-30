@@ -47,7 +47,19 @@ export async function refreshGitSidebar(): Promise<void> {
   }
 }
 
+/** Last successfully rendered git state, so the 5s poll can skip no-op DOM work. */
+let renderedGitSignature = "";
+let renderedGitRoot: HTMLElement | null = null;
+
 function renderGit(): void {
+  // A rebuilt shell has fresh (empty) panes even if the data is unchanged.
+  if (renderedGitRoot !== rs.rootEl) {
+    renderedGitRoot = rs.rootEl;
+    renderedGitSignature = "";
+  }
+  const signature = JSON.stringify([rs.status, rs.commits, rs.branches]);
+  if (signature === renderedGitSignature) return;
+  renderedGitSignature = signature;
   renderHead();
   renderChanges();
   renderBranches();
