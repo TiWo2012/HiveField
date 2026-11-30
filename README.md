@@ -98,6 +98,16 @@ binaries are unsigned, so SmartScreen may ask for **More info → Run anyway**.
 See [docs/INSTALL.md](docs/INSTALL.md) for installer variables, launcher
 integration, update behavior, and checksum verification.
 
+### Try it without touching your own projects
+
+Every installer also seeds a throwaway demo project and a **hiveField Demo**
+launcher (Linux application menu, macOS Launchpad, Windows Start Menu). Opening
+it runs `hivefield --demo`: a few sample panes open in a disposable directory,
+with a compatibility report for your machine (shell, PTY, UTF-8, inline
+images, WebView, git). It is safe to edit or delete — the next demo launch
+recreates it. Set `HF_NO_DEMO=1` to skip it, or run `hivefield --demo`
+yourself at any time.
+
 ---
 
 ## Updating

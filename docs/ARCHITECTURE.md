@@ -41,6 +41,9 @@ The Rust backend (`src-tauri/src/`) owns:
 - **Experimental TUI** — terminal-only UI behind `hivefield --tui`: ratatui
   chrome, a vte-based ANSI screen model with scrollback, and standalone PTY
   sessions (`tui/`)
+- **Compatibility demo** — `--demo` seeds a throwaway sample project, opens a
+  few panes there, and reports host compatibility (shell, PTY, UTF-8, inline
+  images, WebView, git) (`demo.rs` + `src/demo.ts`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
   the frontend over `api://request` / `api_respond` (`api.rs` +
@@ -104,6 +107,7 @@ launch directory or on app-wide state.
 | JS → Rust   | `plugins_list`                      | () → plug-in directories under `<app_config_dir>/plugins/`: `[{ dir, name, manifest, error }]` (manifest is raw JSON; the frontend validates it) |
 | JS → Rust   | `plugins_dir`                       | () → absolute plug-ins directory, created on demand |
 | JS → Rust   | `plugin_read`                       | `{ dir, file }` → entry-module source. `dir` must be a direct child of the plug-ins root and `file` a relative `.js`/`.mjs` path inside it |
+| JS → Rust   | `demo_report`                       | () → compatibility report for the `--demo` overlay: `{ active, dir, os, arch, version, checks: [{ id, label, status, detail }], summary }` |
 
 Workspace persistence commands are keyed by the canonicalized launch directory
 (`cwd`), not by session.

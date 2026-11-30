@@ -348,6 +348,20 @@ workspace persistence, mouse reporting or inline images. `--tui` requires an
 interactive stdout; Windows release builds hide the console, so launch it from
 a terminal that allocates one.
 
+## Compatibility demo
+
+- **hiveField Demo** launcher (Linux application menu, macOS Launchpad,
+  Windows Start Menu) or `hivefield --demo` — opens a throwaway sample project
+  in the app data directory with two shells and the Todo.txt pane, plus a
+  compatibility report for the host: shell, PTY device, UTF-8 locale, inline
+  image support, WebView version, and git availability. Safe to edit or
+  delete; the next launch recreates missing files.
+- `hivefield --demo-prepare` creates the sample files and prints the project
+  path without opening the app (useful for provisioning scripts); the full
+  project is also created by the first `--demo` launch.
+- Installers honor `HF_DEMO_DIR` (project location) and `HF_NO_DEMO=1` (skip
+  the project and launcher).
+
 ## Logs
 
 Backend logs go to `<app log dir>/hivefield.log` (the exact path is in the
