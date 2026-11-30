@@ -6,8 +6,10 @@ IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from
 source see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 - [Sessions & Agents](#sessions--agents)
+- [Execution Environments](#execution-environments)
 - [Inline Images](#inline-images)
 - [Tabs, Splits & Navigation](#tabs-splits--navigation)
+- [Command Blocks](#command-blocks)
 - [Workspaces & Persistence](#workspaces--persistence)
 - [Sidebar & Session Info](#sidebar--session-info)
 - [Multiple Windows](#multiple-windows)
@@ -61,6 +63,44 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   action that sends each task to its own independent agent session. Badges
   show which agent owns a task and whether it is working, waiting, or idle
 
+## Execution Environments
+
+By default a session runs your local `$SHELL` in the session's worktree. The
+**Environments** tab in Settings (and the *Default environment* selector) can
+instead route sessions through saved **Docker** or **SSH** profiles.
+
+- **Docker (one container per session)** — each session runs
+  `docker run --rm -it --init`, gets its own hostname and container name, and
+  bind-mounts the session's worktree at `/workspace`. Closing the pane
+  force-removes the container, so parallel agent workers never share a
+  filesystem or processes.
+  - **Run as root** passes `--user 0:0` (on by default), giving the agent root
+    inside its own disposable container. Files it creates in the mounted
+    worktree are owned by root on the host, so turn this off for agents that
+    should edit your checkout as your user.
+  - **Privileged (machine-like)** passes `--privileged`; **Host network**
+    passes `--network host`. Together these approximate a throwaway machine
+    (load modules, mount filesystems, run nested Docker). They weaken the
+    isolation boundary — use them only for containers you would trust with
+    the host.
+  - **X11 forwarding** mounts `/tmp/.X11-unix` plus `DISPLAY`/`XAUTHORITY`
+    (when present) so GUI tools work inside the container. You may need
+    `xhost +local:docker` on the host.
+  - **Extra docker run args** are inserted before the image; quotes are
+    honored (e.g. `--cap-add=SYS_ADMIN -e FOO=bar`).
+- **SSH (remote host)** — runs `ssh -tt` to the configured host, with optional
+  user, port, identity file, extra options, and a remote directory to `cd`
+  into. **X11 forwarding** adds `ssh -X`. SSH sessions skip the local
+  throwaway worktree (its path does not exist remotely) and use the remote
+  directory instead.
+- **Per-agent routing** — assign a profile to individual agents (or leave
+  *Use default*), so e.g. opencode runs in a root container while another
+  agent runs locally. The default environment applies to everything else.
+
+Environment values (image, host, extra args) are user-owned settings; the
+backend passes them as separate process arguments, never through a local
+shell. The remote `cd` path is shell-quoted for the remote login shell.
+
 ## Inline Images
 
 - **Kitty graphics protocol** — terminals understand kitty's APC image
@@ -94,6 +134,11 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - `Ctrl+Shift+M` — **maximize** the active pane (tmux `Ctrl-b z` / iTerm
   Zoom); press again to restore the layout. Also available from the pane and
   tab context menus and the command palette
+- `Ctrl+Shift+L` — **balance panes**: every split is divided evenly so all
+  panes stay visible at the largest equal size. The pane topology (which pane
+  sits beside/below which) is preserved, terminals keep running, and any
+  maximize/fullscreen state is cleared first. Also in the command palette and
+  pane/tab context menus
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
 - `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the
@@ -108,6 +153,29 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   gets a `●` prefix, flipping to `✓` once output goes quiet. Switching to the
   tab clears the indicator
 
+## Command Blocks
+
+Every command in a pane's scrollback becomes a navigable block with its
+output, exit status (when the shell reports it), and duration.
+
+- `Ctrl+Shift+K` — open the floating **Command blocks** panel for the active
+  pane. Newest first; click a block to jump to it, or use its buttons to
+  **rerun** the command or **copy only its output**
+- `Ctrl+Shift+Up` / `Ctrl+Shift+Down` — jump to the previous/next command
+  block relative to the viewport, so you can walk the scrollback without
+  scrolling by hand
+- `Ctrl+Shift+J` — jump to the most recent **failed** command (also the
+  panel's **⚠ Jump to failure** button)
+- **Prompt-boundary detection** — shells that emit OSC 133 shell-integration
+  markers get exact prompt/command/output boundaries and exit codes. Plain
+  shells fall back to submitted input lines, which still gives navigable
+  command/output ranges and a conservative error-signature heuristic for
+  failures
+- Blocks are anchored with xterm buffer markers, so jumping/copying keeps
+  working after resizes, reflow, and scrollback trimming
+- The panel follows the active pane; each terminal remembers its last 500
+  commands
+
 ## Workspaces & Persistence
 
 - **Per-directory workspace restore** — the tab/split layout is saved per
@@ -120,6 +188,14 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
   continue working and terminals retain scrollback. Switching back re-attaches
   them exactly as you left them. A finished background agent fires the usual
   completion notification
+- **Persistent sessions (tmux)** — opt in under Settings → Sessions and every
+  session runs as a tmux client named `hivefield-<key>`. Closing the window or
+  crashing only detaches the client; the shell and agent keep running, and the
+  next launch re-attaches to the same session through the key saved in the
+  panel layout. Use **Reattach background session…** in the palette to recover
+  sessions that outlived their saved layout, or **Kill detached background
+  sessions** to clean up. Requires tmux; without it sessions fall back to
+  normal PTYs. Closing a pane (`Ctrl+Shift+W`) still kills its tmux session
 - **Splash screen** — every launch shows a welcome screen with:
   - **Continue latest** — resumes the saved layout for this directory
   - Quick-start session buttons for the current directory
@@ -225,8 +301,19 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 ## Appearance & Themes
 
 - **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized Light, GitHub Dark/Light, and Abyss. Drives both the
-  terminal palette and window chrome (sidebar, tabs, modals, search bar)
+  Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
+  (dark and Dawn), Kanagawa Wave, Everforest Dark, Abyss, and High Contrast
+  Dark/Light. Drives both the terminal palette and window chrome (sidebar,
+  tabs, modals, search bar)
+- **Accessibility** — a high contrast dark/light theme pair with WCAG
+  AAA-readable text, plus reduce motion, always-show focus indicators, and
+  reduce transparency toggles in **Settings → Accessibility** (the OS
+  reduced-motion preference is always honored)
+- **Special-keys bar** — a compact row above the status bar with Esc, Tab,
+  Shift+Tab, Ctrl+C/D/Z/L, arrows, Home/End, PgUp/PgDn and `|` `-` `/`
+  buttons. Clicking writes the key to the active session; the buttons never
+  steal terminal focus. Toggle with `Ctrl+Shift+K`, the palette, or
+  Settings → Rendering
 - **Background opacity** — below 1 makes the terminal translucent with a
   backdrop blur (requires a compositor with transparent window support; see
   [TRANSPARENCY.md](TRANSPARENCY.md) for the per-platform status)
@@ -287,15 +374,20 @@ Default bindings, as shipped (all rebindable):
 | Copy selection | `Ctrl+Shift+C` |
 | Find in terminal | `Ctrl+Shift+F` |
 | Command palette | `Ctrl+Shift+P` |
+| Toggle command blocks | `Ctrl+Shift+K` |
+| Previous / next command block | `Ctrl+Shift+ArrowUp` / `Ctrl+Shift+ArrowDown` |
+| Jump to last failed command | `Ctrl+Shift+J` |
 | Toggle right sidebar | `Ctrl+Shift+E` |
 | Open settings | `Ctrl+,` |
 | Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Maximize active pane | `Ctrl+Shift+M` |
+| Balance panes | `Ctrl+Shift+L` |
 | Fullscreen active pane | `Ctrl+F` |
 | Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
 | Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
 | Toggle broadcast input | `Ctrl+Shift+B` |
+| Toggle special keys bar | `Ctrl+Shift+K` |
 
 ## Configuration
 
@@ -306,10 +398,13 @@ with a `localStorage` fallback:
 |----------|---------|
 | **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
 | **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
-| **Theme** | 11 built-in themes, background opacity |
-| **Rendering** | Cursor blink, minimum contrast ratio |
+| **Theme** | 19 built-in themes (incl. high contrast), background opacity |
+| **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
+| **Accessibility** | Reduce motion, always-show focus indicators, reduce transparency |
+| **Sessions** | tmux-backed persistent sessions (survive window close / crash) |
 | **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
 | **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
+| **Environments** | Docker/SSH profiles, default environment, per-agent routing, root/privileged/host-network, X11 forwarding |
 | **Mouse** | Copy on select, middle-click paste |
 | **Notifications** | Desktop notifications on/off, ntfy server/topic/token |
 | **Terminal Bell** | Sound on/off, notification on/off |
@@ -325,6 +420,44 @@ with a `localStorage` fallback:
 - `hivefield --doctor` prints the same blob as pretty JSON to stdout and
   exits without opening the app (on Windows release builds the console is
   hidden, so use the palette action there)
+
+## Experimental TUI
+
+`hivefield --tui` runs a terminal-only alternative to the GUI in the current
+directory. It spawns the same real `$SHELL` PTYs, one per tab, and emulates
+the ANSI output (colours, cursor movement, scroll regions, alternate screen,
+window titles, 5,000 lines of scrollback) in the terminal you launched it
+from.
+
+| Key | Action |
+|-----|--------|
+| `F1` | show/hide help |
+| `F2` | new shell tab in the launch directory |
+| `F3` | close the active tab (closing the last tab quits) |
+| `F4` / `F5` | next / previous tab |
+| `F6` / `F7` (`Shift+PgUp`/`Shift+PgDn`) | scroll up / down |
+| `F10` | quit and terminate every shell |
+
+Everything else — including `Ctrl+C`, arrows and `Alt` chords — is forwarded
+to the active shell, so agents run exactly as they do in the GUI. The TUI is
+experimental and intentionally minimal: no splits, agent worktrees, settings,
+workspace persistence, mouse reporting or inline images. `--tui` requires an
+interactive stdout; Windows release builds hide the console, so launch it from
+a terminal that allocates one.
+
+## Compatibility demo
+
+- **hiveField Demo** launcher (Linux application menu, macOS Launchpad,
+  Windows Start Menu) or `hivefield --demo` — opens a throwaway sample project
+  in the app data directory with two shells and the Todo.txt pane, plus a
+  compatibility report for the host: shell, PTY device, UTF-8 locale, inline
+  image support, WebView version, and git availability. Safe to edit or
+  delete; the next launch recreates missing files.
+- `hivefield --demo-prepare` creates the sample files and prints the project
+  path without opening the app (useful for provisioning scripts); the full
+  project is also created by the first `--demo` launch.
+- Installers honor `HF_DEMO_DIR` (project location) and `HF_NO_DEMO=1` (skip
+  the project and launcher).
 
 ## Logs
 

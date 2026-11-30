@@ -14,16 +14,23 @@
 #                   (default: the latest release)
 #   HF_INSTALL_DIR  directory to install into
 #                   (default: $HOME/.local/bin, created if missing)
+#   HF_DEMO_DIR     demo project directory
+#                   (default: the app data dir + dev.hivefield.terminal/demo)
+#   HF_NO_DEMO      set to 1 to skip the demo project and launcher
 #
 # On Linux the installer also registers a .desktop menu entry (and app
 # icon) under $XDG_DATA_HOME (default ~/.local/share) so hiveField shows up
 # in the application launcher — see install_desktop_entry(). The project
 # icon ships inside this script (install_bundled_icon), so the entry gets a
 # real icon even when the release asset is a bare binary or an older release
-# without one. On macOS it
-# registers a minimal .app bundle in ~/Applications (Launchpad/Spotlight) —
-# see install_app_bundle(). Both are best-effort and rewritten on every
-# install/update.
+# without one. On macOS it registers a minimal .app bundle in ~/Applications
+# (Launchpad/Spotlight) — see install_app_bundle(). Both are best-effort and
+# rewritten on every install/update.
+#
+# Both platforms also get a "hiveField Demo" launcher pointing at
+# `hivefield --demo`: it opens a throwaway sample project plus a host
+# compatibility report (shell, PTY, UTF-8, inline images, WebView, git) so a
+# fresh install can be verified without touching real repositories.
 #
 # Prints where the binary was installed. Exits non-zero on any failure.
 set -e
@@ -286,8 +293,7 @@ install_desktop_entry() {
 # rewritten on every install/update so it always runs the current binary.
 # Best-effort: a failure here must not undo a successful binary install.
 # Must mirror updater.rs `register_app_bundle()` — same paths, same plist.
-install_app_bundle() {
-    bin_path="$1"
+install_app_bundle() {    bin_path="$1"
     stagedir="$2"
     version="${3#v}"
 
@@ -348,6 +354,165 @@ EOF
     # drop the old one first; Launchpad re-indexes ~/Applications).
     rm -rf "$app_dir" && mv "$tmp_app" "$app_dir" || { rm -rf "$tmp_app"; return 1; }
     say "Registered the app in Launchpad ($app_dir)"
+}
+
+# Resolve the demo project directory. Must mirror src-tauri/src/demo.rs
+# `demo_dir()`: HF_DEMO_DIR when set, otherwise the app's data dir plus
+# `dev.hivefield.terminal/demo`.
+demo_project_dir() {
+    if [ -n "${HF_DEMO_DIR:-}" ]; then
+        printf '%s\n' "$HF_DEMO_DIR"
+        return 0
+    fi
+    case "$os_key" in
+        linux)
+            if [ -n "${XDG_DATA_HOME:-}" ]; then
+                printf '%s\n' "$XDG_DATA_HOME/dev.hivefield.terminal/demo"
+            else
+                [ -n "${HOME:-}" ] || return 1
+                printf '%s\n' "$HOME/.local/share/dev.hivefield.terminal/demo"
+            fi
+            ;;
+        macos)
+            [ -n "${HOME:-}" ] || return 1
+            printf '%s\n' "$HOME/Library/Application Support/dev.hivefield.terminal/demo"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Linux only: write the "hiveField Demo" menu entry next to the normal one.
+# It launches the installed binary with `--demo`, which opens the sample
+# project and the compatibility report.
+install_demo_desktop_entry() {
+    bin_path="$1"
+
+    if [ -n "${XDG_DATA_HOME:-}" ]; then
+        data_home="$XDG_DATA_HOME"
+    elif [ -n "${HOME:-}" ]; then
+        data_home="$HOME/.local/share"
+    else
+        return 1
+    fi
+    apps_dir="$data_home/applications"
+    mkdir -p "$apps_dir" || return 1
+    if [ -f "$data_home/icons/hicolor/128x128/apps/hivefield.png" ]; then
+        icon_name="hivefield"
+    else
+        icon_name="utilities-terminal"
+    fi
+    desktop_file="$apps_dir/hivefield-demo.desktop"
+    {
+        printf '[Desktop Entry]\n'
+        printf 'Type=Application\n'
+        printf 'Version=1.0\n'
+        printf 'Name=hiveField Demo\n'
+        printf 'GenericName=Terminal Demo\n'
+        printf 'Comment=Try hiveField in a throwaway sample project\n'
+        printf 'Exec="%s" --demo\n' "$bin_path"
+        printf 'Icon=%s\n' "$icon_name"
+        printf 'Terminal=false\n'
+        printf 'Categories=TerminalEmulator;System;Utility;\n'
+        printf 'Keywords=terminal;demo;compatibility;\n'
+        printf 'StartupNotify=true\n'
+    } > "$desktop_file" || return 1
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+    fi
+    say "Registered the demo launcher ($desktop_file)"
+}
+
+# macOS only: a second app bundle ("hiveField Demo.app") whose wrapper script
+# execs the installed binary with `--demo`.
+install_demo_app_bundle() {
+    bin_path="$1"
+    stagedir="$2"
+    version="${3#v}"
+
+    [ -n "${HOME:-}" ] || return 1
+    apps_dir="$HOME/Applications"
+    app_dir="$apps_dir/hiveField Demo.app"
+    tmp_app="$apps_dir/hiveField Demo.app.new.$$"
+
+    mkdir -p "$apps_dir" || return 1
+    rm -rf "$tmp_app"
+    mkdir -p "$tmp_app/Contents/MacOS" "$tmp_app/Contents/Resources" || { rm -rf "$tmp_app"; return 1; }
+
+    {
+        printf '#!/bin/sh\n'
+        printf 'exec "%s" --demo "$@"\n' "$bin_path"
+    } > "$tmp_app/Contents/MacOS/hivefield-demo" || { rm -rf "$tmp_app"; return 1; }
+    chmod +x "$tmp_app/Contents/MacOS/hivefield-demo" 2>/dev/null || true
+
+    icns=""
+    for candidate in "$stagedir/hivefield.icns" "$stagedir/icon.icns"; do
+        [ -f "$candidate" ] && icns="$candidate" && break
+    done
+    if [ -z "$icns" ]; then
+        icns="$(find "$stagedir" -type f -name '*.icns' 2>/dev/null | head -n1)"
+    fi
+    if [ -n "$icns" ]; then
+        cp "$icns" "$tmp_app/Contents/Resources/icon.icns" || true
+    fi
+
+    short_version="${version%%-build.*}"
+    cat > "$tmp_app/Contents/Info.plist" <<EOF || { rm -rf "$tmp_app"; return 1; }
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>hiveField Demo</string>
+  <key>CFBundleDisplayName</key>
+  <string>hiveField Demo</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.hivefield.terminal.demo</string>
+  <key>CFBundleExecutable</key>
+  <string>hivefield-demo</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleVersion</key>
+  <string>$version</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$short_version</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>10.13</string>
+</dict>
+</plist>
+EOF
+
+    rm -rf "$app_dir" && mv "$tmp_app" "$app_dir" || { rm -rf "$tmp_app"; return 1; }
+    say "Registered the demo app in Launchpad ($app_dir)"
+}
+
+# Create the sample project folder and a launcher that opens it with `--demo`.
+# The binary fills in the sample files on first launch; the README written here
+# is the fallback when the demo has never been opened. Best-effort: a failure
+# must not undo a successful install.
+install_demo() {
+    bin_path="$1"
+    stagedir="$2"
+    version="$3"
+
+    [ "${HF_NO_DEMO:-0}" = "1" ] && return 0
+    demo_dir="$(demo_project_dir)" || return 1
+    mkdir -p "$demo_dir" || return 1
+    if [ ! -f "$demo_dir/README.md" ]; then
+        cat > "$demo_dir/README.md" <<'EOF' || return 1
+# hiveField demo project
+
+This throwaway project is created by the hiveField installer. Launch
+"hiveField Demo" (or run `hivefield --demo`) to open it with a compatibility
+report. Edit or delete it at any time; the next demo launch recreates it.
+EOF
+    fi
+
+    case "$os_key" in
+        linux) install_demo_desktop_entry "$bin_path" || return 1 ;;
+        macos) install_demo_app_bundle "$bin_path" "$stagedir" "$version" || return 1 ;;
+        *) return 1 ;;
+    esac
+    say "Demo project ready at $demo_dir"
 }
 
 # Map `uname` output to the OS/arch keys used in release asset names.
@@ -516,6 +681,15 @@ download_and_install() {
         install_app_bundle "$dest" "$tmpdir" "$version" || \
             say "warning: could not register the app in Launchpad — hivefield is still installed and runnable"
     fi
+
+    # Linux/macOS: seed a throwaway demo project and register a launcher for
+    # it (`hivefield --demo`). Best-effort, like the launchers above.
+    case "$os_key" in
+        linux|macos)
+            install_demo "$dest" "$tmpdir" "$version" || \
+                say "warning: could not set up the demo launcher — hivefield is still installed and runnable"
+            ;;
+    esac
 
     say ""
     say "Installed hiveField $version to $dest"

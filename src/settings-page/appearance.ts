@@ -153,6 +153,13 @@ export function buildRenderingSection(): HTMLElement {
   );
   renderSection.appendChild(
     controlRow(
+      "Special keys bar",
+      toggleField(s.specialKeysBar, (specialKeysBar) => updateSettings({ specialKeysBar })),
+      "Row of Esc, Tab, Ctrl+C, arrow and Home/End buttons above the status bar",
+    ),
+  );
+  renderSection.appendChild(
+    controlRow(
       "Minimum contrast ratio",
       numberField(
         s.minimumContrastRatio,
@@ -187,6 +194,36 @@ export function buildMouseSection(): HTMLElement {
     ),
   );
   return mouseSection;
+}
+
+/** Accessibility toggles: motion, focus visibility, and transparency. */
+export function buildAccessibilitySection(): HTMLElement {
+  const s = getSettings();
+  const accessibilitySection = section("Accessibility");
+  accessibilitySection.appendChild(
+    controlRow(
+      "Reduce motion",
+      toggleField(s.reduceMotion, (reduceMotion) => updateSettings({ reduceMotion })),
+      "Disable non-essential animations and transitions (the OS preference is always honored)",
+    ),
+  );
+  accessibilitySection.appendChild(
+    controlRow(
+      "Always show focus indicators",
+      toggleField(s.alwaysShowFocus, (alwaysShowFocus) => updateSettings({ alwaysShowFocus })),
+      "Draw a strong focus ring around the active control, even after a mouse click",
+    ),
+  );
+  accessibilitySection.appendChild(
+    controlRow(
+      "Reduce transparency",
+      toggleField(s.reduceTransparency, (reduceTransparency) =>
+        updateSettings({ reduceTransparency }),
+      ),
+      "Keep terminal and modal backgrounds fully opaque regardless of the opacity setting",
+    ),
+  );
+  return accessibilitySection;
 }
 
 /** Font preview line; the overlay keeps it in sync with font settings. */

@@ -7,6 +7,7 @@
 
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { RAW_MODE } from "./agents";
+import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
 import { toggleBroadcast } from "./broadcast";
 import { isContextMenuOpen } from "./context-menu";
 import { type KeybindAction, matchesKeybind } from "./keybinds";
@@ -18,6 +19,7 @@ import { isSearchOpen } from "./search";
 import {
   activeSessionEntry,
   addPanelWithMode,
+  balanceWorkspace,
   cycleTab,
   movePaneFocus,
   reopenLastClosedSession,
@@ -27,6 +29,7 @@ import {
 import { FONT_SIZE_MAX, FONT_SIZE_MIN, getSettings, updateSettings } from "./settings";
 import { toggleSettings } from "./settings-ui";
 import { switchToWorkspace } from "./sidebar";
+import { toggleSpecialKeys } from "./special-keys";
 import { getApi } from "./state";
 import { renamePanel } from "./titles";
 import { openNewWindow } from "./windows";
@@ -149,6 +152,33 @@ export function setupKeyboard() {
         void zoomBy(-1);
         return;
       }
+      // Command blocks: open the navigator, walk blocks in the scrollback, or
+      // jump straight to the most recent failure. These are consumed even when
+      // there is no block, so they never reach the shell as modified arrows.
+      if (matchesKeybind(kb.toggleBlocks, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleBlocks();
+        return;
+      }
+      if (matchesKeybind(kb.prevBlock, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToAdjacentBlock(-1);
+        return;
+      }
+      if (matchesKeybind(kb.nextBlock, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToAdjacentBlock(1);
+        return;
+      }
+      if (matchesKeybind(kb.jumpToFailure, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        jumpToLastFailure();
+        return;
+      }
       // Reopen the most recently closed session. Intercepted unconditionally
       // so Ctrl+Shift+Z never reaches the shell as a control character.
       if (matchesKeybind(kb.reopenSession, e)) {
@@ -195,6 +225,14 @@ export function setupKeyboard() {
         togglePaneMaximize();
         return;
       }
+      // Balance every split so all panes stay visible at their largest equal
+      // size (Ctrl+Shift+L).
+      if (matchesKeybind(kb.balancePanes, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        balanceWorkspace();
+        return;
+      }
       // Fullscreen the active split/tab (Ctrl+F): maximize its group so it
       // fills the whole terminal area; pressing again restores the layout.
       // Intercepted unconditionally — Ctrl+F is forward-char in the shell,
@@ -203,6 +241,13 @@ export function setupKeyboard() {
         e.preventDefault();
         e.stopPropagation();
         toggleFullscreen();
+        return;
+      }
+      // Show/hide the special-keys bar (Ctrl+Shift+K by default).
+      if (matchesKeybind(kb.toggleSpecialKeys, e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleSpecialKeys();
         return;
       }
       // Broadcast toggle: stop the combo from reaching the shell when

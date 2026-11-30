@@ -192,8 +192,9 @@ export function isRightSidebarVisible(): boolean {
  */
 export function initRightSidebar(): void {
   buildShell();
-  void refreshGitSidebar();
-  void refreshFileTree();
+  // `buildShell` selects the Git tab, which already refreshes git state. The
+  // file tree is loaded lazily the first time the Files tab is opened; walking
+  // a large workspace for a hidden pane just slowed startup.
   if (rs.pollTimer !== undefined) clearInterval(rs.pollTimer);
   rs.pollTimer = setInterval(() => {
     if (document.visibilityState === "hidden") return;

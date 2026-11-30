@@ -9,6 +9,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type AgentProfile, normalizeAgentProfiles } from "./agent-profiles";
 import { AGENT_MODES, AGENTS, type CustomAgentDef, RAW_MODE } from "./agents";
+import {
+  type EnvironmentProfile,
+  LOCAL_ENVIRONMENT_ID,
+  normalizeAgentEnvironments,
+  normalizeEnvironmentProfiles,
+} from "./environments";
 import { DEFAULT_KEYBINDS, KEYBIND_ACTIONS, type KeybindAction, parseKeybind } from "./keybinds";
 import { DEFAULT_THEME_ID, getTheme } from "./themes";
 import type { UpdateSource } from "./updater";
@@ -109,6 +115,28 @@ export interface AppSettings {
   /** Terminal background opacity: 1 = opaque, < 1 = translucent. */
   backgroundOpacity: number;
   /**
+  /**
+   * Accessibility: disable non-essential UI animations and transitions. The
+   * OS "reduce motion" preference is always honored on top of this.
+   */
+  reduceMotion: boolean;
+  /** Accessibility: always draw a strong focus ring, even for pointer focus. */
+  alwaysShowFocus: boolean;
+  /** Accessibility: force opaque backgrounds regardless of backgroundOpacity. */
+  reduceTransparency: boolean;
+  /**
+   * Show the special-keys bar (Esc, Tab, Ctrl+C, arrows, …) above the status
+   * bar. Off frees ~28px of vertical space for terminals.
+   */
+  specialKeysBar: boolean;
+  /**
+   * Run sessions inside tmux so shells and agents keep running when the
+   * window closes or the app crashes, and are re-attached on the next launch
+   * by session key. Requires tmux; without it sessions fall back to normal
+   * PTYs that die with the app.
+   */
+  persistentSessions: boolean;
+  /**
    * Which release stream to update from: `stable` tracks releases built from
    * master, `dev` tracks prereleases built from the dev branch.
    */
@@ -170,6 +198,16 @@ export interface AppSettings {
   /** Id of the last applied app profile, or "" for none. */
   activeProfile: string;
   /**
+   * Saved Docker / SSH execution environments (Settings → Environments).
+   * Sessions run locally unless routed here by `defaultEnvironment` or a
+   * per-agent override in `agentEnvironments`.
+   */
+  environmentProfiles: EnvironmentProfile[];
+  /** Environment id used by sessions with no per-agent override. */
+  defaultEnvironment: string;
+  /** Per-agent environment override: agent id -> environment profile id. */
+  agentEnvironments: Record<string, string>;
+  /**
    * Keyboard shortcuts, keyed by action id (see keybinds.ts). An empty string
    * means the action is unbound. Missing/invalid entries fall back to the
    * action's default.
@@ -200,6 +238,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: true,
   theme: DEFAULT_THEME_ID,
   backgroundOpacity: 1,
+  reduceMotion: false,
+  alwaysShowFocus: false,
+  reduceTransparency: false,
+  specialKeysBar: true,
+  persistentSessions: false,
   updateSource: "stable",
   worktreeBaseDir: "/tmp",
   desktopNotifications: true,
@@ -219,6 +262,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   agentProfiles: {},
   appProfiles: [],
   activeProfile: "",
+  environmentProfiles: [],
+  defaultEnvironment: LOCAL_ENVIRONMENT_ID,
+  agentEnvironments: {},
   keybinds: { ...DEFAULT_KEYBINDS },
   promptSnippets: DEFAULT_PROMPT_SNIPPETS,
   apiEnabled: true,
@@ -363,6 +409,16 @@ function normalize(value: unknown): AppSettings {
   };
 
   const customAgents = pickCustomAgents(v.customAgents);
+  const environmentProfiles = normalizeEnvironmentProfiles(v.environmentProfiles);
+  // A stored default environment that no longer exists (profile deleted or
+  // renamed) falls back to local instead of pointing a session at nothing.
+  const defaultEnvironment =
+    typeof v.defaultEnvironment === "string" &&
+    (v.defaultEnvironment === LOCAL_ENVIRONMENT_ID ||
+      environmentProfiles.some((p) => p.id === v.defaultEnvironment))
+      ? v.defaultEnvironment
+      : LOCAL_ENVIRONMENT_ID;
+  const agentEnvironments = normalizeAgentEnvironments(v.agentEnvironments, environmentProfiles);
   // The "all agents" fallback for older settings files must include custom
   // agents, otherwise they would be hidden until the user re-checks them.
   const allDefaultVisible = [...DEFAULT_SETTINGS.visibleAgents, ...customAgents.map((a) => a.id)];
@@ -453,6 +509,11 @@ function normalize(value: unknown): AppSettings {
       OPACITY_MIN,
       Math.min(OPACITY_MAX, pickNum("backgroundOpacity", DEFAULT_SETTINGS.backgroundOpacity)),
     ),
+    reduceMotion: pickBool("reduceMotion", DEFAULT_SETTINGS.reduceMotion),
+    alwaysShowFocus: pickBool("alwaysShowFocus", DEFAULT_SETTINGS.alwaysShowFocus),
+    reduceTransparency: pickBool("reduceTransparency", DEFAULT_SETTINGS.reduceTransparency),
+    specialKeysBar: pickBool("specialKeysBar", DEFAULT_SETTINGS.specialKeysBar),
+    persistentSessions: pickBool("persistentSessions", DEFAULT_SETTINGS.persistentSessions),
     updateSource: v.updateSource === "dev" ? "dev" : "stable",
     worktreeBaseDir: pickStr("worktreeBaseDir", DEFAULT_SETTINGS.worktreeBaseDir),
     desktopNotifications: pickBool("desktopNotifications", DEFAULT_SETTINGS.desktopNotifications),
@@ -470,6 +531,9 @@ function normalize(value: unknown): AppSettings {
     agentProfiles,
     appProfiles,
     activeProfile,
+    environmentProfiles,
+    defaultEnvironment,
+    agentEnvironments,
     keybinds: pickKeybinds(v.keybinds),
     promptSnippets: pickSnippets("promptSnippets", DEFAULT_SETTINGS.promptSnippets),
     apiEnabled: pickBool("apiEnabled", DEFAULT_SETTINGS.apiEnabled),

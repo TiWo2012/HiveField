@@ -5,17 +5,26 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { isKnownModeAll, modeIconAll } from "./agents";
+import { isKnownModeAll, modeIconAll, modeLabelAll } from "./agents";
+import { jumpToAdjacentBlock, jumpToLastFailure, toggleBlocks } from "./blocks-ui";
 import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { copyDiagnostics } from "./diagnostics";
 import type { KeybindAction } from "./keybinds";
 import { customs, DEFAULT_MODE, defaultMode, sessionModes } from "./modes";
 import { openDirectory } from "./open-directory";
 import { openPaletteWith, type PaletteItem } from "./palette";
+import {
+  detachedSessions,
+  killPersistentSession,
+  listPersistentSessions,
+  reattachPersistentSession,
+} from "./persistent";
+import { pluginPaletteItems, reloadPlugins } from "./plugin-api";
 import { openSearch } from "./search";
 import {
   activeSessionEntry,
   addPanelWithMode,
+  balanceWorkspace,
   cycleTab,
   isFullscreen,
   isPaneMaximized,
@@ -29,8 +38,10 @@ import { getSettings } from "./settings";
 import { openSettings, toggleSettings } from "./settings-ui";
 import { renameWorkspacePrompt, switchToWorkspace } from "./sidebar";
 import { snippetPickerItems } from "./snippets";
+import { isSpecialKeysVisible, toggleSpecialKeys } from "./special-keys";
 import { getApi, isPanelActive, panelToSession, sessions } from "./state";
 import { renamePanel } from "./titles";
+import { openWebDashboard } from "./web-dashboard";
 import { openNewWindow } from "./windows";
 import { getCurrentSlot, getWorkspaceSlots } from "./workspace";
 
@@ -110,6 +121,30 @@ export function buildPaletteItems(): PaletteItem[] {
       run: () => openSearch(),
     },
     {
+      label: "Command blocks…",
+      detail: kb().toggleBlocks,
+      icon: "▤",
+      run: () => toggleBlocks(),
+    },
+    {
+      label: "Jump to previous command block",
+      detail: kb().prevBlock,
+      icon: "↑",
+      run: () => jumpToAdjacentBlock(-1),
+    },
+    {
+      label: "Jump to next command block",
+      detail: kb().nextBlock,
+      icon: "↓",
+      run: () => jumpToAdjacentBlock(1),
+    },
+    {
+      label: "Jump to last failed command",
+      detail: kb().jumpToFailure,
+      icon: "⚠",
+      run: () => jumpToLastFailure(),
+    },
+    {
       label: "Open directory…",
       detail: kb().openDirectory,
       icon: "📂",
@@ -120,6 +155,14 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().newWindow,
       icon: "▭",
       run: () => openNewWindow(),
+    },
+    {
+      label: "Open web dashboard",
+      detail: "one browser view of this project",
+      icon: "◫",
+      run: () => {
+        void openWebDashboard().catch((err) => console.error(err));
+      },
     },
     {
       label: "Focus pane left",
@@ -172,9 +215,21 @@ export function buildPaletteItems(): PaletteItem[] {
       run: () => toggleFullscreen(),
     },
     {
+      label: "Balance panes",
+      detail: kb().balancePanes,
+      icon: "▚",
+      run: () => balanceWorkspace(),
+    },
+    {
       label: "Close active panel",
       detail: kb().closePanel,
       run: () => getApi().activePanel?.api.close(),
+    },
+    {
+      label: isSpecialKeysVisible() ? "Hide special keys bar" : "Show special keys bar",
+      detail: kb().toggleSpecialKeys,
+      icon: "⌨",
+      run: () => toggleSpecialKeys(),
     },
     {
       label: isBroadcasting() ? "Stop broadcasting input" : "Broadcast input to all panes",
@@ -187,6 +242,53 @@ export function buildPaletteItems(): PaletteItem[] {
       detail: kb().reopenSession,
       icon: "↺",
       run: () => reopenLastClosedSession(),
+    },
+    {
+      label: "Reattach background session…",
+      icon: "⧉",
+      run: () => {
+        // Persistent tmux sessions that outlived their pane (crash before the
+        // layout was saved, or closed from another window) can be brought
+        // back into a new pane.
+        void listPersistentSessions().then((all) => {
+          const detached = detachedSessions(all);
+          openPaletteWith(
+            () =>
+              detached.length === 0
+                ? [
+                    {
+                      id: "persistent-none",
+                      label: "No detached background sessions",
+                      icon: "⧉",
+                      group: "Background sessions",
+                      run: () => {},
+                    },
+                  ]
+                : detached.map((session) => ({
+                    id: `persistent-${session.key}`,
+                    label:
+                      session.title ??
+                      `${modeLabelAll(session.mode, customs())} session (${session.key.slice(0, 8)})`,
+                    detail: session.cwd ? shortLabel(session.cwd) : session.key,
+                    icon: modeIconAll(session.mode, customs()),
+                    group: "Background sessions",
+                    run: () => reattachPersistentSession(session),
+                  })),
+            "Re-attach a background session…",
+          );
+        });
+      },
+    },
+    {
+      label: "Kill detached background sessions",
+      icon: "⏹",
+      run: () => {
+        void listPersistentSessions().then((all) => {
+          for (const session of detachedSessions(all)) {
+            void killPersistentSession(session.key);
+          }
+        });
+      },
     },
     {
       label: "Send SIGINT to all panes",
@@ -219,6 +321,16 @@ export function buildPaletteItems(): PaletteItem[] {
         // Best-effort: an IPC/clipboard failure shouldn't crash the palette;
         // the user can retry or use `hivefield --doctor` instead.
         void copyDiagnostics().catch((err) => console.error(err));
+      },
+    },
+    {
+      label: "Reload plug-ins",
+      icon: "🔌",
+      run: () => {
+        // Deactivate every loaded plug-in, re-scan the plug-ins directory,
+        // and activate what is there now. Failures are logged per plug-in;
+        // the palette stays usable either way.
+        void reloadPlugins().catch((err) => console.error("[plugins] reload failed", err));
       },
     },
     {
@@ -261,5 +373,7 @@ export function buildPaletteItems(): PaletteItem[] {
     group: "Workspaces",
     run: () => void renameWorkspacePrompt(getCurrentSlot()),
   });
+  // Plug-in commands live in their own palette group, after the built-ins.
+  items.push(...pluginPaletteItems());
   return items;
 }

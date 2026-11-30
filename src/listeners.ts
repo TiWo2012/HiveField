@@ -4,6 +4,7 @@
  */
 
 import { listen } from "@tauri-apps/api/event";
+import type { Terminal } from "@xterm/xterm";
 import {
   clearAwareness,
   markCommandDone,
@@ -13,7 +14,8 @@ import {
   subscribeAwareness,
 } from "./agent-awareness";
 import { isAgentModeAll, modeLabelAll } from "./agents";
-import { analyzeOutput } from "./input-line";
+import { blocksFor } from "./blocks";
+import { analyzeOutput, splitShellIntegration } from "./input-line";
 import { customs } from "./modes";
 import { ackOutput } from "./output-acks";
 import {
@@ -55,6 +57,40 @@ export interface OutputBatchPayload {
 }
 
 /**
+ * Write a chunk's text and boundary markers in their original order. Each
+ * text segment waits for xterm's parse callback before the next marker is
+ * recorded, so command-block anchors line up with what is actually on screen.
+ * The chunk is acked once every segment (and therefore the whole write) has
+ * been parsed, keeping the backend's flow control exact.
+ */
+function writeChunkWithBlocks(
+  terminal: Terminal,
+  data: string,
+  sessionId: number,
+  sent: number,
+): void {
+  const segments = splitShellIntegration(data);
+  const tracker = blocksFor(terminal);
+  let index = 0;
+  const next = () => {
+    while (index < segments.length) {
+      const segment = segments[index];
+      index++;
+      if (segment.kind === "marker") {
+        tracker.handleMarker(segment.marker);
+        continue;
+      }
+      if (segment.text) {
+        writeToTerminal(terminal, segment.text, next);
+        return;
+      }
+    }
+    ackOutput(sessionId, sent);
+  };
+  next();
+}
+
+/**
  * Handle one session's output chunk: track shell-integration markers for the
  * tab indicators, write the visible text to xterm, and ack the chunk once it
  * has been parsed (releasing the backend's flow control for this session).
@@ -71,15 +107,12 @@ export function handleOutputChunk(chunk: OutputChunk): void {
 
   const entry = sessions.get(sessionId);
   if (entry) {
-    // Shell-integration markers drive the tab completion indicator; any
-    // remaining text is written to the terminal.
+    // Shell-integration markers drive the tab completion indicator and the
+    // command-block tracker. Text is written in order, between markers, so a
+    // marker's buffer line is recorded only after xterm parsed what precedes
+    // it (a marker's line would otherwise be one chunk stale).
     const { markers, text } = analyzeOutput(data);
-    if (text) {
-      writeToTerminal(entry.terminal, text, () => ackOutput(sessionId, sent));
-    } else {
-      // Nothing for xterm to parse (markers only): release the backend now.
-      ackOutput(sessionId, sent);
-    }
+    writeChunkWithBlocks(entry.terminal, data, sessionId, sent);
     // Parked (background-workspace) sessions keep a status under a unique
     // `parked:<id>` key so they can never collide with a live panel that
     // happens to reuse the same panel id.

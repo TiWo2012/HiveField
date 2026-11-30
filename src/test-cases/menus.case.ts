@@ -41,6 +41,8 @@ const sessionCalls = {
   addPanelWithMode: [] as unknown[][],
   toggleFullscreen: 0,
   togglePaneMaximize: 0,
+  maximizeTarget: undefined as unknown,
+  balanceWorkspace: 0,
 };
 let fullscreen = false;
 let paneMaximized = false;
@@ -49,13 +51,18 @@ mock.module("../sessions", () => ({
     sessionCalls.addPanelWithMode.push(args);
     return { id: "new-panel" };
   },
+  balanceWorkspace: () => {
+    sessionCalls.balanceWorkspace++;
+    return true;
+  },
   isFullscreen: () => fullscreen,
   toggleFullscreen: () => {
     sessionCalls.toggleFullscreen++;
   },
   isPaneMaximized: () => paneMaximized,
-  togglePaneMaximize: () => {
+  togglePaneMaximize: (panel?: unknown) => {
     sessionCalls.togglePaneMaximize++;
+    sessionCalls.maximizeTarget = panel;
   },
 }));
 
@@ -73,6 +80,15 @@ mock.module("../search", () => ({
   openSearch: () => {
     searchCalls.open++;
   },
+}));
+
+const blockCalls = { opened: 0 };
+mock.module("../blocks-ui", () => ({
+  openBlocks: () => {
+    blockCalls.opened++;
+  },
+  jumpToAdjacentBlock: () => false,
+  jumpToLastFailure: () => false,
 }));
 
 const clipboardCalls = { copies: [] as string[], paste: "clipboard text" };
@@ -152,6 +168,8 @@ beforeEach(() => {
   sessionCalls.addPanelWithMode = [];
   sessionCalls.toggleFullscreen = 0;
   sessionCalls.togglePaneMaximize = 0;
+  sessionCalls.maximizeTarget = undefined;
+  sessionCalls.balanceWorkspace = 0;
   titleCalls.rename = [];
   searchCalls.open = 0;
   clipboardCalls.copies = [];
@@ -194,8 +212,13 @@ describe("pane menu", () => {
       "Paste",
       "Send selection to",
       "Find",
+      "Command blocks…",
+      "Previous command block",
+      "Next command block",
+      "Jump to last failure",
       "Maximize pane",
       "Fullscreen",
+      "Balance panes",
       "Rename tab",
       "Close panel",
     ]);
@@ -235,8 +258,13 @@ describe("pane menu", () => {
     expect(searchCalls.open).toBe(1);
     itemsByLabel(items, "Maximize pane").run?.();
     expect(sessionCalls.togglePaneMaximize).toBe(1);
+    // A right-click does not activate its group, so the menu must maximize the
+    // panel it was opened on, not whichever pane happens to be active.
+    expect(sessionCalls.maximizeTarget).toBe(panel);
     itemsByLabel(items, "Fullscreen").run?.();
     expect(sessionCalls.toggleFullscreen).toBe(1);
+    itemsByLabel(items, "Balance panes").run?.();
+    expect(sessionCalls.balanceWorkspace).toBe(1);
     itemsByLabel(items, "Rename tab").run?.();
     await flush();
     expect(titleCalls.rename).toEqual(["panel-1"]);
@@ -296,9 +324,12 @@ describe("tab and group menus", () => {
       "New split",
       "Maximize pane",
       "Fullscreen",
+      "Balance panes",
       "Rename tab",
       "Close tab",
     ]);
+    itemsByLabel(shown[0].items, "Maximize pane").run?.();
+    expect(sessionCalls.maximizeTarget).toBe(panel);
     itemsByLabel(shown[0].items, "Close tab").run?.();
     expect(panel.closed).toBe(1);
   });

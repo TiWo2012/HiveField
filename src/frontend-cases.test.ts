@@ -38,6 +38,7 @@ const CASES = [
   "todotxt",
   "update-prompt",
   "updater",
+  "web-dashboard",
   "windows",
   "workspace",
 ];

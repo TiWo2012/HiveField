@@ -5,7 +5,9 @@ import type { Terminal } from "@xterm/xterm";
 import type { GroupPanelPartInitParameters, IContentRenderer } from "dockview";
 import { transferAwareness } from "../agent-awareness";
 import { EDITOR_CMD, isAgentModeAll, isKnownModeAll } from "../agents";
+import { blocksFor } from "../blocks";
 import { broadcastToAll } from "../broadcast";
+import { toSpawnEnvironment } from "../environments";
 import { registerTerminalRoot } from "../file-drop";
 import {
   type InputLineState,
@@ -13,8 +15,17 @@ import {
   sanitizeTitle,
   trackInputLine,
 } from "../input-line";
-import { customs, DEFAULT_MODE, type Mode, modeCommand, startupPrompt } from "../modes";
+import {
+  customs,
+  DEFAULT_MODE,
+  environmentForMode,
+  type Mode,
+  modeCommand,
+  startupPrompt,
+} from "../modes";
 import { ackOutput } from "../output-acks";
+import { newSessionKey, persistenceEnabled } from "../persistent";
+import { emitPluginEvent } from "../plugins";
 import { getSettings } from "../settings";
 import {
   panelStatus,
@@ -92,6 +103,13 @@ export function createTerminalComponent(): IContentRenderer {
       const cwd = typeof params.cwd === "string" ? params.cwd : undefined;
       const requestedName = typeof params.name === "string" ? params.name : undefined;
       const userTitle = typeof params.userTitle === "string" ? params.userTitle : undefined;
+      // Stable key for tmux-backed persistence. Restored layouts carry the
+      // key that names the still-running background session; fresh panels
+      // mint one and persist it below.
+      const sessionKey =
+        typeof params.sessionKey === "string" && params.sessionKey
+          ? params.sessionKey
+          : newSessionKey();
 
       // Track this panel's tab title (OSC / input-line / user override).
       const st = ensurePanelStatus(panelApi.id, panelApi.title ?? "", userTitle);
@@ -277,6 +295,9 @@ export function createTerminalComponent(): IContentRenderer {
           // Track the line being typed; when it is submitted (Enter) it
           // becomes this pane's title before being forwarded to the agent.
           inputState = trackInputLine(inputState, data, (line) => {
+            // Fallback block boundaries for shells without OSC 133: every
+            // submitted line becomes a navigable command block.
+            blocksFor(terminal!).submitInput(line);
             if (isAgentModeAll(mode, customs()) && !oscTitleSeen) {
               const livePanelId = sessions.get(sid)?.panel?.id ?? panelApi.id;
               if (!livePanelId) return;
@@ -299,11 +320,16 @@ export function createTerminalComponent(): IContentRenderer {
         }
       });
 
+      // Resolve the execution environment (local by default, or a configured
+      // Docker/SSH profile) first: SSH sessions skip the local worktree, and
+      // Docker sessions mount it into their per-session container.
+      const environment = environmentForMode(mode);
+      const spawnEnvironment = toSpawnEnvironment(environment);
       // Resolve the session: agent sessions auto-create a throwaway worktree
       // (unless restored with an existing cwd), then ask the backend for a
       // fresh PTY in the requested mode and directory, and wire the terminal
       // to it once we know its id.
-      void resolveWorktree(mode, cwd, requestedName)
+      void resolveWorktree(mode, cwd, requestedName, environment?.kind)
         .then(async (resolved) => {
           let id: number;
           try {
@@ -352,6 +378,11 @@ export function createTerminalComponent(): IContentRenderer {
               ...(autorun !== undefined ? { autorun } : {}),
               ...(spawnCols !== undefined ? { cols: spawnCols } : {}),
               ...(spawnRows !== undefined ? { rows: spawnRows } : {}),
+              ...(spawnEnvironment ? { environment: spawnEnvironment } : {}),
+              // Persistent sessions run under tmux under this key, so a
+              // restart can re-attach to the still-running agent.
+              persistent: persistenceEnabled(),
+              sessionKey,
             });
           } catch (err) {
             console.error("failed to spawn session", err);
@@ -379,7 +410,19 @@ export function createTerminalComponent(): IContentRenderer {
           // Persist the sessionId in the panel params so the saved workspace
           // layout can re-attach this session (instead of spawning a new one)
           // when the workspace is restored while the session is still alive.
-          panelApi.updateParameters({ sessionId: id });
+          panelApi.updateParameters({
+            sessionId: id,
+            sessionKey,
+            ...(resolved.cwd ? { cwd: resolved.cwd } : {}),
+            ...(resolved.name ? { name: resolved.name } : {}),
+          });
+          emitPluginEvent("session:spawned", {
+            sessionId: id,
+            mode,
+            cwd: resolved.cwd,
+            panelId: panelApi.id,
+            title: panelApi.title,
+          });
           refreshSidebarRunning();
           scheduleWorkspaceRefresh();
 

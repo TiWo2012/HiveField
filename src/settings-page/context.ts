@@ -15,6 +15,8 @@ let renderKeybindRows: (() => void) | null = null;
 let renderAgentsSection: (() => void) | null = null;
 /** Refresh the Profiles tab (agent profiles + app profiles) on settings change. */
 let renderProfilesTab: (() => void) | null = null;
+/** Refresh the Environments tab (profiles + per-agent routing) on settings change. */
+let renderEnvironmentsSection: (() => void) | null = null;
 /** Switch the settings modal to a given tab (assigned by buildOverlay). */
 let activateTab: ((id: string) => void) | null = null;
 
@@ -56,6 +58,14 @@ export function getRenderProfilesTab(): (() => void) | null {
 
 export function setRenderProfilesTab(fn: (() => void) | null): void {
   renderProfilesTab = fn;
+}
+
+export function getRenderEnvironmentsSection(): (() => void) | null {
+  return renderEnvironmentsSection;
+}
+
+export function setRenderEnvironmentsSection(fn: (() => void) | null): void {
+  renderEnvironmentsSection = fn;
 }
 
 export function getActivateTab(): ((id: string) => void) | null {

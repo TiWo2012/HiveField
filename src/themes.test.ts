@@ -92,6 +92,70 @@ describe("theme registry invariants", () => {
   });
 });
 
+/** WCAG relative luminance of a #rrggbb color. */
+function luminance(hex: string): number {
+  const n = Number.parseInt(hex.slice(1), 16);
+  const channels = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** WCAG contrast ratio between two colors (1–21). */
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+describe("high contrast accessibility themes", () => {
+  const highContrast = THEMES.filter((t) => t.id.startsWith("high-contrast"));
+
+  test("there is a dark and a light high contrast theme", () => {
+    expect(highContrast.map((t) => t.colorScheme).sort()).toEqual(["dark", "light"]);
+  });
+
+  test("UI text clears WCAG AAA on its own background", () => {
+    for (const t of highContrast) {
+      expect(contrast(t.ui.text, t.ui.base), `${t.id} text`).toBeGreaterThanOrEqual(7);
+      expect(contrast(t.ui.subtext0, t.ui.base), `${t.id} subtext0`).toBeGreaterThanOrEqual(7);
+      expect(contrast(t.ui.overlay0, t.ui.base), `${t.id} overlay0`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t.ui.accentFg, t.ui.accent), `${t.id} accent`).toBeGreaterThanOrEqual(4.5);
+      // Borders must be visible against the surfaces they separate.
+      expect(contrast(t.ui.surface2, t.ui.base), `${t.id} border`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test("every terminal color stays readable on the terminal background", () => {
+    const colorKeys = [
+      "red",
+      "green",
+      "yellow",
+      "blue",
+      "magenta",
+      "cyan",
+      "white",
+      "brightBlack",
+      "brightRed",
+      "brightGreen",
+      "brightYellow",
+      "brightBlue",
+      "brightMagenta",
+      "brightCyan",
+      "brightWhite",
+    ] as const;
+    for (const t of highContrast) {
+      const bg = t.terminal.background as string;
+      expect(contrast(t.terminal.foreground as string, bg), `${t.id} fg`).toBeGreaterThanOrEqual(7);
+      for (const key of colorKeys) {
+        expect(contrast(t.terminal[key] as string, bg), `${t.id} ${key}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
+  });
+});
+
 describe("getTheme", () => {
   test("resolves every registered id to itself", () => {
     for (const t of THEMES) {

@@ -43,6 +43,33 @@ Token overrides:
 - `HIVEFIELD_API_TOKEN` — use a fixed token instead of the generated file
   (also respected by `--api-info`).
 
+## Web console
+
+The server also hosts a small single-page console at the root URL:
+
+```sh
+xdg-open "http://127.0.0.1:4777/"   # macOS: open, Windows: start
+```
+
+Open **File → Web Dashboard** (or the palette's **Open web dashboard**) and
+the app launches your browser with the token already attached, so there is no
+copy/paste step. If you open the URL yourself, paste the token from
+`hivefield --api-info` once; it is kept in the browser's local storage.
+
+The console is one live view of the running project and shares state with the
+desktop windows: pane list and session status, a scrollback transcript for the
+selected session with an input box and common keys, workspace switching,
+broadcast/sidebar toggles, git status and recent commits, and a read-only file
+browser. It talks to the same `/v1` endpoints documented below, so anything it
+does is visible in the desktop UI and vice versa. A window picker appears when
+more than one app window is open; every request is then scoped with
+`?window=<label>`.
+
+Only the console's HTML/CSS/JS shell is served without authentication — it
+contains no project data. All JSON endpoints still require the bearer token.
+The shell is embedded in the binary from `src-tauri/web/` and served with a
+strict same-origin CSP.
+
 ## Response shape
 
 Successful responses:
@@ -111,7 +138,7 @@ default is the focused window, then `main`.
 | POST | `/v1/sessions/:id/input` | `{data}` | Write raw bytes/chars to the PTY |
 | POST | `/v1/sessions/:id/key` | `{key}` | Named key: `enter`, `tab`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `backspace`, `delete`, `ctrl+c`, `ctrl+d`, `ctrl+l`, `ctrl+z`, `ctrl+a`, `ctrl+e`, `ctrl+u`, `ctrl+k`, `ctrl+w`, `ctrl+r`, `shift+tab` |
 | POST | `/v1/sessions/:id/resize` | `{cols,rows}` | Resize the PTY |
-| GET | `/v1/sessions/:id/output` | `?offset=&limit=&stripAnsi=1` | Incremental output transcript |
+| GET | `/v1/sessions/:id/output` | `?offset=&limit=&stripAnsi=1&tail=1` | Incremental output transcript |
 | POST | `/v1/sessions/:id/wait` | `{pattern?,offset?,timeoutMs?,idleMs?,stripAnsi?}` | Long-poll for output |
 
 ### Agent awareness and task dispatch
@@ -137,7 +164,9 @@ writes `todo.txt` when it is done.
 **Reading output.** The backend keeps a 2 MB rolling transcript per session.
 `offset` is an absolute byte offset; pass the previous `next` to read only new
 bytes. When the reader falls behind, `truncated: true` and `start` point at the
-oldest retained byte.
+oldest retained byte. Add `tail=1` (with `limit`) to start near the end of the
+transcript instead of replaying it from the oldest retained byte — the web
+console uses this when attaching to a session.
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" \
@@ -238,7 +267,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   on the network.
 - The token file is written `0600`; rotating it means deleting the file and
   restarting the app (or setting `HIVEFIELD_API_TOKEN`).
-- No CORS headers are returned, so a browser page cannot read responses.
+- No CORS headers are returned, so a cross-origin browser page cannot read
+  responses. (The same-origin dashboard is the intended browser client.)
   The token requirement blocks cross-site requests even before that.
 - Treat `POST /v1/sessions/:id/input` as typing into the user's shell. Prefer
   creating a fresh pane for destructive work and close it when done.

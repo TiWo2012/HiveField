@@ -7,6 +7,7 @@ hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
   - [Linux](#linux)
   - [macOS](#macos)
   - [Windows](#windows)
+  - [Try the demo](#try-the-demo)
 - [Updating](#updating)
   - [Install location](#install-location)
   - [Application launcher entries](#application-launcher-entries)
@@ -65,6 +66,8 @@ PATH change to take effect.
 | `HF_INSTALL_DIR` | `%LOCALAPPDATA%\hivefield\bin` | Install elsewhere |
 | `HF_NO_PATH` | unset | Set to `1` to skip the PATH update |
 | `HF_NO_SHORTCUT` | unset | Set to `1` to skip the Start Menu shortcut |
+| `HF_DEMO_DIR` | `%APPDATA%\dev.hivefield.terminal\demo` | Demo project location |
+| `HF_NO_DEMO` | unset | Set to `1` to skip the demo project and launcher |
 
 Prefer an installer? Grab the **NSIS setup** (`.exe`) or **MSI** package from
 the [releases page](https://github.com/TiWo2012/HiveField/releases); the
@@ -72,6 +75,27 @@ installer ensures WebView2 is present if missing.
 
 > **Note:** Windows binaries are unsigned; SmartScreen may show a warning —
 > choose **More info → Run anyway**.
+
+### Try the demo
+
+Both installers also create a small, disposable sample project and a
+**hiveField Demo** launcher. Opening it runs `hivefield --demo`, which:
+
+- creates (or reuses) a throwaway project in the app data directory —
+  `~/.local/share/dev.hivefield.terminal/demo` on Linux,
+  `~/Library/Application Support/dev.hivefield.terminal/demo` on macOS, or
+  `%APPDATA%\dev.hivefield.terminal\demo` on Windows;
+- opens a few panes there (two shells plus the Todo.txt renderer) so you can
+  try splits, the palette, search, and the right sidebar without touching
+  your own repositories;
+- shows a host compatibility report: shell, PTY device, UTF-8 locale, inline
+  image support, WebView version, and git availability.
+
+The project is safe to edit or delete; the next demo launch recreates missing
+files. Use `HF_DEMO_DIR` to choose another location, or `HF_NO_DEMO=1` to skip
+the demo entirely. Run `hivefield --demo` directly to open it without the
+launcher, and `hivefield --demo-prepare` to only create the files (useful for
+provisioning scripts).
 
 ## Updating
 
@@ -124,10 +148,15 @@ the current install location:
 - **Windows** — a `hiveField.lnk` Start Menu shortcut under
   `%APPDATA%\Microsoft\Windows\Start Menu\Programs`.
 
-All three are best-effort: a launcher entry that fails to write (read-only
+A second **hiveField Demo** launcher is created next to the normal entry on
+all three platforms (`hivefield-demo.desktop`, `hiveField Demo.app`,
+`hiveField Demo.lnk`); it runs `hivefield --demo`.
+
+All of these are best-effort: a launcher entry that fails to write (read-only
 data dirs, missing `HOME`/`APPDATA`) is skipped with a warning and never
 undoes a successful install. `install.ps1` honors `HF_NO_SHORTCUT=1` to skip
-the Start Menu shortcut (mirroring `HF_NO_PATH`).
+the Start Menu shortcut (mirroring `HF_NO_PATH`), and both installers honor
+`HF_NO_DEMO=1` to skip the demo project and launcher.
 
 ### Release assets & checksums
 

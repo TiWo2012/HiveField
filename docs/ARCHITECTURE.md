@@ -34,14 +34,29 @@ The Rust backend (`src-tauri/src/`) owns:
   changes-since-launch summaries (`git.rs`)
 - **Settings** — read/write `settings.json` in the app config dir
   (`settings.rs`)
+- **Execution environments** — turn a Docker/SSH profile into the process a
+  PTY session runs (`environment.rs`): per-session `docker run --rm` containers
+  (root, optional privileged/host-network/X11) and `ssh -tt` sessions with
+  optional X11 forwarding and remote directory
 - **Notifications** — desktop and ntfy push notifications (`notifications.rs`)
 - **Font discovery** — system font enumeration (`fonts.rs`)
 - **Diagnostics** — environment blob for bug reports and `--doctor`
   (`diagnostics.rs`)
+- **Experimental TUI** — terminal-only UI behind `hivefield --tui`: ratatui
+  chrome, a vte-based ANSI screen model with scrollback, and standalone PTY
+  sessions (`tui/`)
+- **Compatibility demo** — `--demo` seeds a throwaway sample project, opens a
+  few panes there, and reports host compatibility (shell, PTY, UTF-8, inline
+  images, WebView, git) (`demo.rs` + `src/demo.ts`)
 - **Local control API** — loopback-only HTTP server for AI agents; native
   endpoints call PTY/git/file/settings code directly, UI endpoints bridge to
-  the frontend over `api://request` / `api_respond` (`api.rs` +
-  `src/api-bridge.ts`). See [API.md](API.md).
+  the frontend over `api://request` / `api_respond` (`api/` +
+  `src/api-bridge.ts`). It also serves the embedded browser console from
+  `src-tauri/web/`. See [API.md](API.md).
+- **Plug-ins** — discovers manifests under `<app_config_dir>/plugins/` and
+  serves entry modules with path scoping (`plugins.rs`); activation, the
+  runtime API and palette contributions live in `src/plugins.ts` +
+  `src/plugin-api.ts`. See [PLUGINS.md](PLUGINS.md).
 
 ## IPC contract
 
@@ -58,7 +73,8 @@ launch directory or on app-wide state.
 | Rust → JS   | `updater://done`                    | `{ version, path }` — update installed |
 | Rust → JS   | `api://request`                     | `{ id, action, params }` — a local HTTP API request for the frontend to execute (panes/workspaces/settings) |
 | JS → Rust   | `api_respond`                       | `{ id, ok, data?, error? }` — completes a bridged `api://request` |
-| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id → returns `sessionId` |
+| JS → Rust   | `pty_spawn`                         | `{ mode, cwd?, autorun?, cols?, rows?, environment?, persistent?, sessionKey? }` — `mode` is the agent id (`"opencode"`, `"pi"`, `"codex"`, `"copilot"`, `"claude"`, ...) or `"raw"`; `cwd` optionally pins the start directory (e.g. a worktree); `autorun` overrides the command when the CLI binary differs from the mode id; `environment` optionally routes the session through a Docker or SSH profile (`{ kind, image, dockerArgs, root, privileged, hostNetwork, x11, host, user, port, identityFile, remoteDir, sshArgs }`); `persistent` runs the session under tmux as `hivefield-<sessionKey>` → returns `sessionId` |
+| JS → Rust   | `tmux_status` / `tmux_sessions` / `tmux_kill` | tmux availability (`{ available, version }`), live hiveField-owned sessions for re-attach, and `{ key }` to kill one |
 | JS → Rust   | `editor_command`                    | () → the command the built-in Editor agent auto-runs: `$EDITOR` resolved with per-platform fallback (`${EDITOR:-vi}` on unix, `%EDITOR%`/`notepad` on Windows) |
 | JS → Rust   | `pty_write`                         | `{ sessionId, data }` |
 | JS → Rust   | `pty_resize`                        | `{ sessionId, cols, rows }` |
@@ -94,6 +110,10 @@ launch directory or on app-wide state.
 | JS → Rust   | `updater_check`                     | `{ source? }` → release info from TiWo2012/HiveField for `stable` (latest master release) or `dev` (newest dev-branch prerelease): `{ source, currentVersion, latestVersion, publishedAt, changelog, htmlUrl, assetName, assetUrl, assetSize, installDir, updateAvailable }` |
 | JS → Rust   | `updater_install`                   | `{ source? }` → download that release and install it to the shared install dir; emits `updater://progress` / `updater://done` — returns `{ version, path }` |
 | JS → Rust   | `diagnostics`                       | () → flat diagnostics blob for bug reports: `{ app, version, os, arch, installDir, launchDir, gitRepo, gitCommit, settingsSchemaVersion, worktreeBaseDir, logFile }` (same data as `hivefield --doctor`) |
+| JS → Rust   | `plugins_list`                      | () → plug-in directories under `<app_config_dir>/plugins/`: `[{ dir, name, manifest, error }]` (manifest is raw JSON; the frontend validates it) |
+| JS → Rust   | `plugins_dir`                       | () → absolute plug-ins directory, created on demand |
+| JS → Rust   | `plugin_read`                       | `{ dir, file }` → entry-module source. `dir` must be a direct child of the plug-ins root and `file` a relative `.js`/`.mjs` path inside it |
+| JS → Rust   | `demo_report`                       | () → compatibility report for the `--demo` overlay: `{ active, dir, os, arch, version, checks: [{ id, label, status, detail }], summary }` |
 
 Workspace persistence commands are keyed by the canonicalized launch directory
 (`cwd`), not by session.

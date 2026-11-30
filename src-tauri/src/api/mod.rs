@@ -33,6 +33,26 @@ mod tests;
 pub(crate) use bridge::ApiBridge;
 pub use server::{info_cli, start};
 
+/// URL for the built-in browser console, with the token in the fragment (the
+/// fragment is never sent to a server or a Referer header).
+pub(crate) fn dashboard_url(app: &tauri::AppHandle) -> Result<String, String> {
+    let config = config::resolve_config(app)?;
+    if !config.enabled {
+        return Err("the local control API is disabled (apiEnabled=false)".to_string());
+    }
+    Ok(format!(
+        "http://127.0.0.1:{}/#token={}",
+        config.port, config.token
+    ))
+}
+
+/// IPC command: the dashboard URL, used by the command palette's
+/// "Open web dashboard" action.
+#[tauri::command]
+pub fn web_dashboard_url(app: tauri::AppHandle) -> Result<String, String> {
+    dashboard_url(&app)
+}
+
 /// IPC command: the frontend answers a bridged UI request.
 #[tauri::command]
 pub fn api_respond(

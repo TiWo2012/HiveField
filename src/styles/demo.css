@@ -1,0 +1,95 @@
+/* Compatibility demo overlay (`hivefield --demo`). */
+
+.demo-modal {
+  width: min(620px, 94vw);
+}
+
+.demo-body {
+  gap: 10px;
+}
+
+.demo-intro {
+  margin: 0;
+  color: var(--hf-subtext1);
+  line-height: 1.45;
+}
+
+.demo-path {
+  margin: 0;
+  font-family: var(--hivefield-font);
+  font-size: 11px;
+  color: var(--hf-overlay0);
+  overflow-wrap: anywhere;
+}
+
+.demo-summary {
+  margin: 2px 0 0;
+  font-weight: 600;
+  color: var(--hf-text);
+}
+
+.demo-checks {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.demo-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--hf-surface0) 55%, transparent);
+}
+
+.demo-check-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--hf-surface1);
+  color: var(--hf-text);
+}
+
+.demo-check-ok .demo-check-icon {
+  background: color-mix(in srgb, var(--hf-green) 25%, transparent);
+  color: var(--hf-green);
+}
+
+.demo-check-warn .demo-check-icon {
+  background: color-mix(in srgb, var(--hf-yellow) 25%, transparent);
+  color: var(--hf-yellow);
+}
+
+.demo-check-fail .demo-check-icon {
+  background: color-mix(in srgb, var(--hf-red) 25%, transparent);
+  color: var(--hf-red);
+}
+
+.demo-check-label {
+  font-weight: 600;
+  color: var(--hf-text);
+}
+
+.demo-check-detail {
+  margin-top: 2px;
+  color: var(--hf-subtext0);
+  overflow-wrap: anywhere;
+}
+
+.demo-tip {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--hf-subtext0);
+  line-height: 1.45;
+}

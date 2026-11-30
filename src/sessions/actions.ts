@@ -3,6 +3,7 @@ import type { AddPanelPositionOptions, GroupNavigationDirection, IDockviewPanel 
 
 import { clearAwareness } from "../agent-awareness";
 import { isAgentModeAll } from "../agents";
+import { blocksFor } from "../blocks";
 import { agentUsesWorktree, customs, type Mode } from "../modes";
 import {
   discardSession,
@@ -21,6 +22,7 @@ import {
 } from "../state";
 import { clearIdle, clearNotify } from "../titles";
 
+import { balanceSerializedLayout } from "./balance";
 import { generateSessionName } from "./worktree";
 
 /** Short tab-title label for a directory: last path segment. */
@@ -34,6 +36,8 @@ export function addPanelWithMode(
   position?: AddPanelPositionOptions,
   cwd?: string,
   titleOverride?: string,
+  /** Extra serialized params (e.g. the persistent-session key to re-attach). */
+  options?: { sessionKey?: string },
 ): IDockviewPanel {
   // A fresh agent session without a pinned cwd gets a codename (the tab
   // title and the auto-created worktree's branch are both derived from it).
@@ -43,13 +47,20 @@ export function addPanelWithMode(
     isAgentModeAll(mode, customs()) && !cwd && worktree
       ? (titleOverride ?? generateSessionName())
       : undefined;
-  const base = isAgentModeAll(mode, customs()) ? (name ?? mode) : "shell";
+  // A recorded title (e.g. a re-attached background session) wins over the
+  // derived mode/codename label.
+  const base = titleOverride ?? (isAgentModeAll(mode, customs()) ? (name ?? mode) : "shell");
   const title = cwd ? `${base}@${shortLabel(cwd)}` : base;
   const panel = getApi().addPanel({
     id: nextPanelId(),
     component: "terminal",
     title,
-    params: { mode, cwd, ...(name ? { name } : {}) },
+    params: {
+      mode,
+      cwd,
+      ...(name ? { name } : {}),
+      ...(options?.sessionKey ? { sessionKey: options.sessionKey } : {}),
+    },
     ...(position ? { position } : {}),
   });
   panel.api.setActive();
@@ -123,27 +134,29 @@ export function cycleTab(direction: 1 | -1): boolean {
 }
 
 /**
- * True when the active panel is maximized (Ctrl+Shift+M). This is dockview's
- * per-panel maximize, which fills the terminal area with the panel's group —
- * the same visual as fullscreen, but tracked on the active panel so the
- * action follows the pane the user is looking at.
+ * True when `panel` (default: the active panel) is maximized. This is
+ * dockview's per-panel maximize, which fills the terminal area with the
+ * panel's group — the same visual as fullscreen, but tracked on the panel so
+ * the action follows the pane being acted on. Context menus pass the
+ * right-clicked panel explicitly: a right-click does not activate its group,
+ * so the active panel can be a different pane.
  */
-export function isPaneMaximized(): boolean {
-  return getApi().activePanel?.api.isMaximized() ?? false;
+export function isPaneMaximized(panel?: IDockviewPanel): boolean {
+  return (panel ?? getApi().activePanel)?.api.isMaximized() ?? false;
 }
 
 /**
- * Toggle maximize on the active pane (Ctrl+Shift+M): the pane's group fills
- * the whole terminal area; pressing again restores the layout. Returns true
- * when a panel was active.
+ * Toggle maximize on `panel` (default: the active pane, for Ctrl+Shift+M):
+ * the pane's group fills the whole terminal area; pressing again restores the
+ * layout. Returns true when a panel was available.
  */
-export function togglePaneMaximize(): boolean {
-  const panel = getApi().activePanel;
-  if (!panel) return false;
-  if (panel.api.isMaximized()) {
-    panel.api.exitMaximized();
+export function togglePaneMaximize(panel?: IDockviewPanel): boolean {
+  const target = panel ?? getApi().activePanel;
+  if (!target) return false;
+  if (target.api.isMaximized()) {
+    target.api.exitMaximized();
   } else {
-    panel.api.maximize();
+    target.api.maximize();
   }
   return true;
 }
@@ -171,6 +184,39 @@ export function toggleFullscreen(): boolean {
   } else {
     api.maximizeGroup(panel);
   }
+  return true;
+}
+
+/**
+ * Balance every split in the current workspace (Ctrl+Shift+L): keep the pane
+ * topology but divide each split evenly, so all panes stay visible and get the
+ * largest equal share of the available space. Returns true when there were
+ * panes to balance.
+ *
+ * The layout is applied through dockview's `fromJSON` with
+ * `reuseExistingPanels`, which rewrites the grid without recreating panels —
+ * terminals and their PTYs keep running. Any maximize/fullscreen state is
+ * cleared first, otherwise the balanced panes would stay hidden. The active
+ * pane is re-activated afterwards so keyboard focus does not jump.
+ */
+export function balanceWorkspace(): boolean {
+  const api = getApi();
+  if (api.panels.length === 0) return false;
+
+  // All panes must be visible for the result to be useful: leave pane zoom
+  // and group fullscreen before re-laying the grid.
+  if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+  const active = api.activePanel;
+  if (active?.api.isMaximized()) active.api.exitMaximized();
+
+  if (api.panels.length > 1) {
+    const balanced = balanceSerializedLayout(api.toJSON());
+    api.fromJSON(balanced, { reuseExistingPanels: true });
+  }
+
+  // Restoring the grid rebuilt groups around the reused panels; put focus
+  // back on the pane the user was looking at.
+  active?.api.setActive();
   return true;
 }
 
@@ -276,6 +322,7 @@ export function killParkedSession(sessionId: number): void {
     invoke("pty_kill", { sessionId }).catch(() => {});
     // Auto-created throwaway worktrees are torn down with the session.
     removeSessionWorktree(entry);
+    blocksFor(entry.terminal).dispose();
     entry.terminal.dispose();
   }
   const parked = parkedSessions.get(sessionId);

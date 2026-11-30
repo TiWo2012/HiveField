@@ -34,6 +34,24 @@ project (its saved layout is restored, new panes spawn there, and agent
 sessions get worktrees in that repo). To open a new window for a different
 project, press `Ctrl+Shift+N` or use **File → New Window**.
 
+### Experimental TUI
+
+```sh
+hivefield --tui
+```
+
+Starts a lightweight terminal-only UI in the current directory, for machines
+where the webview is unavailable or when you would rather stay in the shell.
+It runs real `$SHELL` PTYs in tabs and renders their ANSI output in place:
+`F1` help, `F2` new tab, `F3` close tab, `F4`/`F5` switch tabs, `F6`/`F7`
+scroll (or `Shift+PgUp`/`Shift+PgDn`), `F10` quit. Every other key, including
+`Ctrl+C`, arrows and `Alt` chords, goes straight to the active shell.
+
+The TUI is **experimental**: unlike the GUI it has no splits, agent
+worktrees, settings, workspace persistence or inline images, and its shells
+end when the TUI exits. `--tui` needs an interactive terminal; release builds
+on Windows hide the console, so run it from a terminal that allocates one.
+
 ---
 
 ## Installation
@@ -79,6 +97,16 @@ binaries are unsigned, so SmartScreen may ask for **More info → Run anyway**.
 
 See [docs/INSTALL.md](docs/INSTALL.md) for installer variables, launcher
 integration, update behavior, and checksum verification.
+
+### Try it without touching your own projects
+
+Every installer also seeds a throwaway demo project and a **hiveField Demo**
+launcher (Linux application menu, macOS Launchpad, Windows Start Menu). Opening
+it runs `hivefield --demo`: a few sample panes open in a disposable directory,
+with a compatibility report for your machine (shell, PTY, UTF-8, inline
+images, WebView, git). It is safe to edit or delete — the next demo launch
+recreates it. Set `HF_NO_DEMO=1` to skip it, or run `hivefield --demo`
+yourself at any time.
 
 ---
 
@@ -141,15 +169,28 @@ details, settings, and keybindings.
   worktree, so parallel agents never share a checkout. Raw terms and the
   Editor agent run in the launch directory; closing a tab force-deletes the
   worktree.
+- **Docker & SSH environments** — route sessions through **Settings →
+  Environments**: every Docker session gets its own ephemeral container with
+  the worktree mounted at `/workspace`, root inside, optional privileged /
+  host-network access and X11 forwarding; SSH profiles run sessions on a
+  remote host (with optional `ssh -X`). Assign environments per agent so each
+  worker gets its own machine-like sandbox.
 - **Tabs & splits** — dockview-powered pane layout. Drag tabs to split or
   regroup, vim-style `Ctrl+H/J/K/L` focus movement, `Ctrl+F` fullscreen,
-  `Ctrl+Shift+M` pane maximize, tab activity indicators, and renameable tabs.
+  `Ctrl+Shift+M` pane maximize, `Ctrl+Shift+L` balance panes, tab activity
+  indicators, and renameable tabs.
   `Ctrl+Shift+Z` reopens the last closed session in a fresh worktree.
 - **Ten workspaces** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — independent layouts per
   launch directory, with background sessions that keep running and a splash
   screen listing recent projects.
+- **Persistent sessions** — opt into tmux-backed sessions that survive closing
+  the window or a crash, and re-attach on the next launch (Settings →
+  Sessions). Sessions that outlive their saved layout can be recovered from
+  the palette.
 - **Broadcast input** (`Ctrl+Shift+B`) — mirror keystrokes and paste into every
   visible pane; background workspaces are excluded.
+- **Special-keys bar** (`Ctrl+Shift+K`) — clickable Esc/Tab/Ctrl/arrow/Home/End
+  keys above the status bar for keyboards that lack them.
 - **Search, copy & paste** — scrollback search (`Ctrl+Shift+F`) with
   case-sensitivity, whole-word and regular-expression toggles
   (`Alt+C` / `Alt+W` / `Alt+R`), copy
@@ -159,22 +200,33 @@ details, settings, and keybindings.
 - **Notifications** — desktop notifications and ntfy push when a background
   agent finishes, plus a synthesized terminal bell with optional desktop
   alerts.
-- **Appearance** — 11 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized, GitHub, Abyss), background opacity, font controls,
-  ligatures, cursor blink, and full Unicode support. Terminals also support
-  the **kitty graphics protocol**, so inline images from `icat`, `chafa` and
-  similar tools render in place.
+- **Appearance** — 19 themes (Catppuccin, Nord, Dracula, Monokai, One Dark,
+  Gruvbox, Solarized, GitHub, Tokyo Night, Rosé Pine, Kanagawa, Everforest,
+  Abyss, and a WCAG-readable High Contrast dark/light pair), background
+  opacity, font controls, ligatures, cursor blink, and full Unicode support.
+  Accessibility options include reduce motion, always-show focus indicators,
+  and reduce transparency. Terminals also support the **kitty graphics
+  protocol**, so inline images from `icat`, `chafa` and similar tools render
+  in place.
 - **Comforts** — prompt snippets, file/folder drag & drop with shell quoting,
   a fuzzy command palette, a keyboard-navigable context menu, completely
   rebindable shortcuts, and `hivefield --doctor` diagnostics.
 - **Multiple windows** — every window is independent, scoped to its own launch
   directory, with its own tabs, sessions, and saved layout.
-- **Agent control API** — a loopback-only HTTP API on `127.0.0.1` lets AI
-  coding agents create/split/close panes, type into sessions, read terminal
-  output, switch workspaces, toggle broadcast, change settings, and run
-  git/file operations. Bearer-token protected; see
-  [docs/API.md](docs/API.md) and the `hivefield-control`
+- **Agent control API + web console** — a loopback-only HTTP API on
+  `127.0.0.1` lets AI coding agents create/split/close panes, type into
+  sessions, read terminal output, switch workspaces, toggle broadcast, change
+  settings, and run git/file operations. The same server hosts a built-in
+  **browser console** (`http://127.0.0.1:4777/`, or **File → Web Dashboard**)
+  with one live view of every pane, terminal transcript, workspace, commit and
+  file — shared state with the desktop windows, no extra install. Bearer-token
+  protected; see [docs/API.md](docs/API.md) and the `hivefield-control`
   [agent skill](.opencode/skills/hivefield-control/SKILL.md).
+- **Plug-ins** — drop a folder with a `plugin.json` manifest and an ES-module
+  entry point into the app's `plugins/` directory to add command-palette
+  actions and react to session/workspace/settings events. Reload from the
+  palette; see [docs/PLUGINS.md](docs/PLUGINS.md) and the
+  [`hello` example](examples/plugins/hello).
 
 ---
 
@@ -217,6 +269,7 @@ and local release builds. Releases are cut by CI — see
 | [docs/INSTALL.md](docs/INSTALL.md) | Per-platform install, updating, launcher entries, checksums |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Frontend/backend layout, Rust modules, IPC command & event reference |
 | [docs/API.md](docs/API.md) | Local HTTP control API for AI agents and scripts |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Plug-in manifests, runtime API, events, and security model |
 | [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md) | Transparency wiring and per-platform status |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Requirements, dev setup, checks, release builds, contributing |
 | [docs/RELEASING.md](docs/RELEASING.md) | Version model, tags, changelog generation |

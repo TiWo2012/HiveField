@@ -1,0 +1,38 @@
+/* biome-ignore-all lint/complexity/noImportantStyles: accessibility overrides
+   must win over component-level transitions and focus-outline resets. */
+
+/* Keyboard focus stays visible everywhere; components may refine the look,
+   but the default ring guarantees a non-color-only focus cue. */
+:focus-visible {
+  outline: 2px solid var(--hf-accent);
+  outline-offset: 2px;
+}
+
+/* Accessibility: "Always show focus indicators" (Settings → Accessibility).
+   Pointer focus gets the same ring as keyboard focus. */
+:root[data-always-show-focus="true"] *:focus {
+  outline: 2px solid var(--hf-accent) !important;
+  outline-offset: 2px !important;
+}
+
+/* Accessibility: "Reduce motion" plus the OS-level preference. Durations are
+   collapsed (not removed) so animation-end handlers still fire. */
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

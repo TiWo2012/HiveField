@@ -90,6 +90,28 @@ pub(crate) struct ServerState {
     pub(crate) token_path: PathBuf,
 }
 
+// ---------------------------------------------------------------------------
+// Built-in web dashboard (served at `/`)
+// ---------------------------------------------------------------------------
+
+/// The single-page dashboard is embedded in the binary so an installed app
+/// always has a working browser view without extra files on disk.
+const DASHBOARD_HTML: &str = include_str!("../../web/index.html");
+const DASHBOARD_CSS: &str = include_str!("../../web/app.css");
+const DASHBOARD_JS: &str = include_str!("../../web/app.js");
+
+/// Public static assets. These contain no secrets (the dashboard asks for the
+/// API token and then calls the authenticated JSON endpoints), so they can be
+/// served without a bearer token — a browser cannot attach one when navigating.
+pub(crate) fn static_asset(path: &str) -> Option<(&'static str, &'static str)> {
+    match path {
+        "/" | "/index.html" => Some((DASHBOARD_HTML, "text/html; charset=utf-8")),
+        "/web/app.css" => Some((DASHBOARD_CSS, "text/css; charset=utf-8")),
+        "/web/app.js" => Some((DASHBOARD_JS, "text/javascript; charset=utf-8")),
+        _ => None,
+    }
+}
+
 /// `hivefield --api-info`: resolve the URL/token without booting Tauri.
 pub fn info_cli() -> Value {
     let config_dir = dirs::config_dir().map(|d| d.join(BUNDLE_IDENTIFIER));
@@ -135,6 +157,7 @@ pub fn info_cli() -> Value {
     json!({
         "enabled": enabled,
         "url": format!("http://127.0.0.1:{port}"),
+        "dashboard": format!("http://127.0.0.1:{port}/"),
         "port": port,
         "token": token,
         "tokenPath": token_path.map(|p| p.to_string_lossy().into_owned()),
@@ -207,12 +230,15 @@ pub(crate) fn handle_connection(state: &ServerState, mut stream: TcpStream) -> R
     let request = match read_request(&mut stream) {
         Ok(request) => request,
         Err(message) => {
-            write_json(&mut stream, 400, &json!({ "ok": false, "error": message }))?;
+            write_response(
+                &mut stream,
+                &HttpResponse::json(400, &json!({ "ok": false, "error": message })),
+            )?;
             return Ok(());
         }
     };
-    let (status, body) = dispatch(state, request);
-    write_json(&mut stream, status, &body)
+    let response = dispatch(state, request);
+    write_response(&mut stream, &response)
 }
 
 pub(crate) fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
@@ -326,8 +352,33 @@ pub(crate) fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub(crate) fn write_json(stream: &mut TcpStream, status: u16, body: &Value) -> Result<(), String> {
-    let reason = match status {
+/// One HTTP response: JSON API payloads and the embedded dashboard assets.
+pub(crate) struct HttpResponse {
+    pub(crate) status: u16,
+    pub(crate) content_type: &'static str,
+    pub(crate) body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub(crate) fn json(status: u16, body: &Value) -> Self {
+        Self {
+            status,
+            content_type: "application/json; charset=utf-8",
+            body: body.to_string().into_bytes(),
+        }
+    }
+
+    fn static_asset(status: u16, content_type: &'static str, body: &'static str) -> Self {
+        Self {
+            status,
+            content_type,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
         200 => "OK",
         201 => "Created",
         204 => "No Content",
@@ -339,19 +390,37 @@ pub(crate) fn write_json(stream: &mut TcpStream, status: u16, body: &Value) -> R
         409 => "Conflict",
         500 => "Internal Server Error",
         _ => "Error",
-    };
-    let text = body.to_string();
-    let response = format!(
-        "HTTP/1.1 {status} {reason}\r\n\
-         Content-Type: application/json; charset=utf-8\r\n\
+    }
+}
+
+pub(crate) fn write_response(
+    stream: &mut TcpStream,
+    response: &HttpResponse,
+) -> Result<(), String> {
+    let reason = reason_phrase(response.status);
+    // The dashboard is same-origin only: no inline script/style is needed, so
+    // a strict CSP costs nothing. `no-referrer` keeps a pasted token in a URL
+    // fragment (which is never sent to the server) out of outbound requests.
+    let head = format!(
+        "HTTP/1.1 {} {}\r\n\
+         Content-Type: {}\r\n\
          Content-Length: {}\r\n\
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Connection: close\r\n\r\n{text}",
-        text.len()
+         X-Frame-Options: DENY\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Content-Security-Policy: default-src 'none'; script-src 'self'; \
+         style-src 'self'; connect-src 'self'; img-src 'self' data:; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\
+         Connection: close\r\n\r\n",
+        response.status,
+        reason,
+        response.content_type,
+        response.body.len()
     );
     stream
-        .write_all(response.as_bytes())
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(&response.body))
         .map_err(|e| e.to_string())
 }
 
@@ -359,7 +428,7 @@ pub(crate) fn write_json(stream: &mut TcpStream, status: u16, body: &Value) -> R
 // Routing
 // ---------------------------------------------------------------------------
 
-pub(crate) fn dispatch(state: &ServerState, request: Request) -> (u16, Value) {
+pub(crate) fn dispatch(state: &ServerState, request: Request) -> HttpResponse {
     // DNS-rebinding guard: only answer requests addressed to loopback.
     if let Some(host) = request.headers.get("host") {
         let hostname = host.split(':').next().unwrap_or("").to_ascii_lowercase();
@@ -368,6 +437,21 @@ pub(crate) fn dispatch(state: &ServerState, request: Request) -> (u16, Value) {
                 403,
                 "the hiveField API only accepts loopback Host headers",
             ));
+        }
+    }
+
+    // The dashboard shell is public (it holds no data); every JSON endpoint
+    // that does remains token-protected below.
+    if request.method == "GET" {
+        if let Some((body, content_type)) = static_asset(&request.path) {
+            return HttpResponse::static_asset(200, content_type, body);
+        }
+        if request.path == "/favicon.ico" {
+            return HttpResponse {
+                status: 204,
+                content_type: "text/plain; charset=utf-8",
+                body: Vec::new(),
+            };
         }
     }
 
@@ -382,7 +466,7 @@ pub(crate) fn dispatch(state: &ServerState, request: Request) -> (u16, Value) {
     }
 
     match route(state, &request) {
-        Ok(value) => (200, json!({ "ok": true, "data": value })),
+        Ok(value) => HttpResponse::json(200, &json!({ "ok": true, "data": value })),
         Err(err) => error_response(err),
     }
 }
@@ -405,6 +489,6 @@ pub(crate) fn check_auth(state: &ServerState, request: &Request) -> Result<(), A
     }
 }
 
-pub(crate) fn error_response(err: ApiError) -> (u16, Value) {
-    (err.status, json!({ "ok": false, "error": err.message }))
+pub(crate) fn error_response(err: ApiError) -> HttpResponse {
+    HttpResponse::json(err.status, &json!({ "ok": false, "error": err.message }))
 }

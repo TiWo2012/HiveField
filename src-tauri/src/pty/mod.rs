@@ -87,6 +87,7 @@ mod log;
 mod output;
 mod session;
 mod spawn;
+pub mod tmux;
 
 #[cfg(test)]
 mod tests;

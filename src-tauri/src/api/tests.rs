@@ -42,3 +42,26 @@ fn tokens_are_32_hex_chars_and_unique() {
     assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(a, b);
 }
+
+#[test]
+fn dashboard_assets_are_embedded_and_public() {
+    let (html, content_type) = static_asset("/").expect("dashboard index must be served");
+    assert_eq!(content_type, "text/html; charset=utf-8");
+    assert!(html.contains("hiveField console"));
+    assert!(html.contains("/web/app.js"));
+    assert_eq!(
+        static_asset("/index.html").map(|asset| asset.1),
+        Some("text/html; charset=utf-8")
+    );
+
+    let (css, content_type) = static_asset("/web/app.css").expect("dashboard CSS must be served");
+    assert_eq!(content_type, "text/css; charset=utf-8");
+    assert!(css.contains(".terminal-output"));
+
+    let (js, content_type) = static_asset("/web/app.js").expect("dashboard JS must be served");
+    assert_eq!(content_type, "text/javascript; charset=utf-8");
+    assert!(js.contains("/v1/state"));
+
+    assert!(static_asset("/web/../secret").is_none());
+    assert!(static_asset("/v1/state").is_none());
+}

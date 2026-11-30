@@ -67,6 +67,9 @@ describe("remaining general controls", () => {
       "Push notifications (ntfy)",
       "Play sound",
       "Notify",
+      "Reduce motion",
+      "Always show focus indicators",
+      "Reduce transparency",
     ]) {
       toggles[label] = flip(label);
     }
@@ -83,6 +86,9 @@ describe("remaining general controls", () => {
     expect(s.ntfyEnabled).toBe(toggles["Push notifications (ntfy)"]);
     expect(s.terminalBellSound).toBe(toggles["Play sound"]);
     expect(s.terminalBellNotify).toBe(toggles.Notify);
+    expect(s.reduceMotion).toBe(toggles["Reduce motion"]);
+    expect(s.alwaysShowFocus).toBe(toggles["Always show focus indicators"]);
+    expect(s.reduceTransparency).toBe(toggles["Reduce transparency"]);
   });
 
   test("the notification test buttons report success", async () => {

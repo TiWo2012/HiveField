@@ -37,11 +37,15 @@ const calls = {
   movePaneFocus: [] as string[],
   toggleFullscreen: 0,
   togglePaneMaximize: 0,
+  balanceWorkspace: 0,
   reopenLastClosedSession: 0,
   switchToWorkspace: [] as number[],
   renamePanel: [] as string[],
   readText: 0,
   writeText: [] as string[],
+  toggleBlocks: 0,
+  blockJumps: [] as number[],
+  failureJumps: 0,
 };
 let moveResult = true;
 let paletteOpen = false;
@@ -71,6 +75,10 @@ mock.module("@tauri-apps/plugin-clipboard-manager", () => ({
 mock.module("../sessions", () => ({
   activeSessionEntry: () => entry,
   addPanelWithMode: (...args: unknown[]) => calls.addPanelWithMode.push(args),
+  balanceWorkspace: () => {
+    calls.balanceWorkspace++;
+    return true;
+  },
   cycleTab: (delta: number) => calls.cycleTab.push(delta),
   movePaneFocus: (direction: string) => {
     calls.movePaneFocus.push(direction);
@@ -85,6 +93,17 @@ mock.module("../sessions", () => ({
 }));
 mock.module("../broadcast", () => ({
   toggleBroadcast: () => calls.toggleBroadcast++,
+}));
+mock.module("../blocks-ui", () => ({
+  toggleBlocks: () => calls.toggleBlocks++,
+  jumpToAdjacentBlock: (direction: number) => {
+    calls.blockJumps.push(direction);
+    return true;
+  },
+  jumpToLastFailure: () => {
+    calls.failureJumps++;
+    return true;
+  },
 }));
 mock.module("../context-menu", () => ({
   isContextMenuOpen: () => contextMenuOpen,
@@ -152,11 +171,15 @@ beforeEach(async () => {
   calls.movePaneFocus = [];
   calls.toggleFullscreen = 0;
   calls.togglePaneMaximize = 0;
+  calls.balanceWorkspace = 0;
   calls.reopenLastClosedSession = 0;
   calls.switchToWorkspace = [];
   calls.renamePanel = [];
   calls.readText = 0;
   calls.writeText = [];
+  calls.toggleBlocks = 0;
+  calls.blockJumps = [];
+  calls.failureJumps = 0;
   moveResult = true;
   paletteOpen = false;
   searchOpen = false;
@@ -264,10 +287,31 @@ describe("capture-phase navigation", () => {
     expect(calls.toggleFullscreen).toBe(1);
   });
 
+  test("command-block shortcuts toggle, walk and jump to failure", () => {
+    const toggle = press("K", { ctrlKey: true, shiftKey: true });
+    expect(toggle.defaultPrevented).toBe(true);
+    expect(calls.toggleBlocks).toBe(1);
+
+    press("ArrowUp", { ctrlKey: true, shiftKey: true });
+    press("ArrowDown", { ctrlKey: true, shiftKey: true });
+    expect(calls.blockJumps).toEqual([-1, 1]);
+
+    const failure = press("J", { ctrlKey: true, shiftKey: true });
+    expect(failure.defaultPrevented).toBe(true);
+    expect(calls.failureJumps).toBe(1);
+  });
+
   test("Ctrl+Shift+M toggles maximize on the active pane", () => {
     const event = press("M", { ctrlKey: true, shiftKey: true });
     expect(event.defaultPrevented).toBe(true);
     expect(calls.togglePaneMaximize).toBe(1);
+  });
+
+  test("Ctrl+Shift+L balances the panes", () => {
+    const event = press("L", { ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(event.cancelBubble).toBe(true);
+    expect(calls.balanceWorkspace).toBe(1);
   });
 
   test("focus keys only intercept when an adjacent pane exists", () => {

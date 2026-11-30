@@ -6,12 +6,15 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { IDockviewPanel } from "dockview";
+import { blocksFor, lastFailure } from "./blocks";
+import { jumpToAdjacentBlock, jumpToLastFailure, openBlocks } from "./blocks-ui";
 import { copyText, readClipboardText } from "./clipboard";
 import { type ContextMenuItem, showContextMenu } from "./context-menu";
 import { sessionModes } from "./modes";
 import { openSearch } from "./search";
 import {
   addPanelWithMode,
+  balanceWorkspace,
   isFullscreen,
   isPaneMaximized,
   toggleFullscreen,
@@ -156,16 +159,47 @@ function buildPaneContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
       run: () => openSearch(),
     },
     {
-      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      label: "Command blocks…",
+      icon: "▤",
+      shortcut: getSettings().keybinds.toggleBlocks,
+      run: () => openBlocks(),
+    },
+    {
+      label: "Previous command block",
+      icon: "↑",
+      shortcut: getSettings().keybinds.prevBlock,
+      run: () => jumpToAdjacentBlock(-1),
+    },
+    {
+      label: "Next command block",
+      icon: "↓",
+      shortcut: getSettings().keybinds.nextBlock,
+      run: () => jumpToAdjacentBlock(1),
+    },
+    {
+      label: "Jump to last failure",
+      icon: "⚠",
+      shortcut: getSettings().keybinds.jumpToFailure,
+      disabled: !entry || !lastFailure(blocksFor(entry.terminal).blocks),
+      run: () => jumpToLastFailure(),
+    },
+    {
+      label: isPaneMaximized(panel) ? "Restore pane size" : "Maximize pane",
       icon: "⛶",
       shortcut: getSettings().keybinds.maximizePane,
-      run: () => togglePaneMaximize(),
+      run: () => togglePaneMaximize(panel),
     },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",
       icon: "⛶",
       shortcut: getSettings().keybinds.fullscreen,
       run: () => toggleFullscreen(),
+    },
+    {
+      label: "Balance panes",
+      icon: "▚",
+      shortcut: getSettings().keybinds.balancePanes,
+      run: () => balanceWorkspace(),
     },
     {
       label: "Rename tab",
@@ -190,16 +224,22 @@ function buildTabContextMenu(panel: IDockviewPanel): ContextMenuItem[] {
     { label: "New split", icon: "▣", submenu: newSplitMenuItems(panel) },
     { separator: true },
     {
-      label: isPaneMaximized() ? "Restore pane size" : "Maximize pane",
+      label: isPaneMaximized(panel) ? "Restore pane size" : "Maximize pane",
       icon: "⛶",
       shortcut: getSettings().keybinds.maximizePane,
-      run: () => togglePaneMaximize(),
+      run: () => togglePaneMaximize(panel),
     },
     {
       label: isFullscreen() ? "Exit fullscreen" : "Fullscreen",
       icon: "⛶",
       shortcut: getSettings().keybinds.fullscreen,
       run: () => toggleFullscreen(),
+    },
+    {
+      label: "Balance panes",
+      icon: "▚",
+      shortcut: getSettings().keybinds.balancePanes,
+      run: () => balanceWorkspace(),
     },
     {
       label: "Rename tab",

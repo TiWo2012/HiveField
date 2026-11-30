@@ -168,6 +168,10 @@ mock.module("../palette", () => ({
   },
 }));
 mock.module("../palette-items", () => ({ buildPaletteItems: () => [] }));
+mock.module("../blocks-ui", () => ({
+  initBlocksUi: () => {},
+  refreshBlocks: () => {},
+}));
 let searchOpen = false;
 mock.module("../search", () => ({
   initSearch: () => {
@@ -198,6 +202,7 @@ mock.module("../settings", () => ({
     fontFamily: "Maple Mono",
     keybinds: {},
   }),
+  updateSettings: async () => {},
   subscribe: () => () => {},
 }));
 mock.module("../sidebar", () => ({
@@ -221,6 +226,10 @@ mock.module("../splash", () => ({
       },
     };
   },
+}));
+mock.module("../special-keys", () => ({
+  initSpecialKeys: () => {},
+  applySpecialKeysSetting: () => {},
 }));
 mock.module("../status-bar", () => ({
   initStatusBar: () => {

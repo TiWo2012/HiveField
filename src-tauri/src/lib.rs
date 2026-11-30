@@ -1,14 +1,18 @@
 mod api;
 mod commands;
+mod demo;
 mod diagnostics;
+mod environment;
 mod fonts;
 mod git;
 mod logging;
 mod net;
 mod notifications;
+mod plugins;
 mod pty;
 mod settings;
 mod state;
+mod tui;
 mod updater;
 mod windows;
 mod workspace;
@@ -19,6 +23,12 @@ pub fn api_info_cli() -> serde_json::Value {
     api::info_cli()
 }
 pub use commands::system::{diagnostics_cli, install_panic_hook};
+pub use demo::{prepare_cli as prepare_demo_cli, prepare_launch as prepare_demo_launch};
+
+/// Launch the experimental terminal UI (`hivefield --tui`).
+pub fn run_tui() -> Result<(), String> {
+    tui::run()
+}
 pub use state::{PtyState, Unpoisoned};
 
 use std::path::PathBuf;
@@ -84,6 +94,9 @@ pub fn run() {
             commands::pty::pty_kill,
             commands::pty::pty_ack,
             commands::pty::editor_command,
+            commands::pty::tmux_status,
+            commands::pty::tmux_sessions,
+            commands::pty::tmux_kill,
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::projects::workspace_cwd,
@@ -114,13 +127,18 @@ pub fn run() {
             commands::files::file_read,
             commands::files::file_write,
             commands::system::open_url,
+            plugins::plugins_list,
+            plugins::plugins_dir,
+            plugins::plugin_read,
             fonts::list_system_fonts,
             notifications::notify_desktop,
             notifications::ntfy_send,
             updater::install::updater_check,
             updater::install::updater_install,
             commands::system::diagnostics,
-            api::api_respond
+            demo::demo_report,
+            api::api_respond,
+            api::web_dashboard_url
         ])
         // A minimal File menu exposing "Open Directory…" and "New Window"
         // (plus the standard app menu on macOS). The menu items ask the
@@ -135,11 +153,15 @@ pub fn run() {
             let new_window = tauri::menu::MenuItemBuilder::with_id("new_window", "New Window")
                 .accelerator("CmdOrCtrl+Shift+N")
                 .build(app)?;
+            let web_dashboard =
+                tauri::menu::MenuItemBuilder::with_id("web_dashboard", "Web Dashboard")
+                    .build(app)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let file = SubmenuBuilder::new(app, "File")
                 .item(&open_directory)
                 .item(&separator)
                 .item(&new_window)
+                .item(&web_dashboard)
                 .build()?;
             #[cfg(target_os = "macos")]
             let menu = {
@@ -158,6 +180,18 @@ pub fn run() {
                 let _ = app.emit("menu://open-directory", ());
             } else if event.id() == "new_window" {
                 let _ = app.emit("menu://new-window", ());
+            } else if event.id() == "web_dashboard" {
+                // Open the built-in browser console in the user's browser. The
+                // URL carries the API token in its fragment, so the page can
+                // authenticate without a copy/paste step.
+                match api::dashboard_url(app) {
+                    Ok(url) => {
+                        if let Err(e) = commands::system::open_url(url) {
+                            log::warn!("failed to open the web dashboard: {e}");
+                        }
+                    }
+                    Err(e) => log::warn!("web dashboard unavailable: {e}"),
+                }
             }
         })
         // When a window closes, tear down the sessions it spawned (the shells

@@ -14,6 +14,7 @@ const calls = {
   cycleTab: [] as number[],
   maximize: 0,
   fullscreen: 0,
+  balance: 0,
   closePanel: 0,
   setActive: 0,
   focus: 0,
@@ -31,6 +32,7 @@ const calls = {
   openDirectory: 0,
   openSearch: 0,
   newWindow: 0,
+  webDashboard: 0,
 };
 
 let broadcasting = false;
@@ -63,8 +65,16 @@ mock.module("@tauri-apps/api/core", () => ({
   },
 }));
 mock.module("../agents", () => ({
+  RAW_MODE: "raw",
   isKnownModeAll: () => true,
   modeIconAll: () => "✦",
+  modeLabelAll: () => "Agent",
+}));
+mock.module("../persistent", () => ({
+  detachedSessions: (sessions: Array<{ attached: boolean }>) => sessions.filter((s) => !s.attached),
+  killPersistentSession: async () => {},
+  listPersistentSessions: async () => [],
+  reattachPersistentSession: () => {},
 }));
 mock.module("../broadcast", () => ({
   isBroadcasting: () => broadcasting,
@@ -101,10 +111,19 @@ mock.module("../search", () => ({
     calls.openSearch++;
   },
 }));
+mock.module("../blocks-ui", () => ({
+  toggleBlocks: () => {},
+  jumpToAdjacentBlock: () => false,
+  jumpToLastFailure: () => false,
+}));
 mock.module("../sessions", () => ({
   activeSessionEntry: () => activeEntry,
   addPanelWithMode: (mode: string, position?: unknown) => {
     calls.addPanel.push([mode, position]);
+  },
+  balanceWorkspace: () => {
+    calls.balance++;
+    return true;
   },
   cycleTab: (direction: number) => {
     calls.cycleTab.push(direction);
@@ -133,6 +152,7 @@ mock.module("../sessions", () => ({
   },
 }));
 mock.module("../settings", () => ({
+  subscribe: () => () => {},
   getSettings: () => ({
     keybinds: {
       newTab: "Ctrl+T",
@@ -147,6 +167,7 @@ mock.module("../settings", () => ({
       previousTab: "Ctrl+Shift+Tab",
       renameTab: "F2",
       maximizePane: "Ctrl+Shift+M",
+      balancePanes: "Ctrl+Shift+L",
       fullscreen: "Ctrl+F",
       closePanel: "Ctrl+W",
       broadcastToggle: "Ctrl+Shift+B",
@@ -156,6 +177,7 @@ mock.module("../settings", () => ({
     },
     promptSnippets: [{ name: "Prompt", content: "hello" }],
   }),
+  updateSettings: async () => {},
 }));
 mock.module("../settings-ui", () => ({
   openSettings: (tab: string) => calls.openSettings.push(tab),
@@ -178,6 +200,7 @@ mock.module("../snippets", () => ({
 mock.module("../state", () => ({
   getApi: () => api,
   isPanelActive: () => true,
+  panelStatus: new Map(),
   panelToSession,
   sessions,
 }));
@@ -191,8 +214,14 @@ mock.module("../windows", () => ({
     calls.newWindow++;
   },
 }));
+mock.module("../web-dashboard", () => ({
+  openWebDashboard: async () => {
+    calls.webDashboard++;
+  },
+}));
 mock.module("../workspace", () => ({
   getCurrentSlot: () => 1,
+  getWorkspaceCwd: () => "/home/me/project",
   getWorkspaceSlots: () => [
     { slot: 1, name: "docs", hasLayout: true },
     { slot: 2, hasLayout: false },
@@ -262,6 +291,7 @@ describe("action items", () => {
     find(items, "Find in terminal").run();
     find(items, "Open directory…").run();
     find(items, "New window").run();
+    find(items, "Open web dashboard").run();
     find(items, "Focus pane left").run();
     find(items, "Focus pane right").run();
     find(items, "Focus pane up").run();
@@ -271,6 +301,7 @@ describe("action items", () => {
     find(items, "Rename active tab").run();
     find(items, "Maximize active pane").run();
     find(items, "Fullscreen active pane").run();
+    find(items, "Balance panes").run();
     find(items, "Close active panel").run();
     find(items, "Broadcast input to all panes").run();
     find(items, "Reopen last closed session").run();
@@ -291,11 +322,13 @@ describe("action items", () => {
     expect(calls.openDirectory).toBe(1);
     expect(calls.openSearch).toBe(1);
     expect(calls.newWindow).toBe(1);
+    expect(calls.webDashboard).toBe(1);
     expect(calls.movePaneFocus).toEqual(["left", "right", "up", "down"]);
     expect(calls.cycleTab).toEqual([1, -1]);
     expect(calls.renamePanel).toBe(1);
     expect(calls.maximize).toBe(1);
     expect(calls.fullscreen).toBe(1);
+    expect(calls.balance).toBe(1);
     expect(calls.closePanel).toBe(2);
     expect(calls.broadcast).toBe(1);
     expect(calls.reopen).toBe(1);

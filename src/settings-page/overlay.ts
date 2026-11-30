@@ -9,19 +9,27 @@ import {
   getOverlayEl,
   getPreviewEl,
   getRenderAgentsSection,
+  getRenderEnvironmentsSection,
   getRenderKeybindRows,
   getRenderProfilesTab,
   setActivateTab,
   setOverlayEl,
 } from "./context";
 import { el } from "./dom";
+import { buildEnvironmentsTab } from "./environments";
 import { buildGeneralTab } from "./general";
 import { buildKeybindsTab } from "./keybinds";
 import { buildProfilesTab } from "./profiles";
 import { buildSnippetsTab } from "./snippets";
 import { buildUpdatesTab } from "./updates";
 
-export type SettingsTabId = "general" | "profiles" | "updates" | "snippets" | "keybinds";
+export type SettingsTabId =
+  | "general"
+  | "profiles"
+  | "environments"
+  | "updates"
+  | "snippets"
+  | "keybinds";
 
 export function openSettings(tab?: SettingsTabId): void {
   if (!getOverlayEl()) {
@@ -35,6 +43,7 @@ export function openSettings(tab?: SettingsTabId): void {
       getRenderKeybindRows()?.();
       getRenderAgentsSection()?.();
       getRenderProfilesTab()?.();
+      getRenderEnvironmentsSection()?.();
     });
     document.addEventListener("keydown", onKeydown);
   }
@@ -89,7 +98,7 @@ function buildOverlay(): HTMLElement {
   header.append(title, closeBtn);
   modal.appendChild(header);
 
-  // Tab bar: General | Updates | Snippets | Keybinds.
+  // Tab bar: General | Environments | Updates | Snippets | Keybinds.
   const body = el("div", "settings-body");
   const tabbar = el("div", "settings-tabs");
   const tabButtons: HTMLButtonElement[] = [];
@@ -117,6 +126,7 @@ function buildOverlay(): HTMLElement {
   modal.appendChild(tabbar);
   addTab("general", "General", buildGeneralTab());
   addTab("profiles", "Profiles", buildProfilesTab());
+  addTab("environments", "Environments", buildEnvironmentsTab());
   addTab("updates", "Updates", buildUpdatesTab());
   addTab("snippets", "Snippets", buildSnippetsTab());
   addTab("keybinds", "Keybinds", buildKeybindsTab());

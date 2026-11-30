@@ -10,6 +10,7 @@
 export {
   activeSessionEntry,
   addPanelWithMode,
+  balanceWorkspace,
   cycleTab,
   isFullscreen,
   isPaneMaximized,

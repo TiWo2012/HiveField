@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { isAgentModeAll } from "../agents";
+import type { EnvironmentKind } from "../environments";
 import { agentUsesWorktree, customs, type Mode } from "../modes";
 import { getSettings } from "../settings";
 import { getWorkspaceCwd } from "../workspace";
@@ -83,7 +84,11 @@ export async function resolveWorktree(
   mode: Mode,
   cwd: string | undefined,
   name: string | undefined,
+  environmentKind?: EnvironmentKind,
 ): Promise<{ cwd?: string; name?: string; created: boolean; repo?: string }> {
+  // A remote SSH session cannot mount a local throwaway checkout, so run in
+  // the host's configured remote directory instead of creating one here.
+  if (environmentKind === "ssh") return { cwd: undefined, created: false };
   if (!isAgentModeAll(mode, customs())) return { cwd, created: false };
   // Agents that opt out of worktrees (the Editor) run in the launch dir:
   // an editor edits real files, and a throwaway checkout would swallow them.
