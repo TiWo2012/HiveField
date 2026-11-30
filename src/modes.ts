@@ -8,7 +8,21 @@
  * stays a pure registry — importing settings from it would create a cycle).
  */
 
-import { AGENTS, allAgents, type CustomAgentDef, isKnownModeAll, RAW_MODE } from "./agents";
+import {
+  type AgentProfile,
+  resolveAgentCommand,
+  resolveAgentWorktree,
+  resolveStartupPrompt,
+} from "./agent-profiles";
+import {
+  AGENTS,
+  agentUsesWorktreeAll,
+  allAgents,
+  type CustomAgentDef,
+  isKnownModeAll,
+  modeCommandAll,
+  RAW_MODE,
+} from "./agents";
 import { getSettings, subscribe } from "./settings";
 
 /** What a session auto-runs: a coding agent, or a plain shell (`"raw"`). */
@@ -38,6 +52,32 @@ export function defaultMode(): Mode | undefined {
 /** The user-defined agents currently configured (shortcut for call sites). */
 export function customs(): readonly CustomAgentDef[] {
   return getSettings().customAgents;
+}
+
+/** The configured profile override for a mode, if any. */
+export function profileFor(mode: Mode): AgentProfile | undefined {
+  return getSettings().agentProfiles[mode];
+}
+
+/**
+ * The command a mode should auto-run, with the user's per-agent profile
+ * applied on top of the registry (`command` replaces, `extraArgs` appends).
+ */
+export function modeCommand(mode: Mode): string | undefined {
+  return resolveAgentCommand(modeCommandAll(mode, customs()), profileFor(mode));
+}
+
+/**
+ * Whether a fresh session gets an isolated worktree, honoring the agent
+ * profile's explicit override before the registry default.
+ */
+export function agentUsesWorktree(mode: Mode): boolean {
+  return resolveAgentWorktree(agentUsesWorktreeAll(mode, customs()), profileFor(mode));
+}
+
+/** The startup prompt a profile auto-sends once the agent has booted. */
+export function startupPrompt(mode: Mode): string | undefined {
+  return resolveStartupPrompt(profileFor(mode));
 }
 
 type SessionModeEntry = { mode: Mode; label: string; icon: string };

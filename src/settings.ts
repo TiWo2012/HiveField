@@ -7,6 +7,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { type AgentProfile, normalizeAgentProfiles } from "./agent-profiles";
 import { AGENT_MODES, AGENTS, type CustomAgentDef, RAW_MODE } from "./agents";
 import { DEFAULT_KEYBINDS, KEYBIND_ACTIONS, type KeybindAction, parseKeybind } from "./keybinds";
 import { DEFAULT_THEME_ID, getTheme } from "./themes";
@@ -19,6 +20,29 @@ export type UnicodeVersion = "6" | "11";
 export interface PromptSnippet {
   name: string;
   content: string;
+}
+
+/**
+ * Settings captured by an application profile. Everything except the profile
+ * list itself and the schema stamp can be bundled, so a profile can switch
+ * theme, agent roster, agent profiles, keybinds, notifications, etc. in one
+ * action.
+ */
+export type AppProfileSettings = Partial<
+  Omit<AppSettings, "schemaVersion" | "appProfiles" | "activeProfile">
+>;
+
+/**
+ * A named bundle of settings (Settings → Profiles). Applying one patches the
+ * current settings with the bundle; the rest are left untouched.
+ */
+export interface AppProfile {
+  /** Stable id, minted from the name. */
+  id: string;
+  /** Human-readable profile name. */
+  name: string;
+  /** Settings to apply. */
+  settings: AppProfileSettings;
 }
 
 /**
@@ -133,6 +157,19 @@ export interface AppSettings {
    */
   customAgents: CustomAgentDef[];
   /**
+   * Per-agent overrides keyed by mode id: command line, extra arguments,
+   * worktree policy, and a startup prompt. The registry stays the default;
+   * a profile only changes what it names.
+   */
+  agentProfiles: Record<string, AgentProfile>;
+  /**
+   * Named bundles of settings that can be applied in one click
+   * (Settings → Profiles), e.g. "review", "docs", "prototype".
+   */
+  appProfiles: AppProfile[];
+  /** Id of the last applied app profile, or "" for none. */
+  activeProfile: string;
+  /**
    * Keyboard shortcuts, keyed by action id (see keybinds.ts). An empty string
    * means the action is unbound. Missing/invalid entries fall back to the
    * action's default.
@@ -179,6 +216,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // existing behavior is preserved until the user picks something else.
   defaultMode: AGENTS[0].id,
   customAgents: [],
+  agentProfiles: {},
+  appProfiles: [],
+  activeProfile: "",
   keybinds: { ...DEFAULT_KEYBINDS },
   promptSnippets: DEFAULT_PROMPT_SNIPPETS,
   apiEnabled: true,
@@ -326,6 +366,43 @@ function normalize(value: unknown): AppSettings {
   // The "all agents" fallback for older settings files must include custom
   // agents, otherwise they would be hidden until the user re-checks them.
   const allDefaultVisible = [...DEFAULT_SETTINGS.visibleAgents, ...customAgents.map((a) => a.id)];
+  // Profiles apply to built-in and custom agents alike. Raw/todotxt are not
+  // command-running agents, so they are not profile targets.
+  const profileIds = new Set<string>([
+    ...AGENT_MODES.filter((id) => id !== "todotxt"),
+    ...customAgents.map((a) => a.id),
+  ]);
+  const agentProfiles = normalizeAgentProfiles(v.agentProfiles, profileIds);
+  /**
+   * App profiles bundle a subset of settings. Only entries with an id and a
+   * name survive; the nested bundle must not contain profile/schema metadata
+   * (that would recurse or let a profile rewrite the profile list).
+   */
+  const pickAppProfiles = (value: unknown): AppProfile[] => {
+    if (!Array.isArray(value)) return [];
+    const out: AppProfile[] = [];
+    const taken = new Set<string>();
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const o = item as Record<string, unknown>;
+      const id = typeof o.id === "string" ? o.id.trim() : "";
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      if (!id || !name || taken.has(id)) continue;
+      taken.add(id);
+      const rawSettings =
+        o.settings && typeof o.settings === "object" && !Array.isArray(o.settings)
+          ? (o.settings as Record<string, unknown>)
+          : {};
+      const { schemaVersion: _v, appProfiles: _p, activeProfile: _a, ...settings } = rawSettings;
+      out.push({ id, name, settings: settings as AppProfileSettings });
+    }
+    return out;
+  };
+  const appProfiles = pickAppProfiles(v.appProfiles);
+  const activeProfile =
+    typeof v.activeProfile === "string" && appProfiles.some((p) => p.id === v.activeProfile)
+      ? (v.activeProfile as string)
+      : "";
   // The default session mode must be a known mode id (built-in or custom
   // agent, or the raw shell) or the empty string ("nothing"). A stale id
   // whose agent was removed falls back to the first built-in agent.
@@ -390,6 +467,9 @@ function normalize(value: unknown): AppSettings {
     visibleAgents: pickAgents("visibleAgents", allDefaultVisible, customAgents),
     defaultMode,
     customAgents,
+    agentProfiles,
+    appProfiles,
+    activeProfile,
     keybinds: pickKeybinds(v.keybinds),
     promptSnippets: pickSnippets("promptSnippets", DEFAULT_SETTINGS.promptSnippets),
     apiEnabled: pickBool("apiEnabled", DEFAULT_SETTINGS.apiEnabled),
@@ -458,4 +538,66 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
 
 export function resetSettings(): Promise<AppSettings> {
   return updateSettings({ ...DEFAULT_SETTINGS });
+}
+
+/* ---------------------------------------------------------------------------
+ * Application profiles (named settings bundles).
+ * ------------------------------------------------------------------------- */
+
+/** Mint a stable id for a new app profile from its name. */
+export function makeAppProfileId(name: string, existing: readonly AppProfile[]): string {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "profile";
+  const taken = new Set(existing.map((p) => p.id));
+  let id = slug;
+  let n = 2;
+  while (taken.has(id)) id = `${slug}-${n++}`;
+  return id;
+}
+
+/** The current settings as a profile bundle (metadata stripped). */
+export function snapshotAppProfileSettings(): AppProfileSettings {
+  const { schemaVersion: _v, appProfiles: _p, activeProfile: _a, ...rest } = current;
+  return rest;
+}
+
+/**
+ * Save the current settings as a named app profile. Saving an existing name
+ * updates that profile in place; otherwise a new profile is appended.
+ */
+export async function saveAppProfile(name: string): Promise<AppProfile | undefined> {
+  const trimmed = name.trim();
+  if (!trimmed) return undefined;
+  const existing = current.appProfiles;
+  const byName = existing.find((p) => p.name.toLowerCase() === trimmed.toLowerCase());
+  const profile: AppProfile = byName
+    ? { ...byName, name: trimmed, settings: snapshotAppProfileSettings() }
+    : {
+        id: makeAppProfileId(trimmed, existing),
+        name: trimmed,
+        settings: snapshotAppProfileSettings(),
+      };
+  const appProfiles = byName
+    ? existing.map((p) => (p.id === byName.id ? profile : p))
+    : [...existing, profile];
+  await updateSettings({ appProfiles, activeProfile: profile.id });
+  return profile;
+}
+
+/** Apply an app profile: patch settings with its bundle and mark it active. */
+export async function applyAppProfile(id: string): Promise<AppSettings> {
+  const profile = current.appProfiles.find((p) => p.id === id);
+  if (!profile) return current;
+  return updateSettings({ ...profile.settings, activeProfile: profile.id });
+}
+
+/** Delete an app profile (its settings stay as they currently are). */
+export async function deleteAppProfile(id: string): Promise<AppSettings> {
+  return updateSettings({
+    appProfiles: current.appProfiles.filter((p) => p.id !== id),
+    activeProfile: current.activeProfile === id ? "" : current.activeProfile,
+  });
 }

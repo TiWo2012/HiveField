@@ -13,6 +13,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AddPanelPositionOptions, GroupNavigationDirection, IDockviewPanel } from "dockview";
+import { awarenessEntries, awarenessFor } from "./agent-awareness";
 import { isKnownModeAll, RAW_MODE } from "./agents";
 import { isBroadcasting, toggleBroadcast } from "./broadcast";
 import { customs, defaultMode, type Mode } from "./modes";
@@ -21,7 +22,9 @@ import { addPanelWithMode, cycleTab, killParkedSession, movePaneFocus } from "./
 import { type AppSettings, getSettings, resetSettings, updateSettings } from "./settings";
 import { switchToWorkspace } from "./sidebar";
 import { getApi, panelStatus, panelToSession, parkedSessions, sessions } from "./state";
+import { dispatchTasksFromFile, taskAssignments } from "./task-dispatch";
 import { panelModeLabel, setPanelTitle } from "./titles";
+import { parseTasks } from "./todotxt-core";
 import { getCurrentSlot, getWorkspaceCwd, getWorkspaceSlots, renameWorkspace } from "./workspace";
 
 interface ApiRequest {
@@ -41,6 +44,9 @@ interface PaneInfo {
   width: number;
   height: number;
   parked: boolean;
+  /** Best-effort activity read from the session's output. */
+  agentState: string;
+  agentReason: string | null;
 }
 
 function panelById(panelId: unknown): IDockviewPanel {
@@ -55,6 +61,7 @@ function paneInfo(panel: IDockviewPanel): PaneInfo {
   const sessionId = panelToSession.get(panel.id);
   const entry = sessionId === undefined ? undefined : sessions.get(sessionId);
   const st = panelStatus.get(panel.id);
+  const aw = awarenessFor(panel.id);
   return {
     id: panel.id,
     title: st?.baseTitle ?? panel.title ?? "",
@@ -66,6 +73,8 @@ function paneInfo(panel: IDockviewPanel): PaneInfo {
     width: Math.round(panel.api.width ?? 0),
     height: Math.round(panel.api.height ?? 0),
     parked: sessionId !== undefined && parkedSessions.has(sessionId),
+    agentState: aw?.activity ?? "unknown",
+    agentReason: aw?.reason ?? null,
   };
 }
 
@@ -201,6 +210,10 @@ const handlers: Record<string, Handler> = {
       "session.create",
       "session.list",
       "session.close",
+      "agent.list",
+      "agent.get",
+      "tasks.list",
+      "tasks.dispatch",
       "workspace.list",
       "workspace.switch",
       "workspace.rename",
@@ -275,6 +288,89 @@ const handlers: Record<string, Handler> = {
     const id = Number(p.sessionId ?? p.id);
     if (!Number.isFinite(id)) throw new Error("sessionId must be a number");
     return closeSession(id);
+  },
+  "agent.list": () => {
+    const panes = (getApi()?.panels ?? []).map((panel) => {
+      const info = paneInfo(panel);
+      return {
+        panelId: info.id,
+        title: info.title,
+        mode: info.mode,
+        sessionId: info.sessionId,
+        state: info.agentState,
+        reason: info.agentReason,
+      };
+    });
+    const parked = awarenessEntries()
+      .filter(([key]) => key.startsWith("parked:"))
+      .map(([key, aw]) => ({
+        key,
+        sessionId: Number(key.slice("parked:".length)) || null,
+        state: aw.activity,
+        reason: aw.reason,
+        mode: aw.mode ?? null,
+      }));
+    return { panes, parked };
+  },
+  "agent.get": (p) => {
+    const panel = p.panelId ? panelById(p.panelId) : getApi()?.activePanel;
+    if (!panel) throw new Error("no active pane");
+    const info = paneInfo(panel);
+    return {
+      panelId: info.id,
+      title: info.title,
+      mode: info.mode,
+      state: info.agentState,
+      reason: info.agentReason,
+    };
+  },
+  "tasks.list": async (p) => {
+    const cwd = typeof p.cwd === "string" && p.cwd ? p.cwd : getWorkspaceCwd();
+    if (!cwd) throw new Error("no workspace directory");
+    let raw = "";
+    try {
+      raw = await invoke<string>("file_read", { path: `${cwd}/todo.txt` });
+    } catch {
+      // No todo.txt yet: an empty list is the correct answer.
+    }
+    const assignments = taskAssignments();
+    return {
+      cwd,
+      tasks: parseTasks(raw).map((t) => {
+        const key = (t.text || t.raw).trim().replace(/\s+/g, " ");
+        const assignment = assignments.find((a) => a.key === key);
+        const aw = assignment ? awarenessFor(assignment.panelId) : undefined;
+        return {
+          text: t.text,
+          raw: t.raw,
+          done: t.done,
+          priority: t.priority,
+          created: t.created,
+          completed: t.completed,
+          assignment: assignment
+            ? {
+                ...assignment,
+                state: aw?.activity ?? "unknown",
+                reason: aw?.reason ?? null,
+              }
+            : null,
+        };
+      }),
+    };
+  },
+  "tasks.dispatch": async (p) => {
+    const cwd = typeof p.cwd === "string" && p.cwd ? p.cwd : getWorkspaceCwd();
+    if (!cwd) throw new Error("no workspace directory");
+    const mode = resolveMode(p.mode);
+    if (mode === RAW_MODE) throw new Error("the raw shell cannot receive a task");
+    const texts = Array.isArray(p.texts)
+      ? p.texts.filter((t): t is string => typeof t === "string")
+      : undefined;
+    const assignments = await dispatchTasksFromFile(cwd, mode, {
+      includeAssigned: p.includeAssigned === true,
+      texts,
+    });
+    return { cwd, mode, dispatched: assignments };
   },
   "workspace.list": () => ({ slot: getCurrentSlot(), slots: getWorkspaceSlots() }),
   "workspace.switch": (p) => {

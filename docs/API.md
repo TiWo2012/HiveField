@@ -114,6 +114,26 @@ default is the focused window, then `main`.
 | GET | `/v1/sessions/:id/output` | `?offset=&limit=&stripAnsi=1` | Incremental output transcript |
 | POST | `/v1/sessions/:id/wait` | `{pattern?,offset?,timeoutMs?,idleMs?,stripAnsi?}` | Long-poll for output |
 
+### Agent awareness and task dispatch
+
+| Method | Path | Body / query | Description |
+|---|---|---|---|
+| GET | `/v1/agents` | | Per-pane activity: `{panes:[{panelId,mode,state,reason}], parked:[…]}` |
+| GET | `/v1/agents/:panelId` | | Activity for one pane (defaults to the active pane) |
+| GET | `/v1/tasks` | `?cwd=` | Parse `todo.txt` (default: the window's project) with dispatch assignments |
+| POST | `/v1/tasks/dispatch` | `{mode,cwd?,texts?,includeAssigned?}` | Send each open task to its own independent agent session |
+
+`state` is a best-effort read of the session's output: `starting`, `working`,
+`waiting` (a prompt/question settled and the agent needs input), `idle`, or
+`exited`. It is heuristic — treat `waiting` as a hint, not a guarantee. A
+`wait` call (`pattern`/`idleMs`) remains the precise synchronization tool.
+
+`POST /v1/tasks/dispatch` creates one pane per task (normal worktree rules and
+per-agent profiles apply), waits for the agent to boot, types the task text,
+and returns the assignments. Tasks already dispatched are skipped unless
+`includeAssigned` is true. Dispatching does not tick tasks off; the agent
+writes `todo.txt` when it is done.
+
 **Reading output.** The backend keeps a 2 MB rolling transcript per session.
 `offset` is an absolute byte offset; pass the previous `next` to read only new
 bytes. When the reader falls behind, `truncated: true` and `start` point at the

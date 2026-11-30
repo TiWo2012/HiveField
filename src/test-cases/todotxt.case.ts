@@ -56,6 +56,7 @@ mock.module("../context-menu", () => ({
 }));
 
 mock.module("../modes", () => ({
+  customs: () => [],
   sessionModes: () => [
     { mode: "raw", label: "Shell", icon: "$" },
     { mode: "opencode", label: "opencode", icon: "✦" },
@@ -73,7 +74,11 @@ mock.module("../sessions", () => ({
 }));
 
 const panelToSession = new Map<string, number>();
-mock.module("../state", () => ({ panelToSession }));
+mock.module("../state", () => ({
+  panelToSession,
+  isPanelActive: () => false,
+  isWindowFocused: () => true,
+}));
 
 const todotxt = await import("../todotxt");
 

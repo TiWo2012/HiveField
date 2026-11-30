@@ -41,6 +41,14 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Custom agents** — define your own in **Settings → Agents** with a name and
   full command line (e.g. `opencode --model gpt-5`); they appear in the
   sidebar, palette, and context menu just like built-ins
+- **Agent awareness** — output is classified as starting, working, waiting for
+  input, idle, or exited. A waiting agent shows a pulsing ✋ in the sidebar and
+  a `?` on its background tab, and can fire a desktop/ntfy notification. The
+  same state is exposed by `GET /v1/agents`
+- **Profiles** — **Settings → Profiles** overrides an individual agent's
+  command, extra arguments, worktree policy, and startup prompt, and saves
+  whole-application settings bundles (theme, agents, keybinds, …) that apply
+  in one click
 - **Isolated worktrees** — every agent session gets its own throwaway git
   worktree under the **Worktree base dir** setting (default `/tmp`), so
   parallel agents never share a checkout. Raw terms and the Editor agent run
@@ -48,9 +56,10 @@ source see [DEVELOPMENT.md](DEVELOPMENT.md).
 - **Editor agent** — `$EDITOR` resolved at spawn (honors `.bashrc`/`.zshrc`
   profiles, falls back to `vi`/`notepad`), and runs in the launch directory
   so edited files are never swallowed by a throwaway worktree
-- **todotxt agent** — opens `todo.txt` in the resolved editor for task
-  management. Select a task and right-click → "Send selection to" to
-  delegate it to any coding agent
+- **todotxt panel** — a custom renderer for `todo.txt` with checkbox toggles,
+  tag highlighting, external-edit polling, and a **Dispatch open tasks…**
+  action that sends each task to its own independent agent session. Badges
+  show which agent owns a task and whether it is working, waiting, or idle
 
 ## Inline Images
 

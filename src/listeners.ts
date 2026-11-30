@@ -4,7 +4,15 @@
  */
 
 import { listen } from "@tauri-apps/api/event";
-import { isAgentModeAll } from "./agents";
+import {
+  clearAwareness,
+  markCommandDone,
+  markCommandStart,
+  markExited,
+  observeOutput,
+  subscribeAwareness,
+} from "./agent-awareness";
+import { isAgentModeAll, modeLabelAll } from "./agents";
 import { analyzeOutput } from "./input-line";
 import { customs } from "./modes";
 import { ackOutput } from "./output-acks";
@@ -28,6 +36,7 @@ import {
   clearNotify,
   INDICATOR_ACTIVITY,
   INDICATOR_DONE,
+  INDICATOR_WAITING,
   notifyAgentDone,
   setIndicator,
 } from "./titles";
@@ -80,6 +89,17 @@ export function handleOutputChunk(chunk: OutputChunk): void {
         ? entry.panel.id
         : undefined;
     if (statusKey) {
+      // Awareness observes the same visible text/markers as the indicator
+      // bookkeeping, so the sidebar/status bar can say *why* a session needs
+      // attention instead of only "quiet for a while".
+      if (markers.includes("C")) markCommandStart(statusKey);
+      if (markers.includes("D")) markCommandDone(statusKey);
+      if (text.length > 0) {
+        observeOutput(statusKey, text, {
+          mode: entry.mode,
+          label: modeLabelAll(entry.mode, customs()),
+        });
+      }
       // Agent-done notifications run for every session (active or not): a
       // completion signal (OSC 133;D or a quiet window after output)
       // reports "done"; notifyAgentDone decides whether the user is
@@ -131,6 +151,20 @@ export function handleOutputChunk(chunk: OutputChunk): void {
 }
 
 export async function registerGlobalListeners() {
+  // Awareness transitions drive the background-tab indicator: a settled
+  // prompt shows "?" and resumed output shows the activity dot. The idle
+  // timer remains a fallback for sessions awareness has not classified.
+  subscribeAwareness((key, next) => {
+    if (isPanelActive(key)) return;
+    if (next.activity === "waiting") {
+      clearIdle(key);
+      setIndicator(key, INDICATOR_WAITING);
+    } else if (next.activity === "working") {
+      setIndicator(key, INDICATOR_ACTIVITY);
+      armIdle(key);
+    }
+  });
+
   await listen<OutputBatchPayload>("pty://output", (event) => {
     for (const chunk of event.payload.outputs) handleOutputChunk(chunk);
   });
@@ -151,11 +185,13 @@ export async function registerGlobalListeners() {
         const parkedKey = parkedKeyFor(sessionId);
         clearIdle(parkedKey);
         clearNotify(parkedKey);
+        clearAwareness(parkedKey);
         panelStatus.delete(parkedKey);
         refreshSidebarRunning();
         scheduleWorkspaceRefresh();
         return;
       }
+      if (entry.panel) markExited(entry.panel.id);
       writeToTerminal(entry.terminal, `\r\n[process exited with code ${code}]\r\n`);
     }
   });

@@ -7,16 +7,19 @@
  * on makes it visible.
  */
 
+import { awarenessFor, subscribeAwareness } from "./agent-awareness";
 import { isKnownModeAll, modeIconAll, modeLabelAll } from "./agents";
 import { isBroadcasting, onBroadcastChange, toggleBroadcast } from "./broadcast";
 import { customs, DEFAULT_MODE, type Mode } from "./modes";
 import { getSettings } from "./settings";
 import { getApi, panelStatus } from "./state";
+import { INDICATOR_PREFIX_RE } from "./titles";
 
 let barEl: HTMLElement | null = null;
 let toggleBtn: HTMLButtonElement | null = null;
 let sessionIcon: HTMLElement | null = null;
 let sessionTitle: HTMLElement | null = null;
+let sessionState: HTMLElement | null = null;
 let hintEl: HTMLElement | null = null;
 
 function updateToggle(): void {
@@ -37,6 +40,7 @@ function updateSession(): void {
   if (!panel) {
     sessionIcon.textContent = "";
     sessionTitle.textContent = "no session";
+    if (sessionState) sessionState.textContent = "";
     return;
   }
   const params = panel.api.getParameters() as Record<string, unknown>;
@@ -47,7 +51,21 @@ function updateSession(): void {
   sessionIcon.textContent = modeIconAll(mode, customs());
   const st = panelStatus.get(panel.id);
   const title = st?.baseTitle ?? panel.title ?? modeLabelAll(mode, customs());
-  sessionTitle.textContent = title.replace(/^[●✓] /, "");
+  sessionTitle.textContent = title.replace(INDICATOR_PREFIX_RE, "");
+  if (sessionState) {
+    const aw = awarenessFor(panel.id);
+    const label =
+      aw?.activity === "waiting"
+        ? `✋ ${aw.reason}`
+        : aw?.activity === "working"
+          ? "● working"
+          : aw?.activity === "idle"
+            ? "○ idle"
+            : "";
+    sessionState.textContent = label;
+    sessionState.className = `status-bar-session-state${aw ? ` ${aw.activity}` : ""}`;
+    sessionState.title = label;
+  }
 }
 
 function updateHint(): void {
@@ -95,8 +113,11 @@ export function initStatusBar(): HTMLElement {
   sessionIcon.className = "status-bar-session-icon";
   sessionTitle = document.createElement("span");
   sessionTitle.className = "status-bar-session-title";
+  sessionState = document.createElement("span");
+  sessionState.className = "status-bar-session-state";
   sessionEl.appendChild(sessionIcon);
   sessionEl.appendChild(sessionTitle);
+  sessionEl.appendChild(sessionState);
   barEl.appendChild(sessionEl);
 
   // Shortcut hint (right-aligned).
@@ -113,6 +134,11 @@ export function initStatusBar(): HTMLElement {
   onBroadcastChange((on) => {
     updateToggle();
     setVisible(on);
+  });
+
+  // Awareness transitions only matter for the active session's line.
+  subscribeAwareness((key) => {
+    if (getApi()?.activePanel?.id === key) updateSession();
   });
 
   return barEl;

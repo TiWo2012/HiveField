@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import { agentUsesWorktreeAll, isAgentModeAll } from "../agents";
-import { customs, type Mode } from "../modes";
+import { isAgentModeAll } from "../agents";
+import { agentUsesWorktree, customs, type Mode } from "../modes";
 import { getSettings } from "../settings";
 import { getWorkspaceCwd } from "../workspace";
 
@@ -87,7 +87,7 @@ export async function resolveWorktree(
   if (!isAgentModeAll(mode, customs())) return { cwd, created: false };
   // Agents that opt out of worktrees (the Editor) run in the launch dir:
   // an editor edits real files, and a throwaway checkout would swallow them.
-  if (!agentUsesWorktreeAll(mode, customs())) return { cwd, created: false };
+  if (!agentUsesWorktree(mode)) return { cwd, created: false };
   if (cwd) {
     // Restored layout: reuse the saved worktree when it still exists.
     try {

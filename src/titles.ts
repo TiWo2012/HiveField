@@ -6,6 +6,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type { IDockviewPanel } from "dockview";
+import { awarenessFor } from "./agent-awareness";
 import { isAgentModeAll, isKnownModeAll, modeLabelAll } from "./agents";
 import { openPromptModal } from "./modal";
 import { customs, DEFAULT_MODE, type Mode } from "./modes";
@@ -25,6 +26,11 @@ import { refreshStatusBar } from "./status-bar";
 /** Tab-title prefixes used to signal background activity / command completion. */
 export const INDICATOR_ACTIVITY = "● ";
 export const INDICATOR_DONE = "✓ ";
+/** The agent looks blocked on a prompt/question and needs the user. */
+export const INDICATOR_WAITING = "? ";
+
+/** Matches any indicator prefix (used when stripping a title for display). */
+export const INDICATOR_PREFIX_RE = /^[●✓?] /;
 
 /** Idle window (ms) after which a background tab's activity becomes "done". */
 const ACTIVITY_IDLE_MS = 2000;
@@ -36,7 +42,7 @@ function ensurePanelStatus(panelId: string, initialTitle: string, userTitle?: st
   let st = panelStatus.get(panelId);
   if (st) return st;
   // A restored title may carry a stale indicator prefix — strip it.
-  const clean = initialTitle.replace(/^[●✓] /, "");
+  const clean = initialTitle.replace(INDICATOR_PREFIX_RE, "");
   st = {
     baseTitle: userTitle ?? clean,
     indicator: "",
@@ -139,9 +145,15 @@ function clearQuietTimer(
 
 /** After activity, mark the tab "done" once it stays quiet for a while. */
 export function armIdle(panelId: string): void {
-  armQuietTimer(panelId, ACTIVITY_IDLE_MS, idleDeadlines, idleTimers, () =>
-    setIndicator(panelId, INDICATOR_DONE),
-  );
+  armQuietTimer(panelId, ACTIVITY_IDLE_MS, idleDeadlines, idleTimers, () => {
+    // Awareness is more precise than "quiet": an agent that settled on a
+    // prompt needs the user, not a "done" check mark.
+    if (awarenessFor(panelId)?.activity === "waiting") {
+      setIndicator(panelId, INDICATOR_WAITING);
+      return;
+    }
+    setIndicator(panelId, INDICATOR_DONE);
+  });
 }
 
 export function clearIdle(panelId: string): void {
@@ -161,6 +173,9 @@ export function clearNotify(panelId: string): void {
  */
 export function notifyAgentDone(panelId: string, entry: SessionEntry): void {
   if (!isAgentModeAll(entry.mode, customs())) return;
+  // A settled prompt is "waiting for you", not "done" — the awareness badge
+  // and its own notification already cover that state.
+  if (awarenessFor(panelId)?.activity === "waiting") return;
   // The user is looking at this very panel: interrupting them is pointless.
   if (isWindowFocused() && isPanelActive(panelId)) return;
   const st = panelStatus.get(panelId);

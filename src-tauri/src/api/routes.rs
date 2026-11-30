@@ -57,6 +57,15 @@ pub(crate) fn route(state: &ServerState, request: &Request) -> Result<Value, Api
 
         // ---- panes / tabs (frontend UI state) ----
         ("GET", ["v1", "state"]) => bridge("state.get", json!({})),
+        ("GET", ["v1", "agents"]) => bridge("agent.list", json!({})),
+        ("GET", ["v1", "agents", id]) => bridge("agent.get", json!({ "panelId": id })),
+        ("GET", ["v1", "tasks"]) => {
+            bridge("tasks.list", json!({ "cwd": request.query_str("cwd") }))
+        }
+        ("POST", ["v1", "tasks", "dispatch"]) => {
+            let body = request.json()?;
+            bridge("tasks.dispatch", body)
+        }
         ("GET", ["v1", "panes"]) => bridge("pane.list", json!({})),
         ("POST", ["v1", "panes"]) => {
             let body = request.json()?;

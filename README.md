@@ -125,6 +125,18 @@ details, settings, and keybindings.
   Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen Code, Goose, Crush, Cody,
   OpenHands, an Editor mode (`$EDITOR`), and a todotxt mode. Define custom
   agents with any command line, or use raw shell sessions with no auto-run.
+- **Agent awareness** — each session's output is classified as starting,
+  working, waiting for input, idle, or exited. The sidebar shows a pulsing ✋
+  when an agent has settled on a prompt, background tabs get a `?` indicator,
+  and `GET /v1/agents` exposes the same state to scripts. A waiting agent can
+  fire a desktop/ntfy notification so parallel work is not left blocked.
+- **Agent profiles & app profiles** — override an agent's command, extra
+  arguments, worktree policy, or startup prompt per agent (Settings →
+  Profiles), and save the whole setup as a named application profile
+  ("review", "docs", "prototype") you can apply in one click.
+- **Task dispatch from todo.txt** — the todo.txt panel can send each open task
+  to its own independent agent session (with its own worktree), track which
+  agent owns which task, and expose the same dispatch over the HTTP API.
 - **Isolated worktrees** — each agent session gets its own throwaway git
   worktree, so parallel agents never share a checkout. Raw terms and the
   Editor agent run in the launch directory; closing a tab force-deletes the

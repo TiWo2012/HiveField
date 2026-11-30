@@ -120,6 +120,9 @@ mock.module("../agents", () => ({
   isKnownModeAll: () => true,
   RAW_MODE: "raw",
 }));
+mock.module("../agent-awareness", () => ({
+  clearAwareness: () => {},
+}));
 mock.module("../dnd", () => ({
   isHiveFieldDrag: () => false,
   markDragOpenedSession: () => {},

@@ -13,6 +13,8 @@ let previewEl: HTMLElement | null = null;
 let renderKeybindRows: (() => void) | null = null;
 /** Refresh the Agents section (checklist + custom-agent editor) on settings change. */
 let renderAgentsSection: (() => void) | null = null;
+/** Refresh the Profiles tab (agent profiles + app profiles) on settings change. */
+let renderProfilesTab: (() => void) | null = null;
 /** Switch the settings modal to a given tab (assigned by buildOverlay). */
 let activateTab: ((id: string) => void) | null = null;
 
@@ -46,6 +48,14 @@ export function getRenderAgentsSection(): (() => void) | null {
 
 export function setRenderAgentsSection(fn: (() => void) | null): void {
   renderAgentsSection = fn;
+}
+
+export function getRenderProfilesTab(): (() => void) | null {
+  return renderProfilesTab;
+}
+
+export function setRenderProfilesTab(fn: (() => void) | null): void {
+  renderProfilesTab = fn;
 }
 
 export function getActivateTab(): ((id: string) => void) | null {

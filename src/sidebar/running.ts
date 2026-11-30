@@ -1,3 +1,4 @@
+import { awarenessFor } from "../agent-awareness";
 import { isKnownModeAll, modeIconAll, modeLabelAll } from "../agents";
 import { customs, DEFAULT_MODE, type Mode } from "../modes";
 import { killParkedSession, shortLabel } from "../sessions";
@@ -10,16 +11,21 @@ import {
   parkedSessions,
   sessions,
 } from "../state";
-import { INDICATOR_ACTIVITY, INDICATOR_DONE } from "../titles";
+import { INDICATOR_ACTIVITY, INDICATOR_DONE, INDICATOR_PREFIX_RE } from "../titles";
 
 import { sidebarState } from "./state";
 import { switchToWorkspace } from "./workspaces";
 
-/** Status glyph for a sidebar session row (active / busy / done). */
+/** Status glyph for a sidebar session row (active / waiting / busy / done). */
 function sessionStatusGlyph(panelId: string): { glyph: string; cls: string } {
   const st = panelStatus.get(panelId);
   const indicator = st?.indicator ?? "";
+  const activity = awarenessFor(panelId)?.activity;
   if (isPanelActive(panelId)) return { glyph: "▮", cls: "active" };
+  // Awareness is more specific than the quiet-window indicator: a prompt
+  // that needs an answer wins over a generic ✓.
+  if (activity === "waiting") return { glyph: "✋", cls: "waiting" };
+  if (activity === "working") return { glyph: "●", cls: "activity" };
   if (indicator === INDICATOR_ACTIVITY) return { glyph: "●", cls: "activity" };
   if (indicator === INDICATOR_DONE) return { glyph: "✓", cls: "done" };
   return { glyph: "", cls: "" };
@@ -97,7 +103,7 @@ function renderSidebarRunning(): void {
     // shows it, so strip it here to avoid double-indicating.
     const label = document.createElement("div");
     label.className = "sidebar-session-title";
-    label.textContent = (panel.title ?? "").replace(/^[●✓] /, "");
+    label.textContent = (panel.title ?? "").replace(INDICATOR_PREFIX_RE, "");
     body.appendChild(label);
 
     if (cwd) {
@@ -163,7 +169,7 @@ function renderSidebarRunning(): void {
 
     const label = document.createElement("div");
     label.className = "sidebar-session-title";
-    label.textContent = baseTitle.replace(/^[●✓] /, "");
+    label.textContent = baseTitle.replace(INDICATOR_PREFIX_RE, "");
     body.appendChild(label);
 
     if (entry.cwd) {

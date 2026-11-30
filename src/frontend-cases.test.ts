@@ -32,6 +32,7 @@ const CASES = [
   "sidebar",
   "splash",
   "status-bar",
+  "task-dispatch",
   "terminal",
   "titles",
   "todotxt",

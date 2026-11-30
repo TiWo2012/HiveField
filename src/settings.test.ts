@@ -8,9 +8,11 @@
 
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  applyAppProfile,
   CONTRAST_RATIO_MAX,
   CONTRAST_RATIO_MIN,
   DEFAULT_SETTINGS,
+  deleteAppProfile,
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
   getPersistError,
@@ -22,6 +24,7 @@ import {
   OPACITY_MAX,
   OPACITY_MIN,
   SETTINGS_SCHEMA_VERSION,
+  saveAppProfile,
   subscribePersistError,
   updateSettings,
 } from "./settings";
@@ -222,6 +225,79 @@ describe("settings normalization", () => {
       { name: "B", content: "" },
       { name: "", content: "c" },
     ]);
+  });
+});
+
+describe("agent and application profiles", () => {
+  test("agentProfiles keeps known agents only and drops empty entries", async () => {
+    await updateSettings({
+      agentProfiles: {
+        opencode: { command: "opencode --model gpt-5" },
+        "not-an-agent": { command: "x" },
+        codex: {},
+      } as never,
+    });
+    expect(getSettings().agentProfiles).toEqual({
+      opencode: { command: "opencode --model gpt-5" },
+    });
+  });
+
+  test("a profile's worktree override applies to spawning", async () => {
+    await updateSettings({
+      agentProfiles: { opencode: { worktree: false, startupPrompt: "  review  " } },
+    });
+    expect(getSettings().agentProfiles.opencode).toEqual({
+      worktree: false,
+      startupPrompt: "review",
+    });
+  });
+
+  test("save, apply and delete an app profile", async () => {
+    await updateSettings({ fontSize: 19, theme: "github-light" });
+    const saved = await saveAppProfile("review");
+    expect(saved).toBeDefined();
+    expect(getSettings().appProfiles.map((p) => p.name)).toEqual(["review"]);
+    expect(getSettings().activeProfile).toBe(saved!.id);
+
+    await updateSettings({ fontSize: 11 });
+    await applyAppProfile(saved!.id);
+    expect(getSettings().fontSize).toBe(19);
+
+    await deleteAppProfile(saved!.id);
+    expect(getSettings().appProfiles).toEqual([]);
+    expect(getSettings().activeProfile).toBe("");
+  });
+
+  test("saving the same name updates the bundle in place", async () => {
+    await updateSettings({ fontSize: 15 });
+    const first = await saveAppProfile("docs");
+    await updateSettings({ fontSize: 17 });
+    const second = await saveAppProfile("docs");
+    expect(second!.id).toBe(first!.id);
+    expect(getSettings().appProfiles).toHaveLength(1);
+    expect(getSettings().appProfiles[0].settings.fontSize).toBe(17);
+  });
+
+  test("app profiles cannot nest profiles or rewrite metadata", async () => {
+    await updateSettings({
+      appProfiles: [
+        {
+          id: "p",
+          name: "P",
+          settings: {
+            fontSize: 20,
+            schemaVersion: 99,
+            appProfiles: [{ id: "nested" }],
+            activeProfile: "nested",
+          },
+        },
+      ] as never,
+    });
+    const stored = getSettings().appProfiles[0];
+    expect(stored.settings.fontSize).toBe(20);
+    expect((stored.settings as Record<string, unknown>).schemaVersion).toBeUndefined();
+    expect((stored.settings as Record<string, unknown>).appProfiles).toBeUndefined();
+    expect((stored.settings as Record<string, unknown>).activeProfile).toBeUndefined();
   });
 });
 

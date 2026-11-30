@@ -3,8 +3,8 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { SearchAddon } from "@xterm/addon-search";
 import type { Terminal } from "@xterm/xterm";
 import type { GroupPanelPartInitParameters, IContentRenderer } from "dockview";
-
-import { EDITOR_CMD, isAgentModeAll, isKnownModeAll, modeCommandAll } from "../agents";
+import { transferAwareness } from "../agent-awareness";
+import { EDITOR_CMD, isAgentModeAll, isKnownModeAll } from "../agents";
 import { broadcastToAll } from "../broadcast";
 import { registerTerminalRoot } from "../file-drop";
 import {
@@ -13,7 +13,7 @@ import {
   sanitizeTitle,
   trackInputLine,
 } from "../input-line";
-import { customs, DEFAULT_MODE, type Mode } from "../modes";
+import { customs, DEFAULT_MODE, type Mode, modeCommand, startupPrompt } from "../modes";
 import { ackOutput } from "../output-acks";
 import { getSettings } from "../settings";
 import {
@@ -134,6 +134,7 @@ export function createTerminalComponent(): IContentRenderer {
             // serialized title may carry a stale indicator prefix).
             renderTitle(panelApi.id);
           }
+          transferAwareness(parkedKey, panelApi.id);
           parkedSessions.delete(params.sessionId as number);
           sessionId = params.sessionId as number;
           terminal = parkedEntry.terminal;
@@ -311,7 +312,7 @@ export function createTerminalComponent(): IContentRenderer {
             // resolves $EDITOR through the backend so a profile-set value
             // (and a per-platform fallback) is honored; custom agents pass
             // their full command line (args allowed).
-            const command = modeCommandAll(mode, customs());
+            const command = modeCommand(mode);
             let autorun: string | undefined;
             if (command === EDITOR_CMD) {
               try {
@@ -392,6 +393,19 @@ export function createTerminalComponent(): IContentRenderer {
               }
             }
             pendingOutputs.delete(id);
+          }
+
+          // A per-agent profile may carry a startup prompt (e.g. a standing
+          // instruction or a task). Give the agent time to boot before typing
+          // it, and skip it if the session was closed in the meantime.
+          const prompt = startupPrompt(mode);
+          if (prompt && isAgentModeAll(mode, customs())) {
+            setTimeout(() => {
+              if (!sessions.has(id)) return;
+              invoke("pty_write", { sessionId: id, data: `${prompt}\r` }).catch((err) =>
+                console.error("failed to send startup prompt", err),
+              );
+            }, 3000);
           }
 
           // The panel is registered into its group only after this content

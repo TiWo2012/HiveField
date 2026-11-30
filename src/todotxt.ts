@@ -18,10 +18,10 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { awarenessFor, subscribeAwareness } from "./agent-awareness";
 import { type ContextMenuItem, showContextMenu } from "./context-menu";
 import { sessionModes } from "./modes";
-import { addPanelWithMode } from "./sessions";
-import { panelToSession } from "./state";
+import { assignmentFor, dispatchOpenTasks, dispatchTask, taskAssignments } from "./task-dispatch";
 import {
   addTask as addTaskPure,
   highlightTags,
@@ -31,43 +31,54 @@ import {
   toggleTask as toggleTaskPure,
 } from "./todotxt-core";
 
-/** Build the "Send task to agent" right-click submenu for a given task. */
-function buildSendTaskMenu(taskText: string): ContextMenuItem[] {
-  return sessionModes()
-    .filter((s) => s.mode !== "raw" && s.mode !== "todotxt")
-    .map(({ mode, label, icon }) => ({
-      label,
-      icon,
-      run: () => {
-        // Target the session of the panel we just created. Scanning for
-        // *any* session with this mode would match an older session of the
-        // same agent (whose task already finished, or which has exited), so
-        // the text would land in the wrong place on a second send.
-        const panel = addPanelWithMode(mode);
-        const panelId = panel.id;
-        let attempts = 0;
-        const tryWrite = () => {
-          const sessionId = panelToSession.get(panelId);
-          if (sessionId === undefined) {
-            if (++attempts < 40) setTimeout(tryWrite, 50);
-            return;
-          }
-          // PTY is ready, but the agent hasn't started yet — wait
-          // for it to boot so the text doesn't land at the shell
-          // prompt before the autorun command runs.
-          setTimeout(() => {
-            // \r (carriage return), not \n: TUI agents (pi, opencode,
-            // …) run stdin in raw mode where Enter is \r; a bare \n
-            // maps to shift+enter under the kitty keyboard protocol and
-            // just inserts a newline instead of submitting.
-            invoke("pty_write", { sessionId, data: `${taskText}\r` }).catch((err) =>
-              console.error("failed to write task to agent session", err),
-            );
-          }, 3000);
-        };
-        tryWrite();
-      },
-    }));
+/** Agent modes that can receive a task (exclude the raw shell and this panel). */
+function taskAgentModes() {
+  return sessionModes().filter((s) => s.mode !== "raw" && s.mode !== "todotxt");
+}
+
+/** Live activity glyph for a dispatched task's agent session. */
+function assignmentGlyph(panelId: string): string {
+  const activity = awarenessFor(panelId)?.activity;
+  switch (activity) {
+    case "waiting":
+      return "✋";
+    case "working":
+      return "●";
+    case "idle":
+      return "✓";
+    case "starting":
+      return "…";
+    case "exited":
+      return "✕";
+    default:
+      return "";
+  }
+}
+
+/** Menu entries that hand one task to an independent agent session. */
+function buildSendTaskMenu(taskText: string, onDone: () => void): ContextMenuItem[] {
+  return taskAgentModes().map(({ mode, label, icon }) => ({
+    label,
+    icon,
+    run: () => {
+      void dispatchTask(taskText, mode)
+        .then(onDone)
+        .catch((err) => console.error("failed to dispatch task", err));
+    },
+  }));
+}
+
+/** Menu entries that hand every open task to its own agent session. */
+function buildDispatchAllMenu(tasks: TodoTask[], onDone: () => void): ContextMenuItem[] {
+  return taskAgentModes().map(({ mode, label, icon }) => ({
+    label,
+    icon,
+    run: () => {
+      void dispatchOpenTasks(tasks, mode)
+        .then(onDone)
+        .catch((err) => console.error("failed to dispatch tasks", err));
+    },
+  }));
 }
 
 /**
@@ -134,7 +145,35 @@ export async function setupTodoTxtPanel(
   input.type = "text";
   input.placeholder = "Add a task…";
   inputRow.append(inputIcon, input);
-  element.append(list, inputRow);
+
+  // Toolbar: open-task count + one-click dispatch to independent agents.
+  const toolbar = document.createElement("div");
+  toolbar.className = "todotxt-toolbar";
+  const openCount = document.createElement("span");
+  openCount.className = "todotxt-open-count";
+  const dispatchBtn = document.createElement("button");
+  dispatchBtn.className = "todotxt-dispatch";
+  dispatchBtn.type = "button";
+  dispatchBtn.textContent = "Dispatch open tasks…";
+  dispatchBtn.title = "Send every open task to its own independent agent session";
+  dispatchBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const rect = dispatchBtn.getBoundingClientRect();
+    showContextMenu(
+      [
+        {
+          label: "Dispatch open tasks to",
+          icon: "↗",
+          submenu: buildDispatchAllMenu(tasks, refreshList),
+        },
+      ],
+      rect.left,
+      rect.bottom,
+    );
+  });
+  toolbar.append(openCount, dispatchBtn);
+
+  element.append(toolbar, list, inputRow);
 
   // --- render helpers ---
   function renderTask(task: TodoTask, i: number): HTMLElement {
@@ -176,17 +215,37 @@ export async function setupTodoTxtPanel(
 
     row.append(cb, prio, desc, dates);
 
+    // Which independent agent session owns this task (if dispatched).
+    const taskText = task.text || task.raw;
+    const assigned = assignmentFor(taskText);
+    if (assigned) {
+      const aw = awarenessFor(assigned.panelId);
+      const badge = document.createElement("span");
+      badge.className = `todotxt-assigned${aw ? ` ${aw.activity}` : ""}`;
+      const glyph = assignmentGlyph(assigned.panelId);
+      badge.textContent = `→ ${assigned.label}${glyph ? ` ${glyph}` : ""}`;
+      badge.title = aw
+        ? `${assigned.label}: ${aw.activity} — ${aw.reason}`
+        : `Dispatched to ${assigned.label} in pane ${assigned.panelId}`;
+      row.appendChild(badge);
+    }
+
     // Right-click → send task to agent
     row.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       // The task text to send omits the priority prefix to avoid confusing
       // the agent with todo.txt markup.
-      const taskText = task.text || task.raw.replace(/^x\s+/, "").replace(/^\([A-Z]\)\s+/, "");
+      const sendText = task.text || task.raw.replace(/^x\s+/, "").replace(/^\([A-Z]\)\s+/, "");
       const menu: ContextMenuItem[] = [
         {
           label: "Send task to agent",
           icon: "↗",
-          submenu: buildSendTaskMenu(taskText),
+          submenu: buildSendTaskMenu(sendText, refreshList),
+        },
+        {
+          label: "Dispatch all open tasks to agent",
+          icon: "⇉",
+          submenu: buildDispatchAllMenu(tasks, refreshList),
         },
       ];
       showContextMenu(menu, e.clientX, e.clientY);
@@ -197,6 +256,10 @@ export async function setupTodoTxtPanel(
 
   function refreshList(): void {
     list.replaceChildren();
+    const open = tasks.filter((t) => !t.done).length;
+    openCount.textContent =
+      tasks.length === 0 ? "no tasks" : `${open} open · ${tasks.length - open} done`;
+    dispatchBtn.disabled = open === 0;
     if (tasks.length === 0) {
       const empty = document.createElement("div");
       empty.className = "todotxt-empty";
@@ -261,4 +324,14 @@ export async function setupTodoTxtPanel(
   }
 
   const pollTimer = window.setInterval(pollForUpdates, POLL_MS);
+
+  // Review board: keep assigned-task badges in sync with live agent activity
+  // (working / waiting for input / idle). Unsubscribe when the panel goes away.
+  const unsubAwareness = subscribeAwareness((key) => {
+    if (!element.isConnected) {
+      unsubAwareness();
+      return;
+    }
+    if (taskAssignments().some((a) => a.panelId === key)) refreshList();
+  });
 }

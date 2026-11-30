@@ -25,7 +25,7 @@ describe("modal lifecycle", () => {
     expect(document.querySelector(".settings-title")?.textContent).toBe("Settings");
     expect(
       Array.from(document.querySelectorAll(".settings-tab")).map((t) => t.textContent),
-    ).toEqual(["General", "Updates", "Snippets", "Keybinds"]);
+    ).toEqual(["General", "Profiles", "Updates", "Snippets", "Keybinds"]);
     expect(tab("general").classList.contains("active")).toBe(true);
     expect(document.querySelector(".settings-tab-panel.active")).not.toBeNull();
   });

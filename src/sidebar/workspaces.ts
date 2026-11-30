@@ -1,4 +1,5 @@
 import { openPromptModal } from "../modal";
+import { transferAwareness } from "../agent-awareness";
 import { addPanelWithMode } from "../sessions";
 import { getSettings } from "../settings";
 import {
@@ -56,6 +57,8 @@ function parkWorkspaceSessions(slot: number): void {
       panelStatus.set(parkedKey, st);
       panelStatus.delete(panel.id);
     }
+    // Keep the awareness record with the session, not the panel id.
+    transferAwareness(panel.id, parkedKey);
     // Pending idle/notify timers were armed under the panel id and would
     // no-op now that the status moved; the next output event re-arms them
     // under the parked key.

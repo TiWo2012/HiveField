@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AddPanelPositionOptions, GroupNavigationDirection, IDockviewPanel } from "dockview";
 
-import { agentUsesWorktreeAll, isAgentModeAll } from "../agents";
-import { customs, type Mode } from "../modes";
+import { clearAwareness } from "../agent-awareness";
+import { isAgentModeAll } from "../agents";
+import { agentUsesWorktree, customs, type Mode } from "../modes";
 import {
   discardSession,
   getApi,
@@ -37,7 +38,7 @@ export function addPanelWithMode(
   // A fresh agent session without a pinned cwd gets a codename (the tab
   // title and the auto-created worktree's branch are both derived from it).
   // Agents that opt out of worktrees (the Editor) keep the plain mode title.
-  const worktree = agentUsesWorktreeAll(mode, customs());
+  const worktree = agentUsesWorktree(mode);
   const name =
     isAgentModeAll(mode, customs()) && !cwd && worktree
       ? (titleOverride ?? generateSessionName())
@@ -285,6 +286,7 @@ export function killParkedSession(sessionId: number): void {
     const parkedKey = parkedKeyFor(sessionId);
     clearIdle(parkedKey);
     clearNotify(parkedKey);
+    clearAwareness(parkedKey);
     panelStatus.delete(parkedKey);
   }
   refreshSidebarRunning();

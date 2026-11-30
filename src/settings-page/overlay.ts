@@ -10,16 +10,18 @@ import {
   getPreviewEl,
   getRenderAgentsSection,
   getRenderKeybindRows,
+  getRenderProfilesTab,
   setActivateTab,
   setOverlayEl,
 } from "./context";
 import { el } from "./dom";
 import { buildGeneralTab } from "./general";
 import { buildKeybindsTab } from "./keybinds";
+import { buildProfilesTab } from "./profiles";
 import { buildSnippetsTab } from "./snippets";
 import { buildUpdatesTab } from "./updates";
 
-export type SettingsTabId = "general" | "updates" | "snippets" | "keybinds";
+export type SettingsTabId = "general" | "profiles" | "updates" | "snippets" | "keybinds";
 
 export function openSettings(tab?: SettingsTabId): void {
   if (!getOverlayEl()) {
@@ -32,6 +34,7 @@ export function openSettings(tab?: SettingsTabId): void {
       }
       getRenderKeybindRows()?.();
       getRenderAgentsSection()?.();
+      getRenderProfilesTab()?.();
     });
     document.addEventListener("keydown", onKeydown);
   }
@@ -113,6 +116,7 @@ function buildOverlay(): HTMLElement {
   };
   modal.appendChild(tabbar);
   addTab("general", "General", buildGeneralTab());
+  addTab("profiles", "Profiles", buildProfilesTab());
   addTab("updates", "Updates", buildUpdatesTab());
   addTab("snippets", "Snippets", buildSnippetsTab());
   addTab("keybinds", "Keybinds", buildKeybindsTab());

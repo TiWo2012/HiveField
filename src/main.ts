@@ -19,6 +19,7 @@ import {
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import "./styles.css";
+import { clearAwareness } from "./agent-awareness";
 import { isKnownModeAll, RAW_MODE } from "./agents";
 import { initApiBridge } from "./api-bridge";
 import {
@@ -268,6 +269,7 @@ async function init() {
         discardSession(sessionId);
         pendingOutputs.delete(sessionId);
         clearIndicator(panel.id);
+        clearAwareness(panel.id);
         panelStatus.delete(panel.id);
       }
     }

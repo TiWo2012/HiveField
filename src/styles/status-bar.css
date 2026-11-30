@@ -87,6 +87,29 @@
   color: var(--hf-subtext0);
 }
 
+.status-bar-session-state {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hf-overlay0);
+  font-size: 10px;
+}
+
+.status-bar-session-state.working {
+  color: var(--hf-yellow);
+}
+
+.status-bar-session-state.waiting {
+  color: var(--hf-yellow);
+  font-weight: 600;
+}
+
+.status-bar-session-state.idle {
+  color: var(--hf-green);
+}
+
 .status-bar-hint {
   margin-left: auto;
   color: var(--hf-overlay0);

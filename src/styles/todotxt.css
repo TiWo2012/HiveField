@@ -88,6 +88,73 @@
   white-space: nowrap;
 }
 
+.todotxt-assigned {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--hf-teal);
+  background: color-mix(in srgb, var(--hf-teal) 14%, transparent);
+  white-space: nowrap;
+}
+
+.todotxt-assigned.waiting {
+  color: var(--hf-yellow);
+  background: color-mix(in srgb, var(--hf-yellow) 18%, transparent);
+  font-weight: 600;
+}
+
+.todotxt-assigned.working {
+  color: var(--hf-yellow);
+}
+
+.todotxt-assigned.idle {
+  color: var(--hf-green);
+  background: color-mix(in srgb, var(--hf-green) 14%, transparent);
+}
+
+.todotxt-assigned.exited {
+  color: var(--hf-red, var(--hf-overlay0));
+  opacity: 0.75;
+}
+
+.todotxt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--hf-surface1);
+  background: var(--hf-mantle);
+}
+
+.todotxt-open-count {
+  flex: 1;
+  font-size: 11px;
+  color: var(--hf-overlay0);
+}
+
+.todotxt-dispatch {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 4px;
+  background: var(--hf-surface0);
+  color: var(--hf-subtext0);
+  font-family: var(--hivefield-font);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.todotxt-dispatch:hover:not(:disabled) {
+  color: var(--hf-text);
+  border-color: var(--hf-accent);
+}
+
+.todotxt-dispatch:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .todotxt-input-row {
   display: flex;
   align-items: center;

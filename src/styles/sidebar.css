@@ -267,6 +267,28 @@
   color: var(--hf-green);
 }
 
+/* A settled prompt the agent is blocked on: the user needs to look. */
+.sidebar-session-status.waiting {
+  color: var(--hf-yellow);
+  animation: sidebar-waiting-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes sidebar-waiting-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-session-status.waiting {
+    animation: none;
+  }
+}
+
 /* Background sessions (parked while their workspace is hidden). */
 .sidebar-session.background {
   opacity: 0.85;

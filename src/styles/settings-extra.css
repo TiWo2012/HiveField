@@ -306,3 +306,109 @@
   display: block;
   margin: 4px 0 6px;
 }
+/* test */
+/* ---- Profiles tab: per-agent overrides + app-level bundles ---- */
+.settings-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.settings-profile-card {
+  border: 1px solid var(--hf-surface1);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--hf-surface0) 35%, transparent);
+}
+
+.settings-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.settings-profile-name {
+  font-weight: 600;
+  color: var(--hf-text);
+}
+
+.settings-profile-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--hf-overlay0);
+  background: var(--hf-surface1);
+}
+
+.settings-profile-badge.custom {
+  color: var(--hf-teal);
+  background: color-mix(in srgb, var(--hf-teal) 16%, transparent);
+}
+
+.settings-profile-clear {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--hf-surface2);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--hf-subtext0);
+  font-family: var(--hivefield-font);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.settings-profile-clear:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.settings-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.settings-profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.settings-profile-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hf-overlay0);
+}
+
+.settings-profile-field .settings-text,
+.settings-profile-field .settings-select {
+  width: 100%;
+}
+
+.settings-app-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.settings-app-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--hf-surface1);
+  border-radius: 5px;
+}
+
+.settings-app-profile-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
