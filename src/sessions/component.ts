@@ -15,6 +15,7 @@ import {
 } from "../input-line";
 import { customs, DEFAULT_MODE, type Mode } from "../modes";
 import { ackOutput } from "../output-acks";
+import { emitPluginEvent } from "../plugins";
 import { getSettings } from "../settings";
 import {
   panelStatus,
@@ -379,6 +380,13 @@ export function createTerminalComponent(): IContentRenderer {
           // layout can re-attach this session (instead of spawning a new one)
           // when the workspace is restored while the session is still alive.
           panelApi.updateParameters({ sessionId: id });
+          emitPluginEvent("session:spawned", {
+            sessionId: id,
+            mode,
+            cwd: resolved.cwd,
+            panelId: panelApi.id,
+            title: panelApi.title,
+          });
           refreshSidebarRunning();
           scheduleWorkspaceRefresh();
 

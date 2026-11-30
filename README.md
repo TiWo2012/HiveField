@@ -163,6 +163,11 @@ details, settings, and keybindings.
   git/file operations. Bearer-token protected; see
   [docs/API.md](docs/API.md) and the `hivefield-control`
   [agent skill](.opencode/skills/hivefield-control/SKILL.md).
+- **Plug-ins** — drop a folder with a `plugin.json` manifest and an ES-module
+  entry point into the app's `plugins/` directory to add command-palette
+  actions and react to session/workspace/settings events. Reload from the
+  palette; see [docs/PLUGINS.md](docs/PLUGINS.md) and the
+  [`hello` example](examples/plugins/hello).
 
 ---
 
@@ -205,6 +210,7 @@ and local release builds. Releases are cut by CI — see
 | [docs/INSTALL.md](docs/INSTALL.md) | Per-platform install, updating, launcher entries, checksums |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Frontend/backend layout, Rust modules, IPC command & event reference |
 | [docs/API.md](docs/API.md) | Local HTTP control API for AI agents and scripts |
+| [docs/PLUGINS.md](docs/PLUGINS.md) | Plug-in manifests, runtime API, events, and security model |
 | [docs/TRANSPARENCY.md](docs/TRANSPARENCY.md) | Transparency wiring and per-platform status |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Requirements, dev setup, checks, release builds, contributing |
 | [docs/RELEASING.md](docs/RELEASING.md) | Version model, tags, changelog generation |

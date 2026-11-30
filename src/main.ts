@@ -36,6 +36,8 @@ import { customs, defaultMode, sessionModes } from "./modes";
 import { openDirectory, openDirectoryAt } from "./open-directory";
 import { initPalette } from "./palette";
 import { buildPaletteItems } from "./palette-items";
+import { initPlugins } from "./plugin-api";
+import { emitPluginEvent } from "./plugins";
 import { initRightSidebar } from "./right-sidebar";
 import { initSearch, isSearchOpen, rerunSearch } from "./search";
 import {
@@ -254,11 +256,19 @@ async function init() {
       } else {
         // Remember the session so Ctrl+Shift+Z can re-create it (fresh PTY,
         // same mode/directory/title) before its state is torn down.
+        const closedTitle = panelStatus.get(panel.id)?.baseTitle ?? panel.title;
         recordClosedSession({
           mode: entry.mode,
           cwd: entry.cwd,
-          title: panelStatus.get(panel.id)?.baseTitle ?? panel.title,
+          title: closedTitle,
           worktreeWasAuto: entry.worktreePath !== undefined,
+        });
+        emitPluginEvent("session:closed", {
+          sessionId,
+          mode: entry.mode,
+          cwd: entry.cwd,
+          panelId: panel.id,
+          title: closedTitle,
         });
         invoke("pty_kill", { sessionId }).catch(() => {});
         // Auto-created throwaway worktrees are torn down with the session.
@@ -463,6 +473,11 @@ async function init() {
   // or split marks the current slot as having a layout immediately).
   getApi().onDidLayoutChange(() => renderWorkspaceStrip());
   renderWorkspaceStrip();
+
+  // Load user plug-ins from <app_config_dir>/plugins/. They contribute palette
+  // commands and can subscribe to session/workspace/settings events. A broken
+  // plug-in is logged and skipped; it never blocks startup.
+  void initPlugins();
 
   // Ask GitHub for a newer release in the background (never blocks startup).
   // A hit shows the prominent update prompt; failures are silent.
