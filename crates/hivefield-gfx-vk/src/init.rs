@@ -20,7 +20,7 @@ fn instance_extension_available(entry: &ash::Entry, name: &CStr) -> bool {
             .enumerate_instance_extension_properties(None)
             .map(|exts| {
                 exts.iter().any(|e| {
-                    let n = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
+                    let n = CStr::from_ptr(e.extension_name.as_ptr());
                     n == name
                 })
             })
@@ -95,6 +95,7 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut create_flags = vk::InstanceCreateFlags::empty();
     #[cfg(target_os = "macos")]
     if enabled_names.iter().any(|n| n == "VK_KHR_portability_enumeration") {
@@ -214,6 +215,7 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         .map(|(i, _)| i as u32)
         .ok_or_else(|| GfxError::Backend("no graphics+present queue family".into()))?;
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut device_exts = vec![cstring("VK_KHR_swapchain")];
     #[cfg(target_os = "macos")]
     {
@@ -426,7 +428,7 @@ pub(crate) unsafe fn create_window_surface(
     xcb_conns: &mut Vec<*mut c_void>,
 ) -> GfxResult<vk::SurfaceKHR> {
     unsafe {
-        match (target.display, target.window) {
+    match (target.display, target.window) {
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(w)) => {
                 if has_instance_proc(entry, instance, c"vkCreateXlibSurfaceKHR") {

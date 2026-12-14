@@ -24,6 +24,17 @@ impl Box2 {
     }
 }
 
+/// Scrollback offset that brings absolute buffer line `line` to the top row
+/// of the viewport (0 when the line is already in the live grid).
+pub fn reveal_line_offset(line: usize, scrollback: usize) -> usize {
+    if line < scrollback {
+        (scrollback - line).min(scrollback)
+    } else {
+        0
+    }
+}
+
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Chrome {
     pub tab_bar: Box2,
@@ -32,6 +43,7 @@ pub struct Chrome {
 }
 
 /// Split the window into tab bar (top), status bar (bottom) and content.
+#[allow(dead_code)]
 pub fn chrome(window_w: f32, window_h: f32) -> Chrome {
     let w = window_w.max(0.0);
     let h = window_h.max(0.0);
@@ -96,6 +108,7 @@ pub fn palette_panel(window_w: f32, window_h: f32, item_count: usize) -> (Box2, 
 }
 
 /// Index of the palette row under `y` given the list box and scroll offset.
+#[allow(dead_code)]
 pub fn palette_row_at(list: Box2, y: f32, scroll: usize, item_h: f32) -> Option<usize> {
     if y < list.y || y >= list.y + list.h {
         return None;
@@ -197,6 +210,16 @@ mod tests {
         assert_eq!(palette_scroll(10, 20, 10, 0), 1);
         assert_eq!(palette_scroll(1, 20, 10, 5), 1);
         assert_eq!(palette_scroll(19, 20, 10, 0), 10);
+    }
+
+    #[test]
+    fn reveal_line_offset_scrolls_to_scrollback_lines_only() {
+        assert_eq!(reveal_line_offset(0, 100), 100);
+        assert_eq!(reveal_line_offset(40, 100), 60);
+        assert_eq!(reveal_line_offset(99, 100), 1);
+        assert_eq!(reveal_line_offset(100, 100), 0);
+        assert_eq!(reveal_line_offset(130, 100), 0);
+        assert_eq!(reveal_line_offset(5, 0), 0);
     }
 
     #[test]

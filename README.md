@@ -40,6 +40,22 @@ and a fresh `git init` with an initial commit. Run the same flow any time from
 the command palette (**Bootstrap project…**); existing files are never
 overwritten.
 
+### Native Vulkan renderer
+
+The next-generation frontend is a fully native Rust application with its own
+Vulkan renderer (MoltenVK on macOS), VT core, font shaping and UI — no
+xterm.js, no webview. It is built from the Cargo workspace at the repository
+root and currently runs as:
+
+```sh
+cargo run -p hivefield-app                  # hardware Vulkan
+cargo run -p hivefield-app -- --doctor      # device report without a window
+cargo run -p hivefield-app -- --software-vulkan   # explicit CPU Vulkan opt-in
+```
+
+See [docs/NATIVE_VULKAN.md](docs/NATIVE_VULKAN.md) for the architecture,
+feature status and testing (including `scripts/native-smoke.sh`).
+
 ### Experimental TUI
 
 ```sh

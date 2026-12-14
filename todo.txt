@@ -68,3 +68,4 @@ x 2026-11-30 2026-11-30 bump to 0.2.0 and cut a dev release
 x 2026-12-14 2026-12-14 disable hot reload and file watching in dev launches
 x 2026-12-14 2026-12-14 fix terminal text rendering black (CSP blocked xterm DOM renderer styles)
 x 2026-12-14 2026-12-14 skip the startup update check in dev builds (bun run tauri dev)
+x 2026-12-14 2026-12-14 native Vulkan renderer + app (crates/hivefield-gfx, gfx-vk, term, render, app): custom backend-agnostic RHI with Vulkan/MoltenVK backend, VT core, 2D renderer, native terminal app (no xterm)

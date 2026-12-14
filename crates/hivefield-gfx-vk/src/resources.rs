@@ -5,7 +5,7 @@ use std::ffi::CString;
 use ash::vk;
 use hivefield_gfx::{
     AddressMode, BlendMode, BufferDesc, BufferId, BufferKind, FilterMode, GfxError, GfxResult,
-    PipelineDesc, PipelineId, PrimitiveTopology, Rhi, TextureDesc, TextureFormat, TextureId,
+    PipelineDesc, PipelineId, PrimitiveTopology, TextureDesc, TextureFormat, TextureId,
     TextureUpdate, VertexFormat, VertexStep,
 };
 

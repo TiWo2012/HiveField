@@ -378,10 +378,6 @@ impl Term {
         Cell::erased(self.pen.bg, Attrs::default())
     }
 
-    fn erased_row(&self) -> Vec<Cell> {
-        vec![self.erased_cell(); self.cols]
-    }
-
     /// Write one printable character at the cursor.
     pub(crate) fn print(&mut self, c: char) {
         let width = UnicodeWidthChar::width(c).unwrap_or(0);
@@ -1167,11 +1163,6 @@ impl Term {
             _ => {}
         }
         self.touch();
-    }
-
-    pub(crate) fn set_title(&mut self, title: String) {
-        self.title = Some(title.clone());
-        self.events.push(TermEvent::Title(title));
     }
 
     // ---- resize ----

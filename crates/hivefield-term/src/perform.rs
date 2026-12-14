@@ -106,7 +106,7 @@ impl Perform for Term {
             'n' => match arg0(&p, 0) {
                 5 => self.responses.extend_from_slice(b"\x1b[0n"),
                 6 => {
-                    let (mut row, mut col) = (self.cursor.row + 1, self.cursor.col + 1);
+                    let (mut row, col) = (self.cursor.row + 1, self.cursor.col + 1);
                     if self.modes.origin {
                         row = row.saturating_sub(self.scroll_top);
                     }

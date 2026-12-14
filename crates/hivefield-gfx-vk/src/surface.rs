@@ -2,7 +2,7 @@
 
 use ash::vk;
 use hivefield_gfx::{
-    ClearValue, DrawCmd, FrameToken, GfxError, GfxResult, Rhi, Scissor, SurfaceId, SurfaceTarget,
+    ClearValue, DrawCmd, FrameToken, GfxError, GfxResult, Scissor, SurfaceId, SurfaceTarget,
     WindowTarget,
 };
 

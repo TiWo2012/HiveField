@@ -47,6 +47,7 @@ impl Layout {
         }
     }
 
+    #[allow(dead_code)]
     pub fn first(&self) -> PaneId {
         match self {
             Layout::Leaf(p) => *p,

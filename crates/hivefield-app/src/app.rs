@@ -2,7 +2,6 @@
 //! the custom-drawn UI (tab bar, status bar, search bar, palette, help).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -168,10 +167,6 @@ impl App {
             italic: false,
             family: None,
         }
-    }
-
-    fn ui_px(&self, base: f32) -> f32 {
-        base * self.scale
     }
 
     fn metrics(&mut self) -> CellMetrics {
@@ -454,12 +449,13 @@ impl App {
                 ui.error = Some(e.to_string());
             }
         }
-        // Jump to the current match if it is in scrollback.
+        // Bring the current match to the top of the viewport (or back to the
+        // live grid when the match is there).
         let jump = ui.result.as_ref().and_then(|s| s.current()).map(|m| (m.line, pane.term.scrollback_len()));
-        if let (Some((line, sb)), Some(pane)) = (jump, self.panes.get_mut(&pane_id)) {
-            if line < sb {
-                let want = sb - line;
-                pane.scroll_offset = want.min(sb);
+        if let Some((line, sb)) = jump {
+            let offset = ui::reveal_line_offset(line, sb);
+            if let Some(pane) = self.panes.get_mut(&pane_id) {
+                pane.scroll_offset = offset;
             }
         }
     }
@@ -471,11 +467,7 @@ impl App {
         let pane_id = ui.pane;
         if let (Some(line), Some(pane)) = (line, self.panes.get_mut(&pane_id)) {
             let sb = pane.term.scrollback_len();
-            if line < sb {
-                pane.scroll_offset = (sb - line).min(sb);
-            } else {
-                pane.scroll_offset = 0;
-            }
+            pane.scroll_offset = ui::reveal_line_offset(line, sb);
         }
     }
 
@@ -807,7 +799,7 @@ impl App {
                     return;
                 }
                 // Search bar click stays in the search bar.
-                if let Some(ui) = self.search.as_ref() {
+                if self.search.is_some() {
                     let sb = ui::search_bar(self.width as f32, ui::TOP_BAR * self.scale);
                     if sb.contains(x, y) {
                         return;

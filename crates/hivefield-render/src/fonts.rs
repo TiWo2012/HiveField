@@ -200,7 +200,6 @@ impl Fonts {
                     }
                     px
                 }
-                _ => continue,
             };
             let ox = physical.x + image.placement.left;
             // `placement.top` is the distance above the baseline (positive = up).

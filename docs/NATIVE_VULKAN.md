@@ -1,0 +1,170 @@
+# Native Vulkan renderer
+
+hiveField's terminal rendering is being replaced by a fully native Rust
+pipeline: no xterm.js, no webview, no third-party GPU renderer. Everything
+from the VT parser to the glyph atlas to the swapchain is in this repository,
+behind a backend-agnostic graphics interface whose only implementation today
+is Vulkan.
+
+> **Status:** working vertical slice. The native app runs real shells through
+> PTYs on a Vulkan surface (native Vulkan on Linux/Windows, MoltenVK on macOS)
+> with tabs, splits, scrollback, selection, copy/paste, search, a command
+> palette, themes and zoom. The Tauri + xterm.js app is still present in the
+> tree and ships until the native app reaches feature parity (see
+> [Remaining work](#remaining-work)).
+
+## Quick start
+
+```sh
+cargo run -p hivefield-app                 # hardware Vulkan
+cargo run -p hivefield-app -- --doctor     # device report, no window
+cargo run -p hivefield-app -- --help
+```
+
+Software Vulkan (lavapipe, SwiftShader) is **never chosen implicitly**. If the
+only available device is a CPU device, startup fails with a message naming the
+flag; pass it explicitly to allow the CPU device:
+
+```sh
+cargo run -p hivefield-app -- --software-vulkan
+```
+
+`--doctor` without the flag prints the same refusal and the list of devices it
+saw. Other options: `--cwd <DIR>`, `--shell <PROGRAM>`, `--theme <NAME>`,
+`--validation` (Khronos validation layers when installed; also
+`HF_VK_VALIDATION=1` in debug builds), `--version`, `--help`.
+
+## Architecture
+
+```
+crates/hivefield-gfx        backend-agnostic RHI: handles, resources, pipelines
+                            (WGSL shaders), draw commands, device-selection
+                            policy (hardware preferred, CPU only with flag),
+                            recording mock backend for tests
+crates/hivefield-gfx-vk     the only RHI implementation: Vulkan via ash
+                            (instance, device selection, swapchain + offscreen
+                            surfaces, naga WGSL->SPIR-V, textures, buffers,
+                            readback, diagnostics, XCB fallback, MoltenVK flags)
+crates/hivefield-render     2D renderer on the RHI: instanced quad pipeline,
+                            shelf-packing glyph atlas (cosmic-text + swash),
+                            themes in linear light, draw_terminal view
+crates/hivefield-term       VT core: vte parser, grid + scrollback, alt screen,
+                            scroll regions, SGR, wide chars/combining marks,
+                            OSC title/8/52/133/7, Kitty graphics + keyboard
+                            protocol, selection, regex search, key/mouse encoders
+crates/hivefield-app        winit window + event loop: PTY sessions, tabs, split
+                            tree with draggable dividers, tab/status bars, search
+                            bar, palette, help overlay, clipboard, IME commit
+src-tauri/                  existing backend (PTY hub, git, workspace, API, ...)
+                            not yet wired into the native app
+src/                        existing Tauri webview frontend (xterm.js, dockview)
+```
+
+### The RHI seam
+
+`hivefield-render` and everything above it only see `hivefield_gfx::Rhi`:
+opaque `SurfaceId`/`BufferId`/`TextureId`/`PipelineId` handles, neutral
+descriptors (`TextureDesc`, `PipelineDesc` with WGSL source, vertex layouts,
+push constants), `begin_frame`/`draw`/`end_frame`, and `read_pixels` for
+offscreen surfaces. No Vulkan type crosses that line. Adding a second backend
+means implementing the trait; no renderer or app code changes.
+
+Shader entry points are discovered from the WGSL module (any names), the
+graphics backend compiles WGSL to SPIR-V with naga. The quad shader lives in
+`hivefield-render/src/renderer.rs` (`QUAD_WGSL`): per-instance rect, uv rect,
+colour and mode (textured, glyph mask, solid).
+
+### Vulkan backend notes
+
+- One code path on every platform. On macOS the instance enables
+  `VK_KHR_portability_enumeration` + the `VK_ENUMERATE_PORTABILITY_KHR` flag,
+  `VK_MVK_macos_surface` for the AppKit `NSView`, and the device enables
+  `VK_KHR_portability_subset` when advertised, so the same backend runs on
+  **MoltenVK**. (Implemented, not yet exercised on a Mac in this change.)
+- Three render passes (BGRA8 sRGB, RGBA8 sRGB for swapchains, RGBA8 UNORM for
+  offscreen); each pipeline is compiled for all three.
+- Window surfaces: Xlib, XCB, Wayland, Win32, AppKit. When the loader does not
+  expose `VK_KHR_xlib_surface` (e.g. SwiftShader's ICD), the backend opens an
+  XCB connection with `libxcb` and uses `VK_KHR_xcb_surface` with the same XID.
+- Offscreen surfaces render to an RGBA8 image and read back via a staging
+  buffer; this is what the pixel tests use (no display required).
+- `--doctor` reports backend, device, API version, vendor/device ids, whether
+  the device is software, whether software was allowed, the enabled instance
+  extensions, queue family and portability-subset status.
+- **Limitations:** presentation uses FIFO (vsync); there is no swapchain
+  mailbox/tearing control, no MSAA, no subpixel (LCD) text antialiasing, and
+  the meaning of colours on an offscreen UNORM target is linear (tests account
+  for this).
+
+## Building and testing
+
+```sh
+cargo build --workspace
+cargo test --workspace                      # unit + offscreen GPU tests
+HF_CPU_ICD=/path/to/cpu_icd.json \
+  cargo test --workspace                    # exercises the software gate + CPU tests
+```
+
+GPU tests run on whatever Vulkan device is visible. In CI, point
+`VK_ICD_FILENAMES` at a CPU ICD (SwiftShader or lavapipe) so the tests need no
+GPU; the `software_gate` integration test additionally needs
+`HF_VK_TEST_CPU_ICD` pointing at the same file (it overrides ICD selection for
+its own process and is skipped otherwise).
+
+`scripts/native-smoke.sh` is an end-to-end windowed check: it launches the
+binary under `xvfb-run` (unsetting `WAYLAND_DISPLAY` so X11 is used), types a
+command, opens a split, the palette, changes theme and runs a search, then
+checks that the screenshots actually changed and the app stayed alive. Set
+`HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
+`--software-vulkan` is refused); leave it unset to use the machine's GPU.
+
+Test coverage today (≈140 tests):
+
+| Crate | What is covered |
+|---|---|
+| `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
+| `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
+| `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, key/mouse encoding |
+| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, palette filtering/selection, winit key mapping and shortcuts, CLI parsing and help text; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour via `scripts/native-smoke.sh` |
+
+## Feature matrix (native app today)
+
+| Area | State |
+|---|---|
+| Shell in a PTY, colours, truecolor, cursor, wide chars, combining marks | works |
+| Tabs, split panes, draggable dividers, focus, close pane, tab cycling | works |
+| Scrollback (10k lines), wheel scrolling, Ctrl+Shift+Home/End, scrollbar | works |
+| Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste) | works |
+| Search bar (regex, case toggle via UI not yet exposed), highlights, next/prev, jump to match | works (literal only from the UI; `Search` supports regex) |
+| Command palette (fuzzy substring filter, shortcuts shown) | works |
+| Themes (Hive Dark/Light, Nord, Gruvbox), zoom, help overlay, exited banner + Enter to restart | works |
+| Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
+| Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
+| OSC title/clipboard/prompt marks/cwd events, Kitty graphics display | core + rendering work; cwd/prompt marks not yet used by UI chrome |
+| IME commit | basic (`Ime::Commit` writes text) |
+| Linux X11 + Wayland surfaces, Windows surface, macOS MoltenVK surface | code paths present; verified at runtime on Linux X11 only |
+
+## Remaining work
+
+The native app is a working slice, not the full feature set of the Tauri app.
+In rough priority order:
+
+1. **macOS and Windows runtime validation** (build + smoke on real machines;
+   MoltenVK dylib bundling/ICD json in the `.app`, Windows HWND surface).
+2. **Wire the existing backend into the native app** — `src-tauri/src` holds
+   the git worktrees/status/graph, workspace persistence, agent profiles,
+   environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
+   updater, notifications, plugins. Today the native app only uses its own PTY
+   code in `crates/hivefield-app/src/session.rs`.
+3. **Chrome parity** — left/right sidebars (workspaces, sessions, agent
+   status, git, files, todo.txt), settings pages, snippets, special-keys bar,
+   block navigation (OSC 133), broadcast, transparency.
+4. **Terminal details** — reflow on resize (currently overlap-preserving, not
+   reflowing), ligatures, hyperlink interaction (Ctrl+click), OSC 52 copy in
+   the UI, mouse drag auto-scroll, search regex/case toggles in the UI.
+5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
+   installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
+   shared VT core if desired.
+6. **Accessibility and plugins** — a GPU-drawn grid has no accessibility tree;
+   the JS plugin host has no webview to run in.

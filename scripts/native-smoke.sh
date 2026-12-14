@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Windowed smoke test for the native Vulkan renderer (`crates/hivefield-app`).
+#
+# Launches `hivefield` on a private Xvfb display, types a command, and checks
+# that frames actually render (screenshots differ) and the process stays up.
+# Uses whatever Vulkan device the machine has; set HF_CPU_ICD to a CPU-only
+# Vulkan ICD json (SwiftShader / lavapipe) to exercise the explicit
+# `--software-vulkan` path instead. With HF_CPU_ICD set, the test also checks
+# that starting WITHOUT the flag is refused.
+#
+# Requires: xvfb-run, xdotool, ffmpeg. Exits 0 (skipped) if they are missing.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+if ! command -v xvfb-run >/dev/null || ! command -v xdotool >/dev/null || ! command -v ffmpeg >/dev/null; then
+    echo "native-smoke: skipping (needs xvfb-run, xdotool and ffmpeg)"
+    exit 0
+fi
+
+cargo build -p hivefield-app --offline 2>/dev/null || cargo build -p hivefield-app
+bin="$root/target/debug/hivefield"
+out="${HF_SMOKE_OUT:-$(mktemp -d)}"
+mkdir -p "$out"
+
+args=()
+unset WAYLAND_DISPLAY || true
+if [[ -n "${HF_CPU_ICD:-}" ]]; then
+    export VK_ICD_FILENAMES="$HF_CPU_ICD"
+    export VK_DRIVER_FILES="$HF_CPU_ICD"
+    args+=(--software-vulkan)
+fi
+
+# 1. CPU-only device without the flag must be refused, naming the flag.
+if [[ -n "${HF_CPU_ICD:-}" ]]; then
+    if "$bin" --doctor >"$out/refused.log" 2>&1; then
+        echo "native-smoke: FAIL — CPU Vulkan device accepted without --software-vulkan" >&2
+        exit 1
+    fi
+    grep -q -- "--software-vulkan" "$out/refused.log" || {
+        echo "native-smoke: FAIL — refusal message does not name --software-vulkan" >&2
+        cat "$out/refused.log" >&2
+        exit 1
+    }
+fi
+
+# 2. --doctor succeeds and reports the Vulkan backend.
+"$bin" --doctor "${args[@]}" >"$out/doctor.log" 2>&1
+grep -q "backend: vulkan" "$out/doctor.log"
+grep -q "renderer: custom 2D renderer, Vulkan-only backend" "$out/doctor.log"
+
+# 3. Run windowed on a private display.
+set +e
+xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
+    set -u
+    bin="$1"; out="$2"; shift 2
+    "$bin" "$@" >"$out/app.log" 2>&1 &
+    pid=$!
+    sleep 3
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "native-smoke: app exited early" >&2
+        cat "$out/app.log" >&2
+        exit 1
+    fi
+    win=$(xdotool search --onlyvisible --name "hiveField" | head -1)
+    if [ -z "$win" ]; then
+        echo "native-smoke: no visible window found" >&2
+        kill "$pid" 2>/dev/null
+        exit 1
+    fi
+    snap() { ffmpeg -loglevel error -f x11grab -video_size 1100x700 -i "$DISPLAY" -frames:v 1 -y "$out/$1"; }
+    snap before.png
+    xdotool windowfocus "$win"
+    xdotool mousemove 300 300 click 1
+    sleep 0.3
+    xdotool type --delay 30 "echo smoke-\$\$; seq 1 120"
+    xdotool key Return
+    sleep 1.0
+    snap after.png
+    # Split, palette, search, theme: exercise the main chrome paths.
+    xdotool key ctrl+shift+d; sleep 0.6
+    xdotool type --delay 30 "echo split-ok"; xdotool key Return; sleep 0.5
+    snap split.png
+    xdotool key ctrl+shift+p; sleep 0.4
+    xdotool type --delay 30 "theme"; sleep 0.3
+    snap palette.png
+    xdotool key Escape; sleep 0.3
+    xdotool key ctrl+shift+k; sleep 0.4
+    snap theme.png
+    xdotool key ctrl+shift+f; sleep 0.3; xdotool type --delay 40 "120"; sleep 0.4
+    snap search.png
+    xdotool key Escape; sleep 0.2
+    kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    exit 0
+' _ "$bin" "$out" "${args[@]}"
+status=$?
+set -e
+if [[ $status -ne 0 ]]; then
+    echo "native-smoke: FAIL (status $status)" >&2
+    exit 1
+fi
+
+# 4. Frames changed after typing, and interactive UI states differ from each other.
+if cmp -s "$out/before.png" "$out/after.png"; then
+    echo "native-smoke: FAIL — screen did not change after typing" >&2
+    exit 1
+fi
+if cmp -s "$out/after.png" "$out/split.png"; then
+    echo "native-smoke: FAIL — splitting did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/before.png" "$out/theme.png"; then
+    echo "native-smoke: FAIL — theme change did not change the screen" >&2
+    exit 1
+fi
+grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
+
+echo "native-smoke: OK (screenshots in $out)"

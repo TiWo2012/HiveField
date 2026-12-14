@@ -115,14 +115,6 @@ impl VkBackend {
     }
 }
 
-fn map_vk(result: Result<(), vk::Result>, what: &str) -> GfxResult<()> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => Err(GfxError::OutOfDate),
-        Err(e) => Err(GfxError::Backend(format!("{what}: {e:?}"))),
-    }
-}
-
 impl Rhi for VkBackend {
     fn backend_name(&self) -> &'static str {
         "vulkan"
@@ -266,7 +258,7 @@ impl Drop for VkBackend {
             }
             #[cfg(target_os = "linux")]
             for conn in self.xcb_conns.drain(..) {
-                unsafe { init::xcb::disconnect(conn) };
+                init::xcb::disconnect(conn);
             }
             self.instance.destroy_instance(None);
         }
