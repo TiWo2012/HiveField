@@ -101,6 +101,9 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+f; sleep 0.3; xdotool type --delay 40 "120"; sleep 0.4
     snap search.png
     xdotool key Escape; sleep 0.2
+    xdotool key ctrl+shift+g; sleep 0.8
+    snap git.png
+    xdotool key Escape; sleep 0.2
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -134,6 +137,10 @@ if cmp -s "$out/after.png" "$out/split.png"; then
 fi
 if cmp -s "$out/before.png" "$out/theme.png"; then
     echo "native-smoke: FAIL — theme change did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/theme.png" "$out/git.png"; then
+    echo "native-smoke: FAIL — git changes panel did not change the screen" >&2
     exit 1
 fi
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }

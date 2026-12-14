@@ -21,6 +21,7 @@ use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
+use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
@@ -116,6 +117,11 @@ pub struct App {
     hover_link: Option<String>,
     link_cursor: bool,
     osc52_pending: Option<String>,
+    git: HashMap<PaneId, (PathBuf, Option<GitSummary>)>,
+    git_query: Option<(PathBuf, Instant)>,
+    git_pending: bool,
+    git_panel_open: bool,
+    last_git_tick: Instant,
 }
 
 impl App {
@@ -175,6 +181,11 @@ impl App {
             hover_link: None,
             link_cursor: false,
             osc52_pending: None,
+            git: HashMap::new(),
+            git_query: None,
+            git_pending: false,
+            git_panel_open: false,
+            last_git_tick: Instant::now(),
         }
     }
 
@@ -508,6 +519,43 @@ impl App {
         true
     }
 
+    // ---- git summary ----
+
+    fn pane_cwd(&self, pane: PaneId) -> Option<PathBuf> {
+        let p = self.panes.get(&pane)?;
+        p.session.current_cwd().or_else(|| p.cwd.clone())
+    }
+
+    /// Kick off a background `git status` for the active pane when its
+    /// directory changed or the last result is stale.
+    fn tick_git(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_git_tick) < Duration::from_millis(1500) {
+            return;
+        }
+        self.last_git_tick = now;
+        let Some(pane) = self.active_pane_id() else { return };
+        let Some(dir) = self.pane_cwd(pane) else { return };
+        let fresh = match &self.git_query {
+            Some((qdir, at)) => *qdir == dir && now.duration_since(*at) < Duration::from_millis(2500),
+            None => false,
+        };
+        if self.git_pending && self.git_query.as_ref().map(|(d, _)| *d == dir).unwrap_or(false) {
+            return;
+        }
+        let has_result = self.git.get(&pane).map(|(d, _)| *d == dir).unwrap_or(false);
+        if !force && fresh && has_result {
+            return;
+        }
+        self.git_query = Some((dir.clone(), now));
+        self.git_pending = true;
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new().name("git-status".into()).spawn(move || {
+            let summary = gitinfo::read_status(&dir);
+            proxy.send(UserEvent::Git { pane, dir, summary });
+        });
+    }
+
     // ---- links ----
 
     /// Update the hovered link under the pointer (only with Ctrl held) and
@@ -816,6 +864,13 @@ impl App {
             Command::Copy => self.copy_selection(),
             Command::Paste => self.paste_clipboard(),
             Command::Find => self.open_search(),
+            Command::Git => {
+                self.git_panel_open = !self.git_panel_open;
+                if self.git_panel_open {
+                    self.git_query = None;
+                    self.git_pending = false;
+                }
+            }
             Command::Palette => self.open_palette(),
             Command::NextTheme => {
                 let themes = Theme::all();
@@ -933,6 +988,11 @@ impl App {
         }
         let mods = self.modifiers;
         let key = event.logical_key.clone();
+        if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
+            self.git_panel_open = false;
+            self.needs_redraw = true;
+            return;
+        }
         if self.help_open {
             let closes = matches!(key, WKey::Named(NamedKey::Escape) | WKey::Named(NamedKey::F1)) || keys::shortcut(&key, mods) == Some(Command::Help);
             if closes {
@@ -1053,6 +1113,12 @@ impl App {
                 }
                 if y < self.content_rect().y || y > self.content_rect().y + self.content_rect().h {
                     return;
+                }
+                if self.git_panel_open {
+                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale);
+                    if !panel.contains(x, y) {
+                        self.git_panel_open = false;
+                    }
                 }
                 // Search bar click stays in the search bar.
                 if self.search.is_some() {
@@ -1374,12 +1440,22 @@ impl App {
         };
         let right_w = renderer.text_width(&right, spx, 400);
         renderer.draw_text(status.w - right_w - 10.0 * scale, sy, &right, spx, 400, theme.chrome_fg.scale_rgb(0.85));
+        let left_w = renderer.text_width(&left, spx, 500);
+        let mut used = left_w + 10.0 * scale;
+        if let Some(pane) = active_pane {
+            if let Some((_, Some(summary))) = self.git.get(&pane) {
+                let label = truncate_ui(&mut renderer, &format!("git: {}", summary.label()), spx, 500, (status.w * 0.3).max(60.0));
+                let gw = renderer.text_width(&label, spx, 500);
+                used += 16.0 * scale;
+                renderer.draw_text(used, sy, &label, spx, 500, theme.accent);
+                used += gw;
+            }
+        }
         if let Some(url) = self.hover_link.clone() {
-            let left_w = renderer.text_width(&left, spx, 500);
-            let avail = status.w - right_w - left_w - 60.0 * scale;
+            let avail = status.w - right_w - used - 40.0 * scale;
             if avail > 80.0 * scale {
                 let hint = truncate_ui(&mut renderer, &format!("Ctrl+click to open {url}"), spx, 500, avail);
-                renderer.draw_text(left_w + 28.0 * scale, sy, &hint, spx, 500, theme.accent);
+                renderer.draw_text(used + 20.0 * scale, sy, &hint, spx, 500, theme.accent);
             }
         }
 
@@ -1452,6 +1528,53 @@ impl App {
                 renderer.draw_text(list.x + 10.0 * scale, ry + 5.0 * scale, cmd.label(), UI_PX * scale, if selected { 700 } else { 500 }, theme.chrome_fg);
                 let sw = renderer.text_width(cmd.shortcut(), UI_PX * scale, 400);
                 renderer.draw_text(list.x + list.w - sw - 10.0 * scale, ry + 5.0 * scale, cmd.shortcut(), UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+            }
+        }
+
+        // ---- git changes panel ----
+        if self.git_panel_open {
+            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale);
+            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
+            let summary = active_pane.and_then(|id| self.git.get(&id)).and_then(|(_, s)| s.clone());
+            let title = match &summary {
+                Some(s) => format!("Git changes  ·  {}", s.label()),
+                None => "Git changes".to_string(),
+            };
+            let title = truncate_ui(&mut renderer, &title, 14.0 * scale, 700, panel.w - 24.0 * scale);
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.0 * scale, 700, theme.chrome_fg);
+            renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 34.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
+            match &summary {
+                None => {
+                    renderer.draw_text(panel.x + 12.0 * scale, panel.y + 46.0 * scale, "Not a git repository (or git is not installed)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                }
+                Some(s) if s.files.is_empty() => {
+                    renderer.draw_text(panel.x + 12.0 * scale, panel.y + 46.0 * scale, "Working tree clean", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                    if let Some(up) = &s.upstream {
+                        renderer.draw_text(panel.x + 12.0 * scale, panel.y + 68.0 * scale, &format!("upstream: {up}"), UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                    }
+                }
+                Some(s) => {
+                    let row_h = 22.0 * scale;
+                    let rows = ((panel.h - 48.0 * scale) / row_h).floor() as usize;
+                    for (row, file) in s.files.iter().take(rows).enumerate() {
+                        let ry = panel.y + 44.0 * scale + row as f32 * row_h;
+                        let (badge, color) = match file.state {
+                            FileState::Staged => ('A', Rgba::from_hex("#a6e3a1")),
+                            FileState::Unstaged => ('M', Rgba::from_hex("#f9e2af")),
+                            FileState::Untracked => ('?', theme.chrome_fg.scale_rgb(0.6)),
+                            FileState::Conflicted => ('U', Rgba::from_hex("#f38ba8")),
+                            FileState::Renamed => ('R', Rgba::from_hex("#89b4fa")),
+                        };
+                        renderer.draw_text(panel.x + 12.0 * scale, ry, &badge.to_string(), UI_PX * scale, 700, color);
+                        let path = truncate_ui(&mut renderer, &file.path, UI_PX * scale, 400, panel.w - 44.0 * scale);
+                        renderer.draw_text(panel.x + 28.0 * scale, ry, &path, UI_PX * scale, 400, theme.chrome_fg);
+                    }
+                    if s.files.len() > rows {
+                        let more = format!("… {} more", s.files.len() - rows);
+                        renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 22.0 * scale, &more, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+                    }
+                }
             }
         }
 
@@ -1675,6 +1798,11 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Output { pane, data } => self.on_pty_output(pane, &data),
             UserEvent::Exit { pane, code } => self.on_pty_exit(pane, code),
+            UserEvent::Git { pane, dir, summary } => {
+                self.git_pending = false;
+                self.git.insert(pane, (dir, summary));
+                self.needs_redraw = true;
+            }
         }
     }
 
@@ -1683,6 +1811,7 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
             return;
         }
+        self.tick_git(self.git_panel_open);
         let now = Instant::now();
         if now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;

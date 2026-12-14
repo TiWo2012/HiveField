@@ -123,6 +123,16 @@ pub fn palette_row_at(list: Box2, y: f32, scroll: usize, item_h: f32) -> Option<
     Some(scroll + ((y - list.y) / item_h).floor() as usize)
 }
 
+/// Right-hand overlay listing git changes (between the tab and status bars).
+pub fn git_panel_box(window_w: f32, window_h: f32, scale: f32) -> Box2 {
+    let top = TOP_BAR * scale;
+    let bottom = STATUS_BAR * scale;
+    let w = (window_w * 0.42).clamp(240.0 * scale, 420.0 * scale).min(window_w);
+    let y = top + 6.0 * scale;
+    let h = (window_h - top - bottom - 12.0 * scale).max(0.0);
+    Box2::new(window_w - w - 6.0 * scale, y, w, h)
+}
+
 /// Search bar under the tab bar, right-aligned.
 pub fn search_bar(window_w: f32, top: f32) -> Box2 {
     let w = (window_w - 40.0).clamp(260.0, 460.0);
@@ -242,6 +252,22 @@ mod tests {
         assert_eq!(reveal_line_offset(100, 100), 0);
         assert_eq!(reveal_line_offset(130, 100), 0);
         assert_eq!(reveal_line_offset(5, 0), 0);
+    }
+
+    #[test]
+    fn git_panel_sits_on_the_right_between_the_bars() {
+        let p = git_panel_box(1100.0, 700.0, 1.0);
+        assert_eq!(p.w, 420.0);
+        assert_eq!(p.x + p.w, 1100.0 - 6.0);
+        assert_eq!(p.y, 40.0);
+        assert_eq!(p.y + p.h, 700.0 - 22.0 - 6.0);
+        // Narrow windows clamp to a usable fraction without leaving the window.
+        let p = git_panel_box(400.0, 300.0, 1.0);
+        assert_eq!(p.w, 240.0);
+        assert!(p.x >= 0.0 && p.x + p.w <= 400.0);
+        // HiDPI scaling scales the panel.
+        let p2 = git_panel_box(2200.0, 1400.0, 2.0);
+        assert_eq!(p2.w, 840.0);
     }
 
     #[test]

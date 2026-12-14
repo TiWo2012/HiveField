@@ -8,6 +8,7 @@ use std::sync::mpsc::Sender;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use winit::event_loop::EventLoopProxy;
 
+use crate::gitinfo::GitSummary;
 use crate::layout::PaneId;
 
 /// Events delivered from PTY reader threads to the UI loop.
@@ -15,6 +16,8 @@ use crate::layout::PaneId;
 pub enum UserEvent {
     Output { pane: PaneId, data: Vec<u8> },
     Exit { pane: PaneId, code: Option<i32> },
+    /// Result of a background `git status` query for a pane's directory.
+    Git { pane: PaneId, dir: std::path::PathBuf, summary: Option<GitSummary> },
 }
 
 /// Where PTY threads deliver events (the winit proxy in the app, a channel in
