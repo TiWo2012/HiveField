@@ -18,8 +18,9 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check": "biome check . --error-on-warnings",
-    "dev": "bun run build",
-    "dev:no-reload": "tauri dev --no-watch --no-dev-server"
+    "dev": "tauri dev --no-watch --no-dev-server",
+    "dev:no-reload": "tauri dev --no-watch --no-dev-server",
+    "tauri": "bun scripts/tauri.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.12.0",

@@ -254,7 +254,8 @@ details, settings, and keybindings.
 bun install                  # frontend dependencies
 bun run setup                # one-time: install the Git hooks
 (cd src-tauri && cargo build) # Rust backend
-bun run tauri dev            # dev mode (hot-reload frontend)
+bun run tauri dev            # dev mode (builds once, no hot reload)
+bun run dev                  # same, without going through `tauri`
 ```
 
 Run `bun run build`, `bunx tsc --noEmit`, `bun test`, `bun run check`, and

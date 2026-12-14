@@ -258,7 +258,7 @@ intermediate commit). Order within the branch:
 - [ ] `cargo test` in `src-tauri/` passes (pty tests use `MockRuntime`; they
       don't reference ghostty once `pty.rs` is restored)
 
-**Manual (dev build: `bun run dev:no-reload` or `tauri dev`):**
+**Manual (dev build: `bun run dev` or `bun run tauri dev`):**
 - [ ] New raw + agent sessions render, prompt visible, output streams live
 - [ ] **Scrollback**: `seq 1 5000` → wheel up/down works, PageUp/PageDown,
       typing re-pins to bottom, no "stuck scroll" freeze (restored

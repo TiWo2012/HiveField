@@ -30,9 +30,15 @@ bun run setup
 # Build the Rust backend
 (cd src-tauri && cargo build)
 
-# Launch in dev mode (hot-reload frontend, restart backend on changes)
+# Launch in dev mode (builds once; no file watching, hot reload or dev server)
 bun run tauri dev
+# or directly:
+bun run dev
 ```
+
+Dev launches disable Tauri's file watcher and built-in static dev server
+(`--no-watch --no-dev-server`), so merging branches or changing files does not
+rebuild or restart the running app. Re-run the command to pick up changes.
 
 `bun run setup` installs the checked-in `.githooks/pre-commit` hook, which runs
 `bun run build`, the TypeScript typecheck, and `cargo test` when the commit
