@@ -15,6 +15,7 @@ import { getSettings } from "./settings";
 import {
   checkForUpdates,
   installUpdate,
+  isDevBuild,
   onUpdateDone,
   onUpdateProgress,
   type UpdateInfo,
@@ -40,6 +41,10 @@ function el<K extends keyof HTMLElementTagNameMap>(
 export async function checkForUpdatesOnStartup(): Promise<void> {
   if (document.querySelector(".update-prompt")) return;
   try {
+    // Dev builds (`tauri dev`) must never check GitHub or prompt to replace
+    // themselves with a published release. The manual Settings check still
+    // works if you explicitly want it.
+    if (await isDevBuild()) return;
     const info = await checkForUpdates(getSettings().updateSource);
     if (info.updateAvailable) showUpdatePrompt(info);
   } catch (err) {

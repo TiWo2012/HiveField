@@ -40,6 +40,14 @@ pub(crate) fn open_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// IPC command: whether this is a debug build (what `tauri dev` produces).
+/// The frontend uses it to skip the automatic startup update check while
+/// developing, so a dev build never prompts to install a release over itself.
+#[tauri::command]
+pub(crate) fn is_dev_build() -> bool {
+    cfg!(debug_assertions)
+}
+
 /// IPC command: return a flat diagnostics blob — version, OS/arch, install
 /// dir, launch dir, git context, settings schema version, worktree base dir,
 /// and the log file path — for pasting into bug reports

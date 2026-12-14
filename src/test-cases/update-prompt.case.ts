@@ -58,12 +58,16 @@ const baseInfo: Info = {
 
 let checkResult: Info | undefined;
 let checkError: string | undefined;
+let devBuild = false;
+let checks = 0;
 let installs = 0;
 let progressHandler: ((progress: { percent: number; total: number }) => void) | undefined;
 let doneHandler: ((done: { version: string; path: string }) => void) | undefined;
 
 mock.module("../updater", () => ({
+  isDevBuild: async () => devBuild,
   checkForUpdates: async () => {
+    checks++;
     if (checkError) throw checkError;
     return checkResult;
   },
@@ -95,6 +99,8 @@ beforeEach(() => {
   document.body.replaceChildren();
   checkResult = { ...baseInfo };
   checkError = undefined;
+  devBuild = false;
+  checks = 0;
   installs = 0;
   progressHandler = undefined;
   doneHandler = undefined;
@@ -109,6 +115,13 @@ describe("startup update check", () => {
     expect(modal?.querySelector(".update-prompt-version")?.textContent).toBe("v1.1.0");
     expect(modal?.querySelector(".update-prompt-running")?.textContent).toContain("v1.0.0");
     expect(modal?.querySelector(".update-prompt-notes")?.textContent).toContain("Faster startup");
+  });
+
+  test("does not check or prompt in a dev build", async () => {
+    devBuild = true;
+    await checkForUpdatesOnStartup();
+    expect(checks).toBe(0);
+    expect(document.querySelector(".update-prompt")).toBeNull();
   });
 
   test("stays silent when already up to date", async () => {

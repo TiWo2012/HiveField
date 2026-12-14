@@ -13,6 +13,7 @@ const unlistenCalls: string[] = [];
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: unknown) => {
     invokes.push({ cmd, args });
+    if (cmd === "is_dev_build") return false;
     if (cmd === "updater_check") return { currentVersion: "1.0.0", latestVersion: "1.1.0" };
     if (cmd === "updater_install") return { version: "1.1.0", path: "/opt/hivefield" };
     throw new Error(`unexpected command ${cmd}`);
@@ -29,11 +30,16 @@ mock.module("@tauri-apps/api/event", () => ({
   },
 }));
 
-const { checkForUpdates, installUpdate, onUpdateDone, onUpdateProgress } = await import(
+const { checkForUpdates, installUpdate, isDevBuild, onUpdateDone, onUpdateProgress } = await import(
   "../updater"
 );
 
 describe("updater commands", () => {
+  test("isDevBuild invokes is_dev_build", async () => {
+    expect(await isDevBuild()).toBe(false);
+    expect(invokes.at(-1)).toEqual({ cmd: "is_dev_build", args: undefined });
+  });
+
   test("checkForUpdates invokes updater_check and returns its result", async () => {
     const info = await checkForUpdates();
     expect(invokes.at(-1)).toEqual({ cmd: "updater_check", args: { source: "stable" } });
