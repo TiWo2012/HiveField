@@ -138,6 +138,7 @@ pub fn run() {
             updater::install::updater_check,
             updater::install::updater_install,
             commands::system::diagnostics,
+            commands::system::is_dev_build,
             demo::demo_report,
             api::api_respond,
             api::web_dashboard_url

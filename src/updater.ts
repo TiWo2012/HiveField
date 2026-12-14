@@ -60,6 +60,11 @@ export interface UpdateDone {
   path: string;
 }
 
+/** Whether the backend is a debug build (`tauri dev` / unoptimized cargo). */
+export function isDevBuild(): Promise<boolean> {
+  return invoke<boolean>("is_dev_build");
+}
+
 /** Query the backend for the latest release info (no download). */
 export function checkForUpdates(source: UpdateSource = "stable"): Promise<UpdateInfo> {
   return invoke<UpdateInfo>("updater_check", { source });
