@@ -2,37 +2,43 @@
 //! the custom-drawn UI (tab bar, status bar, search bar, palette, help).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hivefield_gfx::{ClearValue, Rhi, SurfaceId, SurfaceTarget, WindowTarget};
 use hivefield_gfx_vk::{VkBackend, VkOptions};
 use hivefield_render::{CellMetrics, Rect as DrawRect, Renderer, Rgba, TerminalStyle, TerminalView, Theme};
-use hivefield_term::{encode_key, encode_mouse, encode_paste, Key, Mods, MouseButton, MouseEventKind, Search, Selection, SelectionMode, Term};
+use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, Search, Selection, SelectionMode, Term};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use crate::commands::{self, Command};
+use crate::config::{self, PersistedSettings};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::ui::{self, Box2, TabHit};
+use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedTab, SavedWorkspace};
 use crate::Options;
 
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const UI_PX: f32 = 13.0;
-const TERM_PX: f32 = 15.0;
 const TERM_LINE_HEIGHT: f32 = 1.3;
 
 struct PaneState {
     term: Term,
     session: Session,
+    /// Directory the shell was started in (fallback when the live cwd isn't
+    /// readable).
+    cwd: Option<PathBuf>,
     title: String,
     scroll_offset: usize,
     selection: Option<Selection>,
@@ -103,16 +109,34 @@ pub struct App {
     pane_rects: HashMap<PaneId, layout::Rect>,
     last_title: String,
     quit: bool,
+    launch_dir: PathBuf,
+    config_dir: Option<PathBuf>,
+    font_size: f32,
+    font_family: Option<String>,
+    hover_link: Option<String>,
+    link_cursor: bool,
+    osc52_pending: Option<String>,
 }
 
 impl App {
     pub fn new(options: Options, proxy: EventLoopProxy<UserEvent>) -> Self {
+        let config_dir = config::config_dir();
+        let persisted = config_dir.as_deref().map(config::load_settings).unwrap_or_default();
         let themes = Theme::all();
-        let theme_index = options
-            .theme
-            .as_deref()
-            .and_then(|name| themes.iter().position(|t| t.name.eq_ignore_ascii_case(name)))
+        let wanted_theme = options.theme.clone().unwrap_or_else(|| persisted.theme.clone());
+        let theme_index = themes
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(&wanted_theme))
             .unwrap_or(0);
+        let launch_dir = options
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .and_then(|d| d.canonicalize().ok().or(Some(d)))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let font_size = options.font_size.unwrap_or(persisted.font_size).clamp(config::MIN_FONT_PX, config::MAX_FONT_PX);
+        let font_family = options.font.clone().or_else(|| persisted.font_family.clone()).filter(|f| !f.trim().is_empty());
+        let zoom = persisted.zoom;
         Self {
             options,
             proxy,
@@ -127,7 +151,7 @@ impl App {
             active_tab: 0,
             next_pane: 1,
             theme: themes[theme_index].clone(),
-            zoom: 1.0,
+            zoom,
             theme_index,
             search: None,
             palette: None,
@@ -144,6 +168,13 @@ impl App {
             pane_rects: HashMap::new(),
             last_title: String::new(),
             quit: false,
+            launch_dir,
+            config_dir,
+            font_size,
+            font_family,
+            hover_link: None,
+            link_cursor: false,
+            osc52_pending: None,
         }
     }
 
@@ -161,11 +192,11 @@ impl App {
 
     fn term_style(&self) -> TerminalStyle {
         TerminalStyle {
-            px: TERM_PX * self.zoom * self.scale,
+            px: self.font_size * self.zoom * self.scale,
             line_height: TERM_LINE_HEIGHT,
             bold_weight: 700,
             italic: false,
-            family: None,
+            family: self.font_family.clone(),
         }
     }
 
@@ -225,10 +256,10 @@ impl App {
 
     // ---- panes / tabs ----
 
-    fn spawn_pane(&mut self, cols: usize, rows: usize) -> Result<PaneId, String> {
+    fn spawn_pane(&mut self, cols: usize, rows: usize, cwd_override: Option<PathBuf>) -> Result<PaneId, String> {
         let id = self.next_pane;
-        let cwd = self.options.cwd.clone().or_else(|| std::env::current_dir().ok());
-        let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd);
+        let cwd = cwd_override.or_else(|| Some(self.launch_dir.clone())).or_else(|| std::env::current_dir().ok());
+        let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd.clone());
         if let Some(shell) = &self.options.shell {
             opts.program = shell.clone();
         }
@@ -241,6 +272,7 @@ impl App {
             PaneState {
                 term,
                 session,
+                cwd,
                 title: String::new(),
                 scroll_offset: 0,
                 selection: None,
@@ -256,11 +288,12 @@ impl App {
 
     fn new_tab(&mut self) {
         let (cols, rows) = self.default_grid();
-        match self.spawn_pane(cols, rows) {
+        match self.spawn_pane(cols, rows, None) {
             Ok(id) => {
                 self.tabs.push(Tab::new(id));
                 self.active_tab = self.tabs.len() - 1;
                 self.focus_changed();
+                self.save_workspace();
             }
             Err(e) => log::error!("could not start shell: {e}"),
         }
@@ -277,7 +310,8 @@ impl App {
             Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * ratio, rect.w, rect.h * (1.0 - ratio)),
         };
         let (cols, rows) = self.grid_for_rect(new_rect);
-        match self.spawn_pane(cols, rows) {
+        let active = self.active_pane_id();
+        match self.spawn_pane(cols, rows, None) {
             Ok(id) => {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if !tab.split_active(id, axis) {
@@ -286,7 +320,9 @@ impl App {
                         }
                     }
                 }
+                let _ = active;
                 self.focus_changed();
+                self.save_workspace();
             }
             Err(e) => log::error!("could not start shell: {e}"),
         }
@@ -308,6 +344,32 @@ impl App {
             self.active_tab = self.active_tab.min(self.tabs.len() - 1);
         }
         self.focus_changed();
+        self.save_workspace();
+    }
+
+    /// Close a whole tab and every pane in it.
+    fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(index);
+        for id in tab.layout.panes() {
+            if let Some(mut p) = self.panes.remove(&id) {
+                p.session.kill();
+            }
+        }
+        if self.tabs.is_empty() {
+            self.active_tab = 0;
+            self.new_tab();
+            return;
+        }
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        } else if index < self.active_tab {
+            self.active_tab -= 1;
+        }
+        self.focus_changed();
+        self.save_workspace();
     }
 
     fn restart_pane(&mut self, pane: PaneId) {
@@ -332,6 +394,147 @@ impl App {
             }
             Err(e) => log::error!("restart failed: {e}"),
         }
+    }
+
+    // ---- persistence ----
+
+    fn persist_settings(&self) {
+        let Some(dir) = self.config_dir.as_ref() else { return };
+        let settings = PersistedSettings {
+            theme: self.theme.name.clone(),
+            zoom: self.zoom,
+            font_family: self.font_family.clone(),
+            font_size: self.font_size,
+        };
+        if let Err(e) = config::save_settings(dir, &settings) {
+            log::warn!("could not save settings: {e}");
+        }
+    }
+
+    fn workspace_file(&self) -> Option<PathBuf> {
+        let dir = self.config_dir.as_ref()?;
+        Some(workspace_store::workspace_path(dir, &self.launch_dir))
+    }
+
+    fn snapshot_workspace(&self) -> SavedWorkspace {
+        let mut tabs = Vec::new();
+        for tab in &self.tabs {
+            let mut indices: HashMap<PaneId, usize> = HashMap::new();
+            let mut panes: Vec<Option<String>> = Vec::new();
+            for id in tab.layout.panes() {
+                indices.insert(id, panes.len());
+                let cwd = self
+                    .panes
+                    .get(&id)
+                    .and_then(|p| p.session.current_cwd().or_else(|| p.cwd.clone()))
+                    .and_then(|p| p.to_str().map(|s| s.to_string()));
+                panes.push(cwd);
+            }
+            tabs.push(SavedTab {
+                layout: Some(snapshot_layout(&tab.layout, &indices)),
+                active: indices.get(&tab.active).copied().unwrap_or(0),
+                panes,
+            });
+        }
+        SavedWorkspace { tabs, active_tab: self.active_tab.min(self.tabs.len().saturating_sub(1)) }
+    }
+
+    fn save_workspace(&self) {
+        let Some(path) = self.workspace_file() else { return };
+        let snapshot = self.snapshot_workspace();
+        if snapshot.tabs.is_empty() {
+            return;
+        }
+        if let Err(e) = workspace_store::save_workspace(&path, &snapshot) {
+            log::warn!("could not save workspace: {e}");
+        }
+    }
+
+    fn restore_workspace(&mut self) -> bool {
+        let Some(path) = self.workspace_file() else { return false };
+        let Some(saved) = workspace_store::load_workspace(&path) else { return false };
+        let mut tabs: Vec<Tab> = Vec::new();
+        for saved_tab in saved.tabs {
+            let Some(saved_layout) = saved_tab.layout.as_ref() else { continue };
+            let mut map: HashMap<usize, PaneId> = HashMap::new();
+            let mut ids: Vec<PaneId> = Vec::new();
+            let mut failed = false;
+            for idx in saved_layout.leaves() {
+                let cwd = saved_tab
+                    .panes
+                    .get(idx)
+                    .cloned()
+                    .flatten()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir());
+                match self.spawn_pane(2, 2, cwd) {
+                    Ok(id) => {
+                        map.insert(idx, id);
+                        ids.push(id);
+                    }
+                    Err(e) => {
+                        log::warn!("workspace restore: could not start shell: {e}");
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            if failed {
+                for id in ids {
+                    if let Some(mut p) = self.panes.remove(&id) {
+                        p.session.kill();
+                    }
+                }
+                continue;
+            }
+            let Some(live) = restore_layout(saved_layout, &map) else {
+                for id in ids {
+                    if let Some(mut p) = self.panes.remove(&id) {
+                        p.session.kill();
+                    }
+                }
+                continue;
+            };
+            let active = map.get(&saved_tab.active).copied().unwrap_or_else(|| map.values().next().copied().unwrap_or(0));
+            tabs.push(Tab { layout: live, active });
+        }
+        if tabs.is_empty() {
+            return false;
+        }
+        self.tabs = tabs;
+        self.active_tab = saved.active_tab.min(self.tabs.len() - 1);
+        log::info!("restored workspace: {} tab(s)", self.tabs.len());
+        self.focus_changed();
+        true
+    }
+
+    // ---- links ----
+
+    /// Update the hovered link under the pointer (only with Ctrl held) and
+    /// the window cursor shape. Returns the link, if any.
+    fn refresh_hover_link(&mut self) -> Option<String> {
+        let link = if self.modifiers.control_key() && self.drag.is_none() && self.palette.is_none() && !self.help_open {
+            let (x, y) = self.pointer;
+            self.pane_at(x, y).and_then(|pane| {
+                let hit = self.cell_at(pane, x, y)?;
+                let term = &self.panes.get(&pane)?.term;
+                link_at(term, hit.abs_line, hit.col)
+            })
+        } else {
+            None
+        };
+        if link != self.hover_link {
+            self.hover_link = link.clone();
+            self.needs_redraw = true;
+        }
+        let want_cursor = self.hover_link.is_some();
+        if want_cursor != self.link_cursor {
+            self.link_cursor = want_cursor;
+            if let Some(w) = &self.window {
+                w.set_cursor(if want_cursor { CursorIcon::Pointer } else { CursorIcon::Default });
+            }
+        }
+        self.hover_link.clone()
     }
 
     fn focus_changed(&mut self) {
@@ -478,6 +681,28 @@ impl App {
         if keys::shortcut(key, mods).is_some() {
             return false;
         }
+        // Alt+R toggles regex, Alt+C toggles case sensitivity.
+        if mods.alt_key() && !mods.control_key() {
+            if let WKey::Character(ch) = key {
+                match ch.chars().next().map(|c| c.to_ascii_lowercase()) {
+                    Some('r') => {
+                        if let Some(ui) = self.search.as_mut() {
+                            ui.regex = !ui.regex;
+                        }
+                        self.update_search();
+                        return true;
+                    }
+                    Some('c') => {
+                        if let Some(ui) = self.search.as_mut() {
+                            ui.case_sensitive = !ui.case_sensitive;
+                        }
+                        self.update_search();
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
         match key {
             WKey::Named(NamedKey::Escape) => {
@@ -596,18 +821,22 @@ impl App {
                 let themes = Theme::all();
                 self.theme_index = (self.theme_index + 1) % themes.len();
                 self.theme = themes[self.theme_index].clone();
+                self.persist_settings();
                 self.needs_redraw = true;
             }
             Command::ZoomIn => {
-                self.zoom = (self.zoom * 1.1).min(3.0);
+                self.zoom = (self.zoom * 1.1).min(config::MAX_ZOOM);
+                self.persist_settings();
                 self.needs_redraw = true;
             }
             Command::ZoomOut => {
-                self.zoom = (self.zoom / 1.1).max(0.5);
+                self.zoom = (self.zoom / 1.1).max(config::MIN_ZOOM);
+                self.persist_settings();
                 self.needs_redraw = true;
             }
             Command::ZoomReset => {
                 self.zoom = 1.0;
+                self.persist_settings();
                 self.needs_redraw = true;
             }
             Command::ScrollTop => {
@@ -644,6 +873,7 @@ impl App {
         let Some(p) = self.panes.get_mut(&pane) else { return };
         p.term.feed(data);
         p.had_output = true;
+        let mut bell = false;
         let responses = p.term.take_responses();
         if !responses.is_empty() {
             p.session.write(&responses);
@@ -654,11 +884,22 @@ impl App {
                     p.title = t;
                 }
                 hivefield_term::TermEvent::ClipboardStore(text) => {
-                    if let Some(cb) = self.clipboard.as_mut() {
-                        let _ = cb.set_text(text);
-                    }
+                    self.osc52_pending = Some(text);
+                }
+                hivefield_term::TermEvent::Bell => {
+                    bell = true;
                 }
                 _ => {}
+            }
+        }
+        if let Some(text) = self.osc52_pending.take() {
+            if let Some(cb) = self.clipboard() {
+                let _ = cb.set_text(text);
+            }
+        }
+        if bell && !self.window_focused {
+            if let Some(w) = &self.window {
+                w.request_user_attention(Some(UserAttentionType::Critical));
             }
         }
         if let Some(ui) = self.search.as_mut() {
@@ -780,20 +1021,35 @@ impl App {
                 }
                 // Tab bar.
                 let bar = self.tab_bar_box();
-                if left && bar.contains(x, y) {
-                    let widths: Vec<f32> = self.tabs.iter().map(|t| self.tab_title(t)).collect::<Vec<_>>().iter().map(|s| self.measure_ui(s, UI_PX, 500)).collect();
+                if bar.contains(x, y) {
+                    let titles: Vec<String> = self.tabs.iter().map(|t| self.tab_title(t)).collect();
+                    let widths: Vec<f32> = titles.iter().map(|s| self.measure_ui(s, UI_PX, 500)).collect();
                     let (rects, plus) = ui::tab_layout(&widths, bar);
-                    match ui::tab_hit(&rects, plus, x, y) {
-                        TabHit::Tab(i) => {
+                    if let TabHit::Tab(i) = ui::tab_hit(&rects, plus, x, y) {
+                        let close = ui::tab_close_rect(rects[i], self.scale);
+                        if left && close.contains(x, y) {
+                            self.close_tab(i);
+                            return;
+                        }
+                        if mb == MouseButton::Middle {
+                            self.close_tab(i);
+                            return;
+                        }
+                        if left {
                             self.select_tab(i);
                             return;
                         }
-                        TabHit::NewTab => {
-                            self.new_tab();
-                            return;
-                        }
-                        TabHit::None => return,
                     }
+                    if left {
+                        match ui::tab_hit(&rects, plus, x, y) {
+                            TabHit::NewTab => {
+                                self.new_tab();
+                                return;
+                            }
+                            _ => return,
+                        }
+                    }
+                    return;
                 }
                 if y < self.content_rect().y || y > self.content_rect().y + self.content_rect().h {
                     return;
@@ -837,6 +1093,17 @@ impl App {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
                     }
                     return;
+                }
+                // Ctrl+click opens a link (OSC 8 or bare URL).
+                if self.modifiers.control_key() {
+                    let link = self.cell_at(pane, x, y).and_then(|hit| {
+                        let term = &self.panes.get(&pane)?.term;
+                        link_at(term, hit.abs_line, hit.col)
+                    });
+                    if let Some(url) = link {
+                        open_url(&url);
+                        return;
+                    }
                 }
                 // Selection.
                 let Some(hit) = self.cell_at(pane, x, y) else { return };
@@ -926,6 +1193,7 @@ impl App {
                 }
             }
         }
+        self.refresh_hover_link();
     }
 
     fn on_mouse_wheel(&mut self, delta: MouseScrollDelta) {
@@ -1057,11 +1325,16 @@ impl App {
                 renderer.fill_rect(DrawRect::new(tab_rect.x, tab_rect.y + tab_rect.h - 2.0 * scale, tab_rect.w, 2.0 * scale), theme.accent);
             }
             let fg = if active { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.72) };
-            let max_w = tab_rect.w - 18.0 * scale;
+            let max_w = tab_rect.w - 34.0 * scale;
             let weight = if active { 700 } else { 500 };
             let label = truncate_ui(&mut renderer, &titles[i], UI_PX * scale, weight, max_w);
             let ty = tab_rect.y + (tab_rect.h - UI_PX * scale * 1.25) / 2.0;
             renderer.draw_text(tab_rect.x + 10.0 * scale, ty, &label, UI_PX * scale, weight, fg);
+            let close = ui::tab_close_rect(*tab_rect, scale);
+            let close_fg = theme.chrome_fg.scale_rgb(if active { 0.8 } else { 0.55 });
+            let x_label = "×";
+            let xw = renderer.text_width(x_label, UI_PX * scale, 500);
+            renderer.draw_text(close.x + (close.w - xw) / 2.0, close.y + (close.h - UI_PX * scale * 1.25) / 2.0, x_label, UI_PX * scale, 500, close_fg);
         }
         let plus_fg = theme.chrome_fg.scale_rgb(0.85);
         let plus_label = "+";
@@ -1101,6 +1374,14 @@ impl App {
         };
         let right_w = renderer.text_width(&right, spx, 400);
         renderer.draw_text(status.w - right_w - 10.0 * scale, sy, &right, spx, 400, theme.chrome_fg.scale_rgb(0.85));
+        if let Some(url) = self.hover_link.clone() {
+            let left_w = renderer.text_width(&left, spx, 500);
+            let avail = status.w - right_w - left_w - 60.0 * scale;
+            if avail > 80.0 * scale {
+                let hint = truncate_ui(&mut renderer, &format!("Ctrl+click to open {url}"), spx, 500, avail);
+                renderer.draw_text(left_w + 28.0 * scale, sy, &hint, spx, 500, theme.accent);
+            }
+        }
 
         // ---- exited banner on the active pane ----
         if let Some(id) = active_pane {
@@ -1137,6 +1418,15 @@ impl App {
             };
             let cw = renderer.text_width(&counter, UI_PX * scale, 500);
             renderer.draw_text(bar.x + bar.w - cw - 10.0 * scale, bar.y + 6.0 * scale, &counter, UI_PX * scale, 500, theme.accent);
+            // Toggle indicators: "Aa" = case sensitive, ".*" = regex.
+            let mut chip_x = bar.x + bar.w - cw - 18.0 * scale;
+            for (label, on) in [(".*", ui.regex), ("Aa", ui.case_sensitive)] {
+                let w = renderer.text_width(label, UI_PX * scale * 0.9, 600);
+                chip_x -= w;
+                let fg = if on { theme.accent } else { theme.chrome_fg.scale_rgb(0.4) };
+                renderer.draw_text(chip_x, bar.y + 7.0 * scale, label, UI_PX * scale * 0.9, 600, fg);
+                chip_x -= 8.0 * scale;
+            }
         }
 
         // ---- command palette ----
@@ -1236,9 +1526,77 @@ impl App {
         self.width = size.width;
         self.height = size.height;
         self.scale = scale;
-        self.new_tab();
+        if self.options.no_restore || !self.restore_workspace() {
+            self.new_tab();
+        }
         self.needs_redraw = true;
         Ok(())
+    }
+}
+
+fn snapshot_layout(layout: &layout::Layout, indices: &HashMap<PaneId, usize>) -> SavedLayout {
+    match layout {
+        layout::Layout::Leaf(id) => SavedLayout::Leaf(indices.get(id).copied().unwrap_or(0)),
+        layout::Layout::Split { axis, ratio, first, second } => SavedLayout::Split {
+            axis: match axis {
+                Axis::Horizontal => SavedAxis::Horizontal,
+                Axis::Vertical => SavedAxis::Vertical,
+            },
+            ratio: *ratio,
+            first: Box::new(snapshot_layout(first, indices)),
+            second: Box::new(snapshot_layout(second, indices)),
+        },
+    }
+}
+
+fn restore_layout(saved: &SavedLayout, map: &HashMap<usize, PaneId>) -> Option<layout::Layout> {
+    match saved {
+        SavedLayout::Leaf(i) => map.get(i).map(|id| layout::Layout::leaf(*id)),
+        SavedLayout::Split { axis, ratio, first, second } => {
+            let first = restore_layout(first, map)?;
+            let second = restore_layout(second, map)?;
+            Some(layout::Layout::Split {
+                axis: match axis {
+                    SavedAxis::Horizontal => Axis::Horizontal,
+                    SavedAxis::Vertical => Axis::Vertical,
+                },
+                ratio: if ratio.is_finite() { ratio.clamp(0.1, 0.9) } else { 0.5 },
+                first: Box::new(first),
+                second: Box::new(second),
+            })
+        }
+    }
+}
+
+/// Open a web/mail link with the platform's default handler. Other schemes
+/// are refused so terminal output can't launch arbitrary programs.
+fn open_url(url: &str) {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")) {
+        log::warn!("refusing to open non-web link: {url}");
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        let mut c = ProcessCommand::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = ProcessCommand::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut c = ProcessCommand::new("cmd");
+        c.args(["/C", "start", "", url]);
+        c
+    };
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Err(e) = command.spawn() {
+        log::warn!("could not open link {url}: {e}");
     }
 }
 
@@ -1290,7 +1648,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.needs_redraw = true;
             }
             WindowEvent::RedrawRequested => self.render(),
-            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+                self.refresh_hover_link();
+            }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 if !is_synthetic {
                     self.handle_key(event, event_loop);
@@ -1338,6 +1699,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_workspace();
+        self.persist_settings();
         for (_, mut pane) in self.panes.drain() {
             pane.session.kill();
         }
@@ -1353,3 +1716,79 @@ pub fn run(options: Options) -> Result<(), String> {
 
 #[allow(dead_code)]
 fn _unused(_: &dyn EventSink, _: Key, _: SelectionMode) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids() -> HashMap<PaneId, usize> {
+        HashMap::from([(10, 0), (20, 1), (30, 2)])
+    }
+
+    #[test]
+    fn snapshot_and_restore_roundtrip_a_nested_split_tree() {
+        let mut live = layout::Layout::leaf(10);
+        live.split(10, 20, Axis::Horizontal);
+        live.split(20, 30, Axis::Vertical);
+        if let layout::Layout::Split { ratio, .. } = &mut live {
+            *ratio = 0.33;
+        }
+        let saved = snapshot_layout(&live, &ids());
+        // Leaf order is preserved: 10 -> 0, 20 -> 1, 30 -> 2.
+        if let SavedLayout::Split { axis, ratio, first, second } = &saved {
+            assert_eq!(*axis, SavedAxis::Horizontal);
+            assert!((ratio - 0.33).abs() < 1e-6);
+            assert_eq!(**first, SavedLayout::Leaf(0));
+            match &**second {
+                SavedLayout::Split { axis, first, second, .. } => {
+                    assert_eq!(*axis, SavedAxis::Vertical);
+                    assert_eq!(**first, SavedLayout::Leaf(1));
+                    assert_eq!(**second, SavedLayout::Leaf(2));
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        } else {
+            panic!("expected a split, got {saved:?}");
+        }
+        let reverse: HashMap<usize, PaneId> = HashMap::from([(0, 10), (1, 20), (2, 30)]);
+        let restored = restore_layout(&saved, &reverse).expect("restore");
+        assert_eq!(restored, live);
+        assert_eq!(restored.rects(layout::Rect::new(0.0, 0.0, 100.0, 80.0)).len(), 3);
+    }
+
+    #[test]
+    fn restore_layout_rejects_missing_panes_and_clamps_ratios() {
+        let map: HashMap<usize, PaneId> = HashMap::from([(0, 10)]);
+        let saved = SavedLayout::Split {
+            axis: SavedAxis::Horizontal,
+            ratio: 50.0,
+            first: Box::new(SavedLayout::Leaf(0)),
+            second: Box::new(SavedLayout::Leaf(1)),
+        };
+        assert!(restore_layout(&saved, &map).is_none(), "leaf 1 has no pane");
+        let single = SavedLayout::Split {
+            axis: SavedAxis::Vertical,
+            ratio: f32::NAN,
+            first: Box::new(SavedLayout::Leaf(0)),
+            second: Box::new(SavedLayout::Leaf(0)),
+        };
+        match restore_layout(&single, &map).unwrap() {
+            layout::Layout::Split { ratio, .. } => assert_eq!(ratio, 0.5),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn snapshot_assigns_indices_in_layout_order_not_id_order() {
+        let mut live = layout::Layout::leaf(30);
+        live.split(30, 10, Axis::Horizontal);
+        let saved = snapshot_layout(&live, &ids());
+        match saved {
+            SavedLayout::Split { first, second, .. } => {
+                assert_eq!(*first, SavedLayout::Leaf(2)); // pane 30 -> index 2
+                assert_eq!(*second, SavedLayout::Leaf(0)); // pane 10 -> index 0
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}

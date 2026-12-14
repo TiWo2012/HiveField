@@ -157,6 +157,20 @@ impl Session {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+
+    /// The shell's current working directory, when the platform exposes it
+    /// (Linux via `/proc/<pid>/cwd`). Used to remember pane directories.
+    pub fn current_cwd(&self) -> Option<PathBuf> {
+        #[cfg(target_os = "linux")]
+        {
+            let pid = self.child.process_id()?;
+            std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
 }
 
 #[cfg(not(windows))]

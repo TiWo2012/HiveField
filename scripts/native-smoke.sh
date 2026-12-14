@@ -23,6 +23,9 @@ cargo build -p hivefield-app --offline 2>/dev/null || cargo build -p hivefield-a
 bin="$root/target/debug/hivefield"
 out="${HF_SMOKE_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
+# Start from a clean config so persisted settings from an earlier run in the
+# same output directory don't change the expectations below.
+rm -rf "$out/config" "$out/data" "$out/cache"
 
 args=()
 unset WAYLAND_DISPLAY || true
@@ -55,6 +58,11 @@ set +e
 xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     set -u
     bin="$1"; out="$2"; shift 2
+    # Keep persisted settings/workspace inside the test output directory so
+    # the run is hermetic and never touches the real user config.
+    export XDG_CONFIG_HOME="$out/config"
+    export XDG_DATA_HOME="$out/data"
+    export XDG_CACHE_HOME="$out/cache"
     "$bin" "$@" >"$out/app.log" 2>&1 &
     pid=$!
     sleep 3
@@ -82,6 +90,8 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+d; sleep 0.6
     xdotool type --delay 30 "echo split-ok"; xdotool key Return; sleep 0.5
     snap split.png
+    xdotool key ctrl+shift+t; sleep 0.7
+    xdotool type --delay 30 "echo tab2-ok"; xdotool key Return; sleep 0.4
     xdotool key ctrl+shift+p; sleep 0.4
     xdotool type --delay 30 "theme"; sleep 0.3
     snap palette.png
@@ -94,6 +104,16 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
+
+    # Second launch in the same directory restores the saved workspace
+    # (two tabs, one of them split) and the persisted theme.
+    "$bin" "$@" >"$out/app2.log" 2>&1 &
+    pid2=$!
+    sleep 3
+    kill -0 "$pid2" 2>/dev/null || { echo "native-smoke: second launch died" >&2; cat "$out/app2.log" >&2; exit 1; }
+    snap restored.png
+    kill "$pid2" 2>/dev/null
+    wait "$pid2" 2>/dev/null
     exit 0
 ' _ "$bin" "$out" "${args[@]}"
 status=$?
@@ -117,5 +137,8 @@ if cmp -s "$out/before.png" "$out/theme.png"; then
     exit 1
 fi
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
+grep -q "restored workspace: 2 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
+grep -q "Split" "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: saved workspace has no split" >&2; exit 1; }
+grep -q '"theme": "Hive Light"' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: theme choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 
 echo "native-smoke: OK (screenshots in $out)"

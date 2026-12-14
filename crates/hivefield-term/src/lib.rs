@@ -7,6 +7,7 @@
 pub mod cell;
 pub mod input;
 pub mod kitty;
+pub mod links;
 pub mod mouse;
 mod perform;
 pub mod search;
@@ -16,6 +17,7 @@ pub mod term;
 pub use cell::{Attrs, Cell, Color, Symbol, Underline};
 pub use input::{encode_key, encode_paste, Key, Mods};
 pub use kitty::{ImageData, Placement};
+pub use links::link_at;
 pub use mouse::{encode_mouse, MouseButton, MouseEventKind};
 pub use search::{Match, Search, SearchError};
 pub use selection::{Selection, SelectionMode};

@@ -79,6 +79,13 @@ pub fn tab_layout(text_widths: &[f32], bar: Box2) -> (Vec<Box2>, Box2) {
     (rects, plus)
 }
 
+/// The close-button square at the right edge of a tab, sized relative to
+/// the current UI scale.
+pub fn tab_close_rect(tab: Box2, scale: f32) -> Box2 {
+    let size = (tab.h - 6.0 * scale).max(8.0);
+    Box2::new(tab.x + tab.w - size - 4.0 * scale, tab.y + (tab.h - size) / 2.0, size, size)
+}
+
 pub fn tab_hit(rects: &[Box2], plus: Box2, x: f32, y: f32) -> TabHit {
     for (i, r) in rects.iter().enumerate() {
         if r.contains(x, y) {
@@ -179,6 +186,21 @@ mod tests {
         assert_eq!(tab_hit(&rects, plus, plus.x + 5.0, bar.h / 2.0), TabHit::NewTab);
         assert_eq!(tab_hit(&rects, plus, 999.0, bar.h / 2.0), TabHit::None);
         assert_eq!(tab_hit(&rects, plus, rects[0].x + 5.0, bar.h + 10.0), TabHit::None);
+    }
+
+    #[test]
+    fn tab_close_button_sits_inside_the_tab_right_edge() {
+        let tab = Box2::new(100.0, 5.0, 140.0, 24.0);
+        let close = tab_close_rect(tab, 1.0);
+        assert!(close.x >= tab.x && close.y >= tab.y);
+        assert!(close.x + close.w <= tab.x + tab.w);
+        assert!(close.y + close.h <= tab.y + tab.h);
+        assert!(close.x > tab.x + tab.w / 2.0, "close button is on the right half");
+        assert!(close.w > 0.0 && close.h > 0.0);
+        // Hit at the centre of the close button is inside it but the left
+        // side of the tab is not.
+        assert!(close.contains(close.x + close.w / 2.0, close.y + close.h / 2.0));
+        assert!(!close.contains(tab.x + 10.0, tab.y + tab.h / 2.0));
     }
 
     #[test]

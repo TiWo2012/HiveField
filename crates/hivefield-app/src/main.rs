@@ -2,10 +2,12 @@
 
 mod app;
 mod commands;
+mod config;
 mod keys;
 mod layout;
 mod session;
 mod ui;
+mod workspace_store;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,6 +22,9 @@ pub struct Options {
     pub cwd: Option<PathBuf>,
     pub shell: Option<String>,
     pub theme: Option<String>,
+    pub font: Option<String>,
+    pub font_size: Option<f32>,
+    pub no_restore: bool,
     pub validation: bool,
 }
 
@@ -46,6 +51,15 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--version" | "-V" => version = true,
             "--help" | "-h" => help = true,
             "--validation" => options.validation = true,
+            "--no-restore" => options.no_restore = true,
+            "--font" => match iter.next() {
+                Some(font) => options.font = Some(font),
+                None => return Cli::Error("--font needs a family name".into()),
+            },
+            "--font-size" => match iter.next().and_then(|v| v.parse::<f32>().ok()) {
+                Some(px) => options.font_size = Some(px),
+                None => return Cli::Error("--font-size needs a number of pixels".into()),
+            },
             "--cwd" => match iter.next() {
                 Some(dir) => options.cwd = Some(PathBuf::from(dir)),
                 None => return Cli::Error("--cwd needs a directory argument".into()),
@@ -65,6 +79,10 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
                     options.shell = Some(shell.to_string());
                 } else if let Some(theme) = other.strip_prefix("--theme=") {
                     options.theme = Some(theme.to_string());
+                } else if let Some(font) = other.strip_prefix("--font=") {
+                    options.font = Some(font.to_string());
+                } else if let Some(px) = other.strip_prefix("--font-size=").and_then(|v| v.parse::<f32>().ok()) {
+                    options.font_size = Some(px);
                 } else if other.starts_with('-') {
                     return Cli::Error(format!("unknown option: {other} (try --help)"));
                 } else if options.cwd.is_none() {
@@ -99,6 +117,9 @@ fn help_text() -> String {
          \x20   --cwd <DIR>              Starting directory for new shells.\n\
          \x20   --shell <PROGRAM>        Shell program to run (default: $SHELL).\n\
          \x20   --theme <NAME>           Start with a built-in theme (e.g. \"Hive Dark\").\n\
+         \x20   --font <FAMILY>          Terminal font family (default: system monospace).\n\
+         \x20   --font-size <PX>         Terminal font size in pixels (default 15).\n\
+         \x20   --no-restore             Do not restore the previous tabs/splits for this directory.\n\
          \x20   --validation             Enable Vulkan validation layers when installed.\n\
          \x20   -V, --version            Print version and exit.\n\
          \x20   -h, --help               Print this help and exit.\n\n\
@@ -108,7 +129,9 @@ fn help_text() -> String {
          \x20   Ctrl+Shift+D / E         Split right / down\n\
          \x20   Ctrl+Shift+W             Close pane\n\
          \x20   Ctrl+Shift+C / V         Copy selection / paste\n\
-         \x20   Ctrl+Shift+F             Find in terminal\n\
+         \x20   Ctrl+Shift+F             Find in terminal (Alt+R regex, Alt+C case)\n\
+         \x20   Ctrl+click               Open a link under the pointer\n\
+         \x20   Ctrl+Shift+N             New tab (alias)\n\
          \x20   Ctrl+Shift+P             Command palette\n\
          \x20   Ctrl+Shift+K             Next theme\n\
          \x20   Ctrl+Shift+= / - / 0     Zoom in / out / reset\n\
@@ -242,6 +265,27 @@ mod tests {
             Cli::Run(o) => assert_eq!(o.cwd, Some(PathBuf::from("/tmp/project"))),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn font_and_restore_options_parse() {
+        match parse(&["hivefield", "--font", "Maple Mono NF", "--font-size", "17.5", "--no-restore"]) {
+            Cli::Run(o) => {
+                assert_eq!(o.font.as_deref(), Some("Maple Mono NF"));
+                assert_eq!(o.font_size, Some(17.5));
+                assert!(o.no_restore);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match parse(&["hivefield", "--font=Iosevka", "--font-size=14"]) {
+            Cli::Run(o) => {
+                assert_eq!(o.font.as_deref(), Some("Iosevka"));
+                assert_eq!(o.font_size, Some(14.0));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(parse(&["hivefield", "--font"]), Cli::Error(m) if m.contains("--font")));
+        assert!(matches!(parse(&["hivefield", "--font-size", "big"]), Cli::Error(m) if m.contains("--font-size")));
     }
 
     #[test]
