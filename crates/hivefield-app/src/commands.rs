@@ -1,0 +1,154 @@
+//! Commands shared by keyboard shortcuts and the command palette.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Command {
+    NewTab,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    NextTab,
+    PrevTab,
+    Copy,
+    Paste,
+    Find,
+    Palette,
+    NextTheme,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ScrollTop,
+    ScrollBottom,
+    Help,
+    Quit,
+}
+
+impl Command {
+    pub const ALL: &'static [Command] = &[
+        Command::NewTab,
+        Command::SplitRight,
+        Command::SplitDown,
+        Command::ClosePane,
+        Command::NextTab,
+        Command::PrevTab,
+        Command::Copy,
+        Command::Paste,
+        Command::Find,
+        Command::Palette,
+        Command::NextTheme,
+        Command::ZoomIn,
+        Command::ZoomOut,
+        Command::ZoomReset,
+        Command::ScrollTop,
+        Command::ScrollBottom,
+        Command::Help,
+        Command::Quit,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Command::NewTab => "New tab",
+            Command::SplitRight => "Split right",
+            Command::SplitDown => "Split down",
+            Command::ClosePane => "Close pane",
+            Command::NextTab => "Next tab",
+            Command::PrevTab => "Previous tab",
+            Command::Copy => "Copy selection",
+            Command::Paste => "Paste",
+            Command::Find => "Find in terminal",
+            Command::Palette => "Command palette",
+            Command::NextTheme => "Next theme",
+            Command::ZoomIn => "Zoom in",
+            Command::ZoomOut => "Zoom out",
+            Command::ZoomReset => "Reset zoom",
+            Command::ScrollTop => "Scroll to top",
+            Command::ScrollBottom => "Scroll to bottom",
+            Command::Help => "Keyboard shortcuts",
+            Command::Quit => "Quit",
+        }
+    }
+
+    pub fn shortcut(self) -> &'static str {
+        match self {
+            Command::NewTab => "Ctrl+Shift+T",
+            Command::SplitRight => "Ctrl+Shift+D",
+            Command::SplitDown => "Ctrl+Shift+E",
+            Command::ClosePane => "Ctrl+Shift+W",
+            Command::NextTab => "Ctrl+Tab",
+            Command::PrevTab => "Ctrl+Shift+Tab",
+            Command::Copy => "Ctrl+Shift+C",
+            Command::Paste => "Ctrl+Shift+V",
+            Command::Find => "Ctrl+Shift+F",
+            Command::Palette => "Ctrl+Shift+P",
+            Command::NextTheme => "Ctrl+Shift+K",
+            Command::ZoomIn => "Ctrl+Shift+=",
+            Command::ZoomOut => "Ctrl+Shift+-",
+            Command::ZoomReset => "Ctrl+Shift+0",
+            Command::ScrollTop => "Ctrl+Shift+Home",
+            Command::ScrollBottom => "Ctrl+Shift+End",
+            Command::Help => "F1",
+            Command::Quit => "Ctrl+Shift+Q",
+        }
+    }
+
+    /// Palette filter: every whitespace-separated term must appear
+    /// (case-insensitively) in the label or the shortcut.
+    pub fn matches(self, query: &str) -> bool {
+        let hay = format!("{} {}", self.label(), self.shortcut()).to_lowercase();
+        query.split_whitespace().all(|term| hay.contains(&term.to_lowercase()))
+    }
+}
+
+/// Commands shown in the palette, in order, filtered by `query`.
+pub fn palette_items(query: &str) -> Vec<Command> {
+    Command::ALL.iter().copied().filter(|c| c.matches(query)).collect()
+}
+
+/// Move a palette selection up/down with wrapping.
+pub fn move_selection(selected: usize, len: usize, delta: i32) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let cur = selected.min(len - 1) as i32;
+    (cur + delta).rem_euclid(len as i32) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_has_label_and_unique_shortcut_text() {
+        let mut labels = std::collections::HashSet::new();
+        for c in Command::ALL {
+            assert!(!c.label().is_empty());
+            assert!(!c.shortcut().is_empty());
+            assert!(labels.insert(c.label()), "duplicate label for {c:?}");
+        }
+        assert_eq!(Command::ALL.len(), 18);
+    }
+
+    #[test]
+    fn empty_query_lists_everything_in_order() {
+        assert_eq!(palette_items(""), Command::ALL.to_vec());
+        assert_eq!(palette_items("   "), Command::ALL.to_vec());
+    }
+
+    #[test]
+    fn filter_is_case_insensitive_and_multi_term() {
+        assert_eq!(palette_items("SPLIT"), vec![Command::SplitRight, Command::SplitDown]);
+        assert_eq!(palette_items("split right"), vec![Command::SplitRight]);
+        assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
+        assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
+        assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
+        assert!(palette_items("no-such-command").is_empty());
+    }
+
+    #[test]
+    fn selection_wraps_around() {
+        assert_eq!(move_selection(0, 3, -1), 2);
+        assert_eq!(move_selection(2, 3, 1), 0);
+        assert_eq!(move_selection(1, 3, 1), 2);
+        assert_eq!(move_selection(99, 3, 0), 2);
+        assert_eq!(move_selection(5, 0, 1), 0);
+    }
+}

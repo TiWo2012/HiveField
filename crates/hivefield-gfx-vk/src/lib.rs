@@ -93,6 +93,9 @@ pub struct VkBackend {
     pub(crate) pipelines: Vec<Option<GpuPipeline>>,
     pub(crate) surfaces: Vec<Option<surface::Surface>>,
     pub(crate) pending_window_surface: Option<vk::SurfaceKHR>,
+    /// Extra XCB connections opened for `VK_KHR_xcb_surface` when the loader
+    /// doesn't expose `VK_KHR_xlib_surface` (e.g. SwiftShader).
+    pub(crate) xcb_conns: Vec<*mut c_void>,
     pub(crate) active: Option<ActiveFrame>,
     #[cfg(target_os = "macos")]
     pub(crate) macos_surface_loader: ash::mvk::macos_surface::Instance,
@@ -260,6 +263,10 @@ impl Drop for VkBackend {
             self.device.destroy_device(None);
             if let Some((loader, messenger)) = self.debug_utils.take() {
                 loader.destroy_debug_utils_messenger(messenger, None);
+            }
+            #[cfg(target_os = "linux")]
+            for conn in self.xcb_conns.drain(..) {
+                unsafe { init::xcb::disconnect(conn) };
             }
             self.instance.destroy_instance(None);
         }

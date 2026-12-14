@@ -120,10 +120,11 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         None
     };
 
+    let mut xcb_conns: Vec<*mut c_void> = Vec::new();
     let pending_window_surface = match window {
         Some(target) => {
             let extent = vk::Extent2D { width: target.width.max(1), height: target.height.max(1) };
-            Some(create_window_surface(&entry, &instance, &target, extent)?)
+            Some(create_window_surface(&entry, &instance, &target, extent, &mut xcb_conns)?)
         }
         None => None,
     };
@@ -334,6 +335,7 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         pipelines: Vec::new(),
         surfaces: Vec::new(),
         pending_window_surface,
+        xcb_conns,
         active: None,
         #[cfg(target_os = "macos")]
         macos_surface_loader: ash::mvk::macos_surface::Instance::new(&entry, &instance),
@@ -377,28 +379,87 @@ unsafe extern "system" fn debug_callback(
     vk::FALSE
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod xcb {
+    //! Minimal libxcb FFI: just enough to open a connection for
+    //! `vkCreateXcbSurfaceKHR` when the Vulkan loader has no Xlib WSI.
+    use std::ffi::{c_char, c_int, c_void};
+
+    #[link(name = "xcb")]
+    unsafe extern "C" {
+        fn xcb_connect(displayname: *const c_char, screenp: *mut c_int) -> *mut c_void;
+        fn xcb_connection_has_error(connection: *mut c_void) -> c_int;
+        fn xcb_disconnect(connection: *mut c_void);
+    }
+
+    pub(crate) fn connect_default() -> Option<*mut c_void> {
+        unsafe {
+            if std::env::var_os("DISPLAY").is_none() {
+                return None;
+            }
+            let conn = xcb_connect(std::ptr::null(), std::ptr::null_mut());
+            if conn.is_null() || xcb_connection_has_error(conn) != 0 {
+                if !conn.is_null() {
+                    xcb_disconnect(conn);
+                }
+                return None;
+            }
+            Some(conn)
+        }
+    }
+
+    pub(crate) unsafe fn disconnect(conn: *mut c_void) {
+        unsafe { xcb_disconnect(conn) };
+    }
+}
+
+fn has_instance_proc(entry: &ash::Entry, instance: &ash::Instance, name: &std::ffi::CStr) -> bool {
+    unsafe { entry.get_instance_proc_addr(instance.handle(), name.as_ptr()).is_some() }
+}
+
 /// Create a VkSurfaceKHR for a native window described by raw handles.
 pub(crate) unsafe fn create_window_surface(
     entry: &ash::Entry,
     instance: &ash::Instance,
     target: &WindowTarget,
     extent: vk::Extent2D,
+    xcb_conns: &mut Vec<*mut c_void>,
 ) -> GfxResult<vk::SurfaceKHR> {
     unsafe {
         match (target.display, target.window) {
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(w)) => {
-                let dpy = d.display.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xlib display handle is null".into()))?;
-                let loader = ash::khr::xlib_surface::Instance::new(entry, instance);
-                let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(dpy).window(w.window);
-                loader.create_xlib_surface(&info, None).map_err(|e| vk_err("vkCreateXlibSurfaceKHR", e))
+                if has_instance_proc(entry, instance, c"vkCreateXlibSurfaceKHR") {
+                    let dpy = d.display.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xlib display handle is null".into()))?;
+                    let loader = ash::khr::xlib_surface::Instance::new(entry, instance);
+                    let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(dpy).window(w.window);
+                    return loader.create_xlib_surface(&info, None).map_err(|e| vk_err("vkCreateXlibSurfaceKHR", e));
+                }
+                // No Xlib WSI (e.g. SwiftShader): the XID is valid on any
+                // connection to the same display, so open an XCB connection
+                // and use VK_KHR_xcb_surface instead.
+                if has_instance_proc(entry, instance, c"vkCreateXcbSurfaceKHR") {
+                    let conn = xcb::connect_default().ok_or_else(|| {
+                        GfxError::Backend("Vulkan exposes neither Xlib nor usable XCB surface support (check DISPLAY)".into())
+                    })?;
+                    xcb_conns.push(conn);
+                    let loader = ash::khr::xcb_surface::Instance::new(entry, instance);
+                    let info = vk::XcbSurfaceCreateInfoKHR::default().connection(conn).window(w.window as u32);
+                    return loader.create_xcb_surface(&info, None).map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
+                }
+                Err(GfxError::Backend(
+                    "the Vulkan instance exposes neither VK_KHR_xlib_surface nor VK_KHR_xcb_surface".into(),
+                ))
             }
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xcb(d), RawWindowHandle::Xcb(w)) => {
-                let conn = d.connection.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xcb connection handle is null".into()))?;
-                let loader = ash::khr::xcb_surface::Instance::new(entry, instance);
-                let info = vk::XcbSurfaceCreateInfoKHR::default().connection(conn).window(w.window.get());
-                loader.create_xcb_surface(&info, None).map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e))
+                if has_instance_proc(entry, instance, c"vkCreateXcbSurfaceKHR") {
+                    let conn = d.connection.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xcb connection handle is null".into()))?;
+                    let loader = ash::khr::xcb_surface::Instance::new(entry, instance);
+                    let info = vk::XcbSurfaceCreateInfoKHR::default().connection(conn).window(w.window.get());
+                    return loader.create_xcb_surface(&info, None).map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
+                }
+                Err(GfxError::Backend("the Vulkan instance does not expose VK_KHR_xcb_surface".into()))
             }
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w)) => {

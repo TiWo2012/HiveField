@@ -228,6 +228,11 @@ impl<R: Rhi> Renderer<R> {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn atlas_is_initialised(&self) -> bool {
+        self.white_uv[0] > 0.0 && self.white_uv[1] > 0.0
+    }
+
     pub fn rhi(&self) -> &R {
         &self.rhi
     }

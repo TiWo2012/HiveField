@@ -72,7 +72,7 @@ pub(crate) fn create_surface(backend: &mut VkBackend, target: SurfaceTarget) -> 
                     Some(s) => s,
                     None => {
                         let extent = vk::Extent2D { width: window.width.max(1), height: window.height.max(1) };
-                        create_vk_window_surface(&backend.entry, &backend.instance, &window, extent)?
+                        create_vk_window_surface(&backend.entry, &backend.instance, &window, extent, &mut backend.xcb_conns)?
                     }
                 };
                 make_window_surface(backend, vk_surface, window)?
