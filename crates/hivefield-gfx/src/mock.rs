@@ -81,9 +81,9 @@ pub struct MockBackend {
     info: DeviceInfo,
     next_id: u32,
     surfaces: HashMap<u32, SurfaceState>,
-    buffers: Vec<BufferDesc>,
-    textures: Vec<TextureDesc>,
-    pipelines: Vec<String>,
+    buffers: HashMap<u32, BufferDesc>,
+    textures: HashMap<u32, TextureDesc>,
+    pipelines: HashMap<u32, String>,
     /// Simulated minimise: `begin_frame` returns `Ok(None)`.
     pub suspended: bool,
     pub fail_next_acquire: bool,
@@ -110,9 +110,9 @@ impl MockBackend {
             },
             next_id: 1,
             surfaces: HashMap::new(),
-            buffers: Vec::new(),
-            textures: Vec::new(),
-            pipelines: Vec::new(),
+            buffers: HashMap::new(),
+            textures: HashMap::new(),
+            pipelines: HashMap::new(),
             suspended: false,
             fail_next_acquire: false,
         }
@@ -175,13 +175,13 @@ impl Rhi for MockBackend {
             return Err(GfxError::InvalidArgument("buffer size must be non-zero".into()));
         }
         let id = BufferId(self.alloc());
-        self.buffers.push(desc);
+        self.buffers.insert(id.0, desc);
         self.recorder.push(RecordedCall::CreateBuffer(id, desc));
         Ok(id)
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> GfxResult<()> {
-        let desc = self.buffers.get(buffer.0 as usize).ok_or_else(|| GfxError::InvalidArgument(format!("unknown buffer {:?}", buffer)))?;
+        let desc = self.buffers.get(&buffer.0).ok_or_else(|| GfxError::InvalidArgument(format!("unknown buffer {:?}", buffer)))?;
         if offset + data.len() as u64 > desc.size {
             return Err(GfxError::InvalidArgument(format!(
                 "write of {} bytes at offset {offset} exceeds buffer size {}",
@@ -198,13 +198,13 @@ impl Rhi for MockBackend {
             return Err(GfxError::InvalidArgument("texture dimensions must be non-zero".into()));
         }
         let id = TextureId(self.alloc());
-        self.textures.push(desc);
+        self.textures.insert(id.0, desc);
         self.recorder.push(RecordedCall::CreateTexture(id, desc));
         Ok(id)
     }
 
     fn update_texture(&mut self, texture: TextureId, update: &TextureUpdate<'_>) -> GfxResult<()> {
-        let desc = self.textures.get(texture.0 as usize).ok_or_else(|| GfxError::InvalidArgument(format!("unknown texture {:?}", texture)))?;
+        let desc = self.textures.get(&texture.0).ok_or_else(|| GfxError::InvalidArgument(format!("unknown texture {:?}", texture)))?;
         let expected = (update.width * update.height * 4) as usize;
         if update.data.len() != expected || update.x + update.width > desc.width || update.y + update.height > desc.height {
             return Err(GfxError::InvalidArgument("texture update out of bounds or wrong size".into()));
@@ -218,7 +218,7 @@ impl Rhi for MockBackend {
             return Err(GfxError::InvalidArgument("empty shader".into()));
         }
         let id = PipelineId(self.alloc());
-        self.pipelines.push(desc.label.to_string());
+        self.pipelines.insert(id.0, desc.label.to_string());
         self.recorder.push(RecordedCall::CreatePipeline(id, desc.label.to_string()));
         Ok(id)
     }

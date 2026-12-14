@@ -3,4 +3,17 @@ name = "hivefield-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "2D renderer on the hivefield-gfx RHI: glyph atlas, quads, terminal view"
+
 [dependencies]
+hivefield-gfx = { path = "../hivefield-gfx" }
+hivefield-term = { path = "../hivefield-term" }
+cosmic-text.workspace = true
+swash.workspace = true
+log.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+hivefield-gfx-vk = { path = "../hivefield-gfx-vk" }
+pollster.workspace = true
+
