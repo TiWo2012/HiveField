@@ -1,0 +1,16 @@
+[package]
+name = "hivefield-gfx-vk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vulkan implementation of the hivefield-gfx RHI (native Vulkan, MoltenVK on macOS)"
+
+[dependencies]
+hivefield-gfx = { path = "../hivefield-gfx" }
+ash.workspace = true
+naga.workspace = true
+raw-window-handle.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
