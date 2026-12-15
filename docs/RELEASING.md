@@ -1,5 +1,10 @@
 # Releasing hiveField Terminal
 
+> **Note:** the release/install pipeline now builds the native Cargo
+> workspace and publishes `hivefield-{linux,macos}-{arch}.tar.gz`,
+> `hivefield-windows-x86_64.exe` and `checksums.txt` (see
+> `.github/workflows/release.yml`). Some Tauri-era details below are historical.
+
 Releases are produced by [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 This document covers how versions are managed, how to cut a release, and what
 the workflow publishes.

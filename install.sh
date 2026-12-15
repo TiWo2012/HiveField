@@ -8,7 +8,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
 #
 # Environment overrides (also honored by the app's built-in updater, see
-# src-tauri/src/updater.rs — the two MUST agree on the install location):
+# crates/hivefield-app/src/updater.rs — the two MUST agree on the install location):
 #
 #   HF_VERSION      release tag to install, e.g. "v0.2.0" or "0.2.0"
 #                   (default: the latest release)
@@ -53,7 +53,7 @@ install_dir() {
 }
 
 # Write the project icon that is bundled inside this script to $1. The blob
-# is src-tauri/icons/128x128.png (base64), so no network access or release
+# is assets/icons/128x128.png (base64), so no network access or release
 # asset is needed; it is the fallback when the release ships no hivefield.png.
 # Only used on Linux (the .desktop entry), where `base64 -d` is available.
 install_bundled_icon() {
@@ -356,7 +356,7 @@ EOF
     say "Registered the app in Launchpad ($app_dir)"
 }
 
-# Resolve the demo project directory. Must mirror src-tauri/src/demo.rs
+# Resolve the demo project directory. Must mirror crates/hivefield-app/src/main.rs (--demo)
 # `demo_dir()`: HF_DEMO_DIR when set, otherwise the app's data dir plus
 # `dev.hivefield.terminal/demo`.
 demo_project_dir() {

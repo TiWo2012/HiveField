@@ -2,19 +2,16 @@
 /**
  * Single source of truth for the app version.
  *
- * The version is stored in three files that must always agree:
- *   - package.json
- *   - src-tauri/Cargo.toml
- *   - src-tauri/tauri.conf.json
- *
- * `src-tauri/Cargo.lock` is also rewritten on bump so a fresh `cargo build`
- * doesn't report a dirty lockfile.
+ * The version is stored in files that must always agree:
+ *   - package.json                       ("version")
+ *   - Cargo.toml                         ([workspace.package] version)
+ *   - Cargo.lock                         (every workspace crate)
  *
  * Usage:
  *   bun scripts/version.ts show                 # print the current version
  *   bun scripts/version.ts check                # verify all files agree
  *   bun scripts/version.ts bump patch           # bump (major|minor|patch)
- *   bun scripts/version.ts bump 0.2.0           # set an exact version
+ *   bun scripts/version.ts bump 0.3.0           # set an exact version
  *   bun scripts/version.ts verify-tag v0.2.0    # tag must match the version
  *
  * Build-style tags (`v0.2.0-build.42`) and dev prerelease tags
@@ -29,10 +26,17 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_JSON = join(ROOT, "package.json");
-const CARGO_TOML = join(ROOT, "src-tauri", "Cargo.toml");
-const TAURI_CONF = join(ROOT, "src-tauri", "tauri.conf.json");
-const CARGO_LOCK = join(ROOT, "src-tauri", "Cargo.lock");
-const BUN_LOCK = join(ROOT, "bun.lock");
+const CARGO_TOML = join(ROOT, "Cargo.toml");
+const CARGO_LOCK = join(ROOT, "Cargo.lock");
+
+/** Crates in the root workspace whose Cargo.lock entries track the app version. */
+const WORKSPACE_CRATES = [
+  "hivefield-app",
+  "hivefield-gfx",
+  "hivefield-gfx-vk",
+  "hivefield-render",
+  "hivefield-term",
+];
 
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
@@ -52,92 +56,38 @@ function packageVersion(): string {
   return JSON.parse(readText(PACKAGE_JSON)).version;
 }
 
-function cargoVersion(): string {
-  const match = readText(CARGO_TOML).match(
-    /^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m,
-  );
-  if (!match) fail(`could not find [package].version in ${CARGO_TOML}`);
+function workspaceCargoVersion(): string {
+  const text = readText(CARGO_TOML);
+  const workspace = text.match(/^\[workspace\.package\]\s*$([\s\S]*?)(?=^\[|\Z)/m);
+  const section = workspace ? workspace[1] : text;
+  const match = section.match(/^version\s*=\s*"([^"]+)"/m);
+  if (!match) fail(`could not find [workspace.package].version in ${CARGO_TOML}`);
   return match[1];
 }
 
-function tauriVersion(): string {
-  return JSON.parse(readText(TAURI_CONF)).version;
-}
-
-function lockVersion(): string | null {
+function lockPackageVersion(name: string): string | null {
   if (!existsSync(CARGO_LOCK)) return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = readText(CARGO_LOCK).match(
-    /^name = "hivefield"\s*\nversion = "([^"]+)"/m,
+    new RegExp(`^name = "${escaped}"\\nversion = "([^"]+)"`, "m"),
   );
   return match ? match[1] : null;
+}
+
+function lockVersions(): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const name of WORKSPACE_CRATES) {
+    out[`Cargo.lock (${name})`] = lockPackageVersion(name);
+  }
+  return out;
 }
 
 function versions(): Record<string, string | null> {
   return {
     "package.json": packageVersion(),
-    "src-tauri/Cargo.toml": cargoVersion(),
-    "src-tauri/tauri.conf.json": tauriVersion(),
-    "src-tauri/Cargo.lock": lockVersion(),
+    "Cargo.toml": workspaceCargoVersion(),
+    ...lockVersions(),
   };
-}
-
-/** Version of a package in `src-tauri/Cargo.lock`, or null when absent. */
-function cargoLockPackageVersion(name: string): string | null {
-  if (!existsSync(CARGO_LOCK)) return null;
-  const match = readText(CARGO_LOCK).match(
-    new RegExp(`^name = "${name}"\\nversion = "([^"]+)"`, "m"),
-  );
-  return match ? match[1] : null;
-}
-
-/** Version of a package resolved in `bun.lock`, or null when absent. */
-function jsPackageVersion(name: string): string | null {
-  if (!existsSync(BUN_LOCK)) return null;
-  const text = readText(BUN_LOCK);
-  const marker = `"${name}": ["${name}@`;
-  const start = text.indexOf(marker);
-  if (start === -1) return null;
-  const versionStart = start + marker.length;
-  const versionEnd = text.indexOf('"', versionStart);
-  return versionEnd === -1 ? null : text.slice(versionStart, versionEnd);
-}
-
-/**
- * The Tauri CLI refuses to bundle when a Rust plugin and its NPM counterpart
- * are not on the same major/minor (e.g. `tauri-plugin-dialog` 2.7 vs
- * `@tauri-apps/plugin-dialog` 2.8). The unit tests and `cargo test` never hit
- * that check, so a mismatch only surfaced in the release build. Verify it here
- * so `version:check` — which runs on every CI job and Dependabot PR — catches
- * it before a release.
- */
-function checkTauriPackageVersions(): void {
-  const pairs: [string, string][] = [["tauri", "@tauri-apps/api"]];
-  const dependencies = Object.keys(
-    JSON.parse(readText(PACKAGE_JSON)).dependencies ?? {},
-  );
-  for (const name of dependencies) {
-    const prefix = "@tauri-apps/plugin-";
-    if (!name.startsWith(prefix)) continue;
-    pairs.push([`tauri-plugin-${name.slice(prefix.length)}`, name]);
-  }
-
-  const minor = (version: string) =>
-    version.split(".").slice(0, 2).join(".");
-  const mismatches = pairs.flatMap(([rustName, jsName]) => {
-    const rustVersion = cargoLockPackageVersion(rustName);
-    const jsVersion = jsPackageVersion(jsName);
-    if (!rustVersion || !jsVersion) return [];
-    if (minor(rustVersion) === minor(jsVersion)) return [];
-    return [`  ${rustName} ${rustVersion} vs ${jsName} ${jsVersion}`];
-  });
-
-  if (mismatches.length > 0) {
-    fail(
-      "Tauri Rust and NPM packages must share a major.minor version:\n" +
-        mismatches.join("\n") +
-        "\nversion: align the Cargo.lock and bun.lock entries before releasing",
-    );
-  }
 }
 
 /** Compare every file and exit non-zero (with a table) when they differ. */
@@ -151,7 +101,7 @@ function check(): string {
   if (unique.size !== 1) {
     console.error("version: files disagree:");
     for (const [file, version] of entries) {
-      console.error(`  ${file.padEnd(28)} ${version ?? "(missing)"}`);
+      console.error(`  ${file.padEnd(34)} ${version ?? "(missing)"}`);
     }
     console.error(
       "version: run `bun run version:bump <major|minor|patch|x.y.z>` to align them",
@@ -163,7 +113,6 @@ function check(): string {
   if (!SEMVER.test(version)) {
     fail(`"${version}" is not a valid semver version`);
   }
-  checkTauriPackageVersions();
   return version;
 }
 
@@ -207,38 +156,33 @@ function bump(target: string): void {
     return;
   }
 
-  const packageJson = replaceFirst(
-    readText(PACKAGE_JSON),
-    /("version"\s*:\s*")[^"]+(")/,
-    next,
+  writeFileSync(
+    PACKAGE_JSON,
+    replaceFirst(readText(PACKAGE_JSON), /("version"\s*:\s*")[^"]+(")/, next),
   );
-  writeFileSync(PACKAGE_JSON, packageJson);
 
+  // Bump only the [workspace.package] version, leaving other sections alone.
   const cargoToml = readText(CARGO_TOML).replace(
-    /^\[package\][\s\S]*?^version\s*=\s*"[^"]+"/m,
-    (section) =>
-      section.replace(/^version\s*=\s*"[^"]+"/m, `version = "${next}"`),
+    /^(\[workspace\.package\]\s*$[\s\S]*?^version\s*=\s*")[^"]+(")/m,
+    `$1${next}$2`,
   );
   writeFileSync(CARGO_TOML, cargoToml);
 
-  const tauriConf = replaceFirst(
-    readText(TAURI_CONF),
-    /("version"\s*:\s*")[^"]+(")/,
-    next,
-  );
-  writeFileSync(TAURI_CONF, tauriConf);
-
   if (existsSync(CARGO_LOCK)) {
-    const lock = readText(CARGO_LOCK).replace(
-      /(^name = "hivefield"\s*\nversion = ")[^"]+(")/m,
-      `$1${next}$2`,
-    );
+    let lock = readText(CARGO_LOCK);
+    for (const name of WORKSPACE_CRATES) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      lock = lock.replace(
+        new RegExp(`(^name = "${escaped}"\\nversion = ")[^"]+(")`, "m"),
+        `$1${next}$2`,
+      );
+    }
     writeFileSync(CARGO_LOCK, lock);
   }
 
   const verified = check();
   console.log(`version: ${current} -> ${verified}`);
-  console.log("version: updated package.json, Cargo.toml, tauri.conf.json, Cargo.lock");
+  console.log("version: updated package.json, Cargo.toml, Cargo.lock");
 }
 
 /** Validate that a release tag refers to the checked-in version. */

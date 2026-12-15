@@ -12,7 +12,7 @@
         irm https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.ps1 | iex
 
     The install location, asset naming, and env overrides mirror the repo's
-    install.sh and the app's built-in updater (src-tauri/src/updater.rs) —
+    install.sh and the app's built-in updater (crates/hivefield-app/src/updater.rs) —
     the three MUST agree.
 
     After installing, a Start Menu shortcut (hiveField.lnk) is created under

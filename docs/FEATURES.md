@@ -1,5 +1,9 @@
 # Feature Reference
 
+> **Note:** this reference describes the former Tauri/xterm.js frontend, which
+> was replaced by the native Vulkan app. See [NATIVE_VULKAN.md](NATIVE_VULKAN.md)
+> for the current feature matrix; the behaviours below were the parity target.
+
 Detailed guide to everything hiveField Terminal can do. For install and
 updating instructions see [INSTALL.md](INSTALL.md), for the code layout and
 IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from

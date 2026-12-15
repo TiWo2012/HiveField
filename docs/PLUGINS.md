@@ -1,5 +1,9 @@
 # Plug-ins
 
+> **Note:** the JS/webview plugin host was removed with the Tauri frontend.
+> The native app uses a declarative command-plugin format documented in
+> [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md); this file is kept as history.
+
 hiveField can load small JavaScript plug-ins that add commands to the command
 palette and react to app events (sessions opening/closing, workspace changes,
 settings changes). Plug-ins run inside the app's webview and can drive PTYs

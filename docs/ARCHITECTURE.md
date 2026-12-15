@@ -1,5 +1,10 @@
 # Architecture & IPC Contract
 
+> **Note:** the Tauri + xterm.js application described here was removed in the
+> native cutover. The current architecture is documented in
+> [NATIVE_VULKAN.md](NATIVE_VULKAN.md); this file is kept as historical design
+> notes.
+
 How the frontend and Rust backend fit together, and the exact command/event
 surface between them.
 

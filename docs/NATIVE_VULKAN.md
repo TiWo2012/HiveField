@@ -6,12 +6,10 @@ from the VT parser to the glyph atlas to the swapchain is in this repository,
 behind a backend-agnostic graphics interface whose only implementation today
 is Vulkan.
 
-> **Status:** working vertical slice. The native app runs real shells through
-> PTYs on a Vulkan surface (native Vulkan on Linux/Windows, MoltenVK on macOS)
-> with tabs, splits, scrollback, selection, copy/paste, search, a command
-> palette, themes and zoom. The Tauri + xterm.js app is still present in the
-> tree and ships until the native app reaches feature parity (see
-> [Remaining work](#remaining-work)).
+> **Status:** the native app is the only hiveField frontend; the legacy
+> Tauri + xterm.js tree (`src/`, `src-tauri/`) was removed in the cutover.
+> CI and the release workflow build/test the Cargo workspace and publish the
+> native assets listed in `install-assets.json`.
 
 ## Quick start
 
@@ -279,8 +277,11 @@ Test coverage today (≈220 tests):
 The native app is a working slice, not the full feature set of the Tauri app.
 In rough priority order:
 
-1. **macOS and Windows runtime validation** (build + smoke on real machines;
-   MoltenVK dylib bundling/ICD json in the `.app`, Windows HWND surface).
+1. **macOS and Windows runtime validation** — the CI test matrix now builds/tests
+   the workspace on macOS (MoltenVK) and builds/tests-compiles on Windows, but
+   the app has not been run interactively on either platform by the authors yet;
+   treat those builds as best-effort until someone runs the windowed smoke
+   check there.
 2. **Wire the existing backend into the native app** — `src-tauri/src` holds
    the git worktrees/status/graph, workspace persistence, agent profiles,
    environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
@@ -308,9 +309,7 @@ In rough priority order:
    the grid); on Linux/Windows real transparency needs `--transparent` plus a
    compositor and has only been smoke-tested without alpha. Reflow on resize,
    ligature shaping and translucent background blending are implemented.
-5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
-   installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
-   shared VT core if desired.
+
 6. **Accessibility and plugins** — a GPU-drawn grid has no accessibility tree.
    The native plugin host is declarative (shell-command templates); the JS
    plugin host from the Tauri app has no webview to run in, so JavaScript

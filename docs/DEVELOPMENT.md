@@ -1,5 +1,9 @@
 # Development
 
+> **Note:** the Tauri/bun development workflow described here no longer
+> applies. See the Development section of [NATIVE_VULKAN.md](NATIVE_VULKAN.md)
+> for the native Cargo workspace workflow.
+
 Building, checking, releasing, and contributing to hiveField Terminal.
 
 - [Requirements](#requirements)

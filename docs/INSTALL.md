@@ -1,5 +1,10 @@
 # Installing & Updating
 
+> **Note:** the release/install pipeline now builds the native Cargo
+> workspace and publishes `hivefield-{linux,macos}-{arch}.tar.gz`,
+> `hivefield-windows-x86_64.exe` and `checksums.txt` (see
+> `.github/workflows/release.yml`). Some Tauri-era details below are historical.
+
 hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
 (every release is built by CI and tested on all three OSes).
 
