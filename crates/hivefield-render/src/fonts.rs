@@ -114,6 +114,21 @@ impl Fonts {
         self.metrics.clear();
     }
 
+    /// Monospace font families known to the font database, sorted
+    /// case-insensitively and de-duplicated. Used by the font picker.
+    pub fn monospace_families(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .font_system
+            .db()
+            .faces()
+            .filter(|f| f.monospaced)
+            .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
+            .collect();
+        names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+        names.dedup();
+        names
+    }
+
     pub fn cached_glyph_count(&self) -> usize {
         self.glyphs.len()
     }

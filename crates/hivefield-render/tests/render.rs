@@ -163,6 +163,16 @@ fn terminal_style_change_invalidates_metrics_cache() {
 }
 
 #[test]
+fn monospace_families_are_sorted_unique_and_non_empty_names() {
+    let (r, _) = setup_mock(64, 64);
+    let families = r.monospace_families();
+    assert!(families.windows(2).all(|w| w[0].to_lowercase() <= w[1].to_lowercase()), "{families:?}");
+    let unique: std::collections::HashSet<_> = families.iter().collect();
+    assert_eq!(unique.len(), families.len());
+    assert!(families.iter().all(|f| !f.trim().is_empty()));
+}
+
+#[test]
 fn font_family_override_changes_metrics_and_can_be_reset() {
     let (mut r, _) = setup_mock(400, 200);
     let style = TerminalStyle::default();

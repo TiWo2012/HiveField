@@ -125,15 +125,15 @@ checks that the screenshots actually changed and the app stayed alive. Set
 `HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
 `--software-vulkan` is refused); leave it unset to use the machine's GPU.
 
-Test coverage today (≈180 tests):
+Test coverage today (≈185 tests):
 
 | Crate | What is covered |
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
-| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, palette filtering/selection, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, palette filtering/selection, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -155,6 +155,8 @@ Test coverage today (≈180 tests):
 | File explorer panel (Ctrl+Shift+O): lists the active pane's directory (dirs first), keyboard/click navigation, Enter on a file inserts its shell-quoted path, Backspace goes up | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME text and paste go to every live pane; status-bar indicator | works |
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
+| Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
+| Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -175,14 +177,14 @@ In rough priority order:
    updater, notifications, plugins. Today the native app only uses its own PTY
    code in `crates/hivefield-app/src/session.rs`.
 3. **Chrome parity** — left sidebar (workspaces, sessions, agent status),
-   todo.txt panel, full settings pages, snippets, special-keys bar, block
-   navigation (OSC 133), transparency. (Git changes, file explorer and
+   full settings pages, snippets, special-keys bar, block navigation
+   (OSC 133), transparency. (Git changes, file explorer, todo.txt and
    broadcast are now native; the git panel is read-only and refreshes from
-   `git status` every couple of seconds.)
+   `git status` every couple of seconds; the settings overlay covers themes,
+   font size, font family and zoom.)
 4. **Terminal details** — reflow on resize (currently overlap-preserving, not
-   reflowing), ligatures, mouse drag auto-scroll, OSC 133 block navigation,
-   font-family picker (currently `--font` / settings file only; the settings
-   overlay covers theme and font size).
+   reflowing), ligatures, OSC 133 block navigation (prompt marks already
+   arrive as events but aren't surfaced in the UI), transparency.
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.

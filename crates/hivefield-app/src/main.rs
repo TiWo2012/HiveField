@@ -8,6 +8,7 @@ mod gitinfo;
 mod keys;
 mod layout;
 mod session;
+mod todo;
 mod ui;
 mod workspace_store;
 

@@ -194,19 +194,22 @@ pub fn scroll_offset_at(y: f32, top: f32, height: f32, rows: usize, scrollback: 
     ((scrollback as f32) * (1.0 - frac)).round().clamp(0.0, scrollback as f32) as usize
 }
 
-/// Geometry of the settings overlay (theme list, font-size buttons, close).
+/// Geometry of the settings overlay (theme list, font-size and font-family
+/// buttons, close).
 pub struct SettingsLayout {
     pub panel: Box2,
     pub theme_rows: Vec<Box2>,
     pub font_minus: Box2,
     pub font_plus: Box2,
+    pub font_family_minus: Box2,
+    pub font_family_plus: Box2,
     pub close: Box2,
 }
 
 pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: f32) -> SettingsLayout {
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
     let rows_h = theme_count as f32 * 28.0 * scale;
-    let h = 112.0 * scale + rows_h + 84.0 * scale;
+    let h = 176.0 * scale + rows_h;
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
@@ -217,8 +220,11 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let font_y = y + 60.0 * scale + rows_h + 18.0 * scale;
     let font_minus = Box2::new(x + w - 96.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
     let font_plus = Box2::new(x + w - 46.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
+    let family_y = font_y + 34.0 * scale;
+    let font_family_minus = Box2::new(x + w - 96.0 * scale, family_y, 30.0 * scale, 24.0 * scale);
+    let font_family_plus = Box2::new(x + w - 46.0 * scale, family_y, 30.0 * scale, 24.0 * scale);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
-    SettingsLayout { panel, theme_rows, font_minus, font_plus, close }
+    SettingsLayout { panel, theme_rows, font_minus, font_plus, font_family_minus, font_family_plus, close }
 }
 
 /// Left-hand file explorer panel (between the tab and status bars).
@@ -414,6 +420,8 @@ mod tests {
             }
         }
         assert!(l.font_minus.x < l.font_plus.x);
+        assert!(l.font_family_minus.y > l.font_minus.y, "font family row is below font size");
+        assert!(l.font_family_minus.x < l.font_family_plus.x);
         assert!(l_font_inside(&l));
         assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w && l.close.y >= l.panel.y);
         // Small windows keep the panel on-screen.
@@ -423,7 +431,7 @@ mod tests {
 
     fn l_font_inside(l: &SettingsLayout) -> bool {
         let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y + b.h <= l.panel.y + l.panel.h;
-        inside(l.font_minus) && inside(l.font_plus)
+        inside(l.font_minus) && inside(l.font_plus) && inside(l.font_family_minus) && inside(l.font_family_plus)
     }
 
     #[test]

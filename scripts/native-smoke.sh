@@ -25,7 +25,9 @@ out="${HF_SMOKE_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 # Start from a clean config so persisted settings from an earlier run in the
 # same output directory don't change the expectations below.
-rm -rf "$out/config" "$out/data" "$out/cache"
+rm -rf "$out/config" "$out/data" "$out/cache" "$out/project"
+mkdir -p "$out/project"
+printf 'first smoke task\nx 2026-01-01 already done task\n' > "$out/project/todo.txt"
 
 args=()
 unset WAYLAND_DISPLAY || true
@@ -108,8 +110,9 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     snap menu.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+comma; sleep 0.5
-    # Click the third theme row (Nord) in the settings panel.
-    xdotool mousemove 550 325 click 1; sleep 0.4
+    # Click the third theme row (Nord), then the font-family next button.
+    xdotool mousemove 550 335 click 1; sleep 0.4
+    xdotool mousemove 749 442 click 1; sleep 0.4
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+o; sleep 0.6
@@ -119,6 +122,11 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool type --delay 30 "echo broadcast-ok"; xdotool key Return; sleep 0.4
     snap broadcast.png
     xdotool key ctrl+shift+b; sleep 0.2
+    xdotool key ctrl+shift+u; sleep 0.6
+    snap todo.png
+    xdotool key space; sleep 0.5
+    snap todo_toggled.png
+    xdotool key Escape; sleep 0.2
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -133,7 +141,7 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     kill "$pid2" 2>/dev/null
     wait "$pid2" 2>/dev/null
     exit 0
-' _ "$bin" "$out" "${args[@]}"
+' _ "$bin" "$out" "${args[@]}" --cwd "$out/project"
 status=$?
 set -e
 if [[ $status -ne 0 ]]; then
@@ -174,6 +182,16 @@ if cmp -s "$out/files.png" "$out/broadcast.png"; then
     echo "native-smoke: FAIL — broadcast input mode did not change the screen" >&2
     exit 1
 fi
+if cmp -s "$out/broadcast.png" "$out/todo.png"; then
+    echo "native-smoke: FAIL — todo panel did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/todo.png" "$out/todo_toggled.png"; then
+    echo "native-smoke: FAIL — toggling a todo item did not change the screen" >&2
+    exit 1
+fi
+grep -q '^x 20' "$out/project/todo.txt" || { echo "native-smoke: todo.txt was not updated" >&2; cat "$out/project/todo.txt" >&2; exit 1; }
+grep -q '"font_family": "' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: font family choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
 grep -q "restored workspace: 2 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
 grep -q "Split" "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: saved workspace has no split" >&2; exit 1; }

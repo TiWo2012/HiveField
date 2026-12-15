@@ -254,6 +254,11 @@ impl<R: Rhi> Renderer<R> {
         self.instances.len()
     }
 
+    /// Monospace families available for the terminal font picker.
+    pub fn monospace_families(&self) -> Vec<String> {
+        self.fonts.monospace_families()
+    }
+
     /// Configure the font family for a role (clears cached glyphs if changed).
     pub fn set_family(&mut self, role: FontRole, family: Option<&str>) {
         self.fonts.set_family(role, family);

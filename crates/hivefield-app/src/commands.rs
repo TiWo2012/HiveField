@@ -12,6 +12,7 @@ pub enum Command {
     Paste,
     Find,
     Files,
+    Todo,
     Git,
     Broadcast,
     Palette,
@@ -38,6 +39,7 @@ impl Command {
         Command::Paste,
         Command::Find,
         Command::Files,
+        Command::Todo,
         Command::Git,
         Command::Broadcast,
         Command::Palette,
@@ -64,6 +66,7 @@ impl Command {
             Command::Paste => "Paste",
             Command::Find => "Find in terminal",
             Command::Files => "File explorer",
+            Command::Todo => "Todo.txt",
             Command::Git => "Git changes",
             Command::Broadcast => "Toggle broadcast input",
             Command::Palette => "Command palette",
@@ -91,6 +94,7 @@ impl Command {
             Command::Paste => "Ctrl+Shift+V",
             Command::Find => "Ctrl+Shift+F",
             Command::Files => "Ctrl+Shift+O",
+            Command::Todo => "Ctrl+Shift+U",
             Command::Git => "Ctrl+Shift+G",
             Command::Broadcast => "Ctrl+Shift+B",
             Command::Palette => "Ctrl+Shift+P",
@@ -140,7 +144,7 @@ mod tests {
             assert!(!c.shortcut().is_empty());
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 22);
+        assert_eq!(Command::ALL.len(), 23);
     }
 
     #[test]
@@ -158,6 +162,7 @@ mod tests {
         assert_eq!(palette_items("settings"), vec![Command::Settings]);
         assert_eq!(palette_items("file"), vec![Command::Files]);
         assert_eq!(palette_items("broadcast"), vec![Command::Broadcast]);
+        assert_eq!(palette_items("todo"), vec![Command::Todo]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());

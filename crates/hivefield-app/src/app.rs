@@ -26,6 +26,7 @@ use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
+use crate::todo;
 use crate::ui::{self, Box2, TabHit};
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedTab, SavedWorkspace};
 use crate::Options;
@@ -159,6 +160,14 @@ pub struct App {
     files_scroll: usize,
     files_error: Option<String>,
     last_autoscroll: Instant,
+    font_families: Vec<String>,
+    todo_open: bool,
+    todo_dir: Option<PathBuf>,
+    todo_lines: Vec<String>,
+    todo_items: Vec<todo::TodoItem>,
+    todo_selected: usize,
+    todo_scroll: usize,
+    todo_error: Option<String>,
 }
 
 impl App {
@@ -233,6 +242,14 @@ impl App {
             files_scroll: 0,
             files_error: None,
             last_autoscroll: Instant::now(),
+            font_families: Vec::new(),
+            todo_open: false,
+            todo_dir: None,
+            todo_lines: Vec::new(),
+            todo_items: Vec::new(),
+            todo_selected: 0,
+            todo_scroll: 0,
+            todo_error: None,
         }
     }
 
@@ -708,6 +725,106 @@ impl App {
         self.needs_redraw = true;
     }
 
+    // ---- fonts / todo.txt ----
+
+    /// Step through "System monospace" and every detected monospace family.
+    fn cycle_font_family(&mut self, delta: i32) {
+        let mut options: Vec<Option<String>> = vec![None];
+        options.extend(self.font_families.iter().cloned().map(Some));
+        let current = options.iter().position(|o| *o == self.font_family).unwrap_or(0) as i32;
+        let next = (current + delta).rem_euclid(options.len() as i32) as usize;
+        self.font_family = options[next].clone();
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn font_family_label(&self) -> String {
+        self.font_family.clone().unwrap_or_else(|| "System monospace".to_string())
+    }
+
+    fn refresh_todo(&mut self) {
+        let Some(dir) = self.todo_dir.clone() else { return };
+        let path = todo::todo_path(&dir);
+        match todo::load(&path) {
+            Ok((lines, items)) => {
+                self.todo_lines = lines;
+                self.todo_items = items;
+                self.todo_error = None;
+                self.todo_selected = self.todo_selected.min(self.todo_items.len().saturating_sub(1));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.todo_lines.clear();
+                self.todo_items.clear();
+                self.todo_error = Some("No todo.txt in this directory".to_string());
+            }
+            Err(e) => {
+                self.todo_lines.clear();
+                self.todo_items.clear();
+                self.todo_error = Some(format!("Could not read todo.txt: {e}"));
+            }
+        }
+    }
+
+    fn open_todo(&mut self) {
+        let dir = self
+            .active_pane_id()
+            .and_then(|p| self.pane_cwd(p))
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| self.launch_dir.clone());
+        self.todo_dir = Some(dir);
+        self.todo_selected = 0;
+        self.todo_scroll = 0;
+        self.refresh_todo();
+        self.needs_redraw = true;
+    }
+
+    fn toggle_todo(&mut self, item_index: usize) {
+        let Some(item) = self.todo_items.get(item_index).cloned() else { return };
+        let Some(dir) = self.todo_dir.clone() else { return };
+        let path = todo::todo_path(&dir);
+        match todo::toggle_in_file(&path, item.line, &todo::today()) {
+            Ok((lines, items)) => {
+                self.todo_lines = lines;
+                self.todo_items = items;
+                self.todo_error = None;
+                self.todo_selected = self.todo_selected.min(self.todo_items.len().saturating_sub(1));
+            }
+            Err(e) => {
+                self.todo_error = Some(format!("Could not update todo.txt: {e}"));
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    fn todo_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if !self.todo_open {
+            return false;
+        }
+        if keys::shortcut(key, mods).is_some() {
+            return false;
+        }
+        match key {
+            WKey::Named(NamedKey::Escape) => self.todo_open = false,
+            WKey::Named(NamedKey::ArrowUp) => {
+                if !self.todo_items.is_empty() {
+                    self.todo_selected = commands::move_selection(self.todo_selected, self.todo_items.len(), -1);
+                }
+            }
+            WKey::Named(NamedKey::ArrowDown) => {
+                if !self.todo_items.is_empty() {
+                    self.todo_selected = commands::move_selection(self.todo_selected, self.todo_items.len(), 1);
+                }
+            }
+            WKey::Named(NamedKey::Enter) | WKey::Named(NamedKey::Space) => {
+                let idx = self.todo_selected;
+                self.toggle_todo(idx);
+            }
+            _ => {}
+        }
+        self.needs_redraw = true;
+        true
+    }
+
     fn focus_changed(&mut self) {
         self.search = None;
         self.drag = None;
@@ -1157,11 +1274,23 @@ impl App {
                     self.open_files();
                 }
             }
+            Command::Todo => {
+                self.todo_open = !self.todo_open;
+                if self.todo_open {
+                    self.git_panel_open = false;
+                    self.settings_open = false;
+                    self.menu = None;
+                    self.open_todo();
+                }
+            }
             Command::Broadcast => {
                 self.broadcast = !self.broadcast;
             }
             Command::Git => {
                 self.git_panel_open = !self.git_panel_open;
+                if self.git_panel_open {
+                    self.todo_open = false;
+                }
                 if self.git_panel_open {
                     self.git_query = None;
                     self.git_pending = false;
@@ -1344,6 +1473,9 @@ impl App {
                 return;
             }
         }
+        if self.todo_open && self.todo_key(&key, mods) {
+            return;
+        }
         if self.files_open && self.files_key(&key, mods) {
             return;
         }
@@ -1488,6 +1620,33 @@ impl App {
                         self.change_font_size(1.0);
                         return;
                     }
+                    if lay.font_family_minus.contains(x, y) {
+                        self.cycle_font_family(-1);
+                        return;
+                    }
+                    if lay.font_family_plus.contains(x, y) {
+                        self.cycle_font_family(1);
+                        return;
+                    }
+                    return;
+                }
+                if self.todo_open && left {
+                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale);
+                    if panel.contains(x, y) {
+                        let row_h = 24.0 * self.scale;
+                        let list_y = panel.y + 44.0 * self.scale;
+                        let list_h = (panel.h - 56.0 * self.scale).max(0.0);
+                        if let Some(idx) = ui::list_row_at(list_y, list_h, y, self.todo_scroll, row_h) {
+                            if idx < self.todo_items.len() {
+                                self.todo_selected = idx;
+                                self.toggle_todo(idx);
+                            }
+                        }
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    self.todo_open = false;
+                    self.needs_redraw = true;
                     return;
                 }
                 if self.files_open && left {
@@ -2103,17 +2262,70 @@ impl App {
             let font_y = lay.font_minus.y;
             let font_label = format!("Font size: {:.0} px", self.font_size);
             renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
-            for (rect, glyph) in [(&lay.font_minus, "−"), (&lay.font_plus, "+")] {
+            for (rect, glyph) in [
+                (&lay.font_minus, "−"),
+                (&lay.font_plus, "+"),
+                (&lay.font_family_minus, "‹"),
+                (&lay.font_family_plus, "›"),
+            ] {
                 renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                 let gw = renderer.text_width(glyph, 15.0 * scale, 700);
                 renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
             }
+            let family_y = lay.font_family_minus.y;
+            let family_label = format!("Font: {}", self.font_family_label());
+            let family_label = truncate_ui(&mut renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
             let hint = format!(
                 "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  Esc close",
                 self.zoom * 100.0
             );
             let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+        }
+
+        // ---- todo.txt panel ----
+        if self.todo_open {
+            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale);
+            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
+            let dir_text = self
+                .todo_dir
+                .as_deref()
+                .map(|d| files::display_path(d, dirs::home_dir().as_deref()))
+                .unwrap_or_default();
+            let title = truncate_ui(&mut renderer, &format!("Todo.txt  ·  {dir_text}"), 14.0 * scale, 700, panel.w - 24.0 * scale);
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.0 * scale, 700, theme.chrome_fg);
+            renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 34.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
+            let row_h = 24.0 * scale;
+            let list_y = panel.y + 44.0 * scale;
+            let list_h = (panel.h - 56.0 * scale).max(0.0);
+            let visible = ((list_h / row_h).floor() as usize).max(1);
+            self.todo_scroll = ui::palette_scroll(self.todo_selected, self.todo_items.len(), visible, self.todo_scroll);
+            if let Some(err) = &self.todo_error {
+                let msg = truncate_ui(&mut renderer, err, UI_PX * scale, 400, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, list_y, &msg, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
+            } else if self.todo_items.is_empty() {
+                renderer.draw_text(panel.x + 12.0 * scale, list_y, "(no tasks)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            }
+            for (i, item) in self.todo_items.iter().enumerate().skip(self.todo_scroll).take(visible) {
+                let ry = list_y + (i - self.todo_scroll) as f32 * row_h;
+                let selected = i == self.todo_selected;
+                if selected {
+                    renderer.fill_rect(DrawRect::new(panel.x + 6.0 * scale, ry, panel.w - 12.0 * scale, row_h - 2.0 * scale), theme.accent.with_alpha(0.22));
+                }
+                let (mark, mark_color) = if item.done {
+                    ("[x]", Rgba::from_hex("#a6e3a1"))
+                } else {
+                    ("[ ]", theme.chrome_fg.scale_rgb(0.75))
+                };
+                renderer.draw_text(panel.x + 12.0 * scale, ry + 4.0 * scale, mark, UI_PX * scale, 700, mark_color);
+                let fg = if item.done { theme.chrome_fg.scale_rgb(0.5) } else { theme.chrome_fg };
+                let label = truncate_ui(&mut renderer, &item.text, UI_PX * scale, if item.done { 400 } else { 500 }, panel.w - 56.0 * scale);
+                renderer.draw_text(panel.x + 42.0 * scale, ry + 4.0 * scale, &label, UI_PX * scale, if item.done { 400 } else { 500 }, fg);
+            }
+            let hint = "Space/Enter toggle · Up/Down select · Esc close";
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 20.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
         }
 
         // ---- help overlay ----
@@ -2202,6 +2414,7 @@ impl App {
         log::info!("swapchain created");
         let info = renderer.rhi().device_info().clone();
         log::info!("renderer: vulkan device {} (software={})", info.name, info.software);
+        self.font_families = renderer.monospace_families();
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.surface = Some(surface);
