@@ -42,6 +42,7 @@ pub struct Options {
     /// Create a transparent window so the opacity setting can reveal the
     /// desktop (needs a compositor; off by default).
     pub transparent: bool,
+    pub demo: bool,
     pub validation: bool,
 }
 
@@ -104,6 +105,7 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--help" | "-h" => help = true,
             "--validation" => options.validation = true,
             "--no-restore" => options.no_restore = true,
+            "--demo" => options.demo = true,
             "--transparent" => options.transparent = true,
             "--font" => match iter.next() {
                 Some(font) => options.font = Some(font),
@@ -171,6 +173,25 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     Cli::Run(options)
 }
 
+/// Create (or refresh) a small sample project used by `--demo`, returning the
+/// directory. Existing user edits are left alone; files are only created when
+/// missing.
+pub fn prepare_demo_dir(base: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(base)?;
+    let readme = base.join("README.md");
+    if !readme.exists() {
+        std::fs::write(
+            &readme,
+            "# hiveField demo project\n\nThis directory was created by `hivefield --demo`.\n\n- Open the file explorer with Ctrl+Shift+O\n- View this folder's todo.txt with Ctrl+Shift+U\n- Broadcast input across panes with Ctrl+Shift+B\n- Open the command palette with Ctrl+Shift+P\n",
+        )?;
+    }
+    let todo = base.join("todo.txt");
+    if !todo.exists() {
+        std::fs::write(&todo, "(A) try the command palette +hivefield @demo\ntoggle me with Ctrl+Shift+U\nx 2026-01-01 already completed task\n")?;
+    }
+    Ok(base.to_path_buf())
+}
+
 fn help_text() -> String {
     format!(
         "hivefield {version} — native Vulkan-rendered terminal\n\n\
@@ -193,6 +214,7 @@ fn help_text() -> String {
          \x20   --font <FAMILY>          Terminal font family (default: system monospace).\n\
          \x20   --font-size <PX>         Terminal font size in pixels (default 15).\n\
          \x20   --no-restore             Do not restore the previous tabs/splits for this directory.\n\
+         \x20   --demo                   Launch in a sample project directory (README, todo.txt).\n\
          \x20   --transparent            Create a transparent window (needs a compositor; honours the opacity setting).\n\
          \x20   --validation             Enable Vulkan validation layers when installed.\n\
          \x20   -V, --version            Print version and exit.\n\
@@ -205,7 +227,7 @@ fn help_text() -> String {
          \x20   Ctrl+Shift+C / V         Copy selection / paste\n\
          \x20   Ctrl+Shift+F             Find in terminal (Alt+R regex, Alt+C case)\n\
          \x20   Ctrl+click               Open a link under the pointer\n\
-         \x20   Ctrl+Shift+N             New tab (alias)\n\
+         \x20   Ctrl+Shift+N             New window\n\
          \x20   Ctrl+Shift+P             Command palette\n\
          \x20   Ctrl+Shift+K             Next theme\n\
          \x20   Ctrl+Shift+= / - / 0     Zoom in / out / reset\n\
@@ -417,13 +439,22 @@ fn main() -> ExitCode {
         Cli::CheckUpdates { allow_prerelease } => check_updates(allow_prerelease),
         Cli::DownloadUpdate { allow_prerelease } => download_update(allow_prerelease),
         Cli::ApplyUpdate { staged, target } => apply_update(&staged, &target),
-        Cli::Run(options) => match app::run(options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("hivefield: {e}");
-                ExitCode::FAILURE
+        Cli::Run(mut options) => {
+            if options.demo {
+                let base = config::config_dir().unwrap_or_else(std::env::temp_dir).join("demo");
+                match prepare_demo_dir(&base) {
+                    Ok(dir) => options.cwd = Some(dir),
+                    Err(e) => eprintln!("hivefield: could not prepare the demo project: {e}"),
+                }
             }
-        },
+            match app::run(options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("hivefield: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 
@@ -498,6 +529,26 @@ mod tests {
     }
 
     #[test]
+    fn demo_flag_parses_and_prepares_a_sample_project() {
+        match parse(&["hivefield", "--demo"]) {
+            Cli::Run(o) => assert!(o.demo),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(!Options::default().demo);
+        assert!(help_text().contains("--demo"));
+        let base = std::env::temp_dir().join(format!("hivefield-demo-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = prepare_demo_dir(&base).unwrap();
+        assert!(dir.join("README.md").exists());
+        assert!(dir.join("todo.txt").exists());
+        // A second call keeps user edits.
+        std::fs::write(dir.join("todo.txt"), "my own task\n").unwrap();
+        prepare_demo_dir(&base).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("todo.txt")).unwrap(), "my own task\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn bad_arguments_report_errors_instead_of_panicking() {
         assert!(matches!(parse(&["hivefield", "--nope"]), Cli::Error(m) if m.contains("--nope")));
     }
@@ -533,6 +584,7 @@ mod tests {
         assert!(h.contains("--transparent"));
         assert!(h.contains("--check-updates"));
         assert!(h.contains("--apply-update"));
+        assert!(h.contains("Ctrl+Shift+N"));
     }
 
     #[test]

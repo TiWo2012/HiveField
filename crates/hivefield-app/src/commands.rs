@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     NewTab,
+    NewWindow,
     SplitRight,
     SplitDown,
     ClosePane,
@@ -34,6 +35,7 @@ pub enum Command {
     Diagnostics,
     PersistentSessions,
     CheckUpdates,
+    SetNtfyTopic,
     Workspace(u8),
     Help,
     Quit,
@@ -42,6 +44,7 @@ pub enum Command {
 impl Command {
     pub const ALL: &'static [Command] = &[
         Command::NewTab,
+        Command::NewWindow,
         Command::SplitRight,
         Command::SplitDown,
         Command::ClosePane,
@@ -73,6 +76,7 @@ impl Command {
         Command::Diagnostics,
         Command::PersistentSessions,
         Command::CheckUpdates,
+        Command::SetNtfyTopic,
         Command::Workspace(1),
         Command::Workspace(2),
         Command::Workspace(3),
@@ -90,6 +94,7 @@ impl Command {
     pub fn label(self) -> &'static str {
         match self {
             Command::NewTab => "New tab",
+            Command::NewWindow => "New window",
             Command::SplitRight => "Split right",
             Command::SplitDown => "Split down",
             Command::ClosePane => "Close pane",
@@ -121,6 +126,7 @@ impl Command {
             Command::Diagnostics => "Copy diagnostics",
             Command::PersistentSessions => "Toggle persistent tmux sessions",
             Command::CheckUpdates => "Check for updates",
+            Command::SetNtfyTopic => "Set ntfy topic…",
             Command::Workspace(n) => match n {
                 1 => "Workspace 1",
                 2 => "Workspace 2",
@@ -141,6 +147,7 @@ impl Command {
     pub fn shortcut(self) -> &'static str {
         match self {
             Command::NewTab => "Ctrl+Shift+T",
+            Command::NewWindow => "Ctrl+Shift+N",
             Command::SplitRight => "Ctrl+Shift+D",
             Command::SplitDown => "Ctrl+Shift+E",
             Command::ClosePane => "Ctrl+Shift+W",
@@ -166,7 +173,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand => "",
+            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -215,12 +222,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 44);
+        assert_eq!(Command::ALL.len(), 46);
     }
 
     #[test]

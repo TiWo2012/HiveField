@@ -65,6 +65,7 @@ pub struct PersistedSettings {
     pub copy_on_select: bool,
     pub cursor_blink: bool,
     pub opacity: f32,
+    pub ligatures: bool,
 }
 
 impl Default for PersistedSettings {
@@ -79,6 +80,7 @@ impl Default for PersistedSettings {
             copy_on_select: true,
             cursor_blink: true,
             opacity: DEFAULT_OPACITY,
+            ligatures: false,
         }
     }
 }
@@ -177,6 +179,7 @@ mod tests {
             copy_on_select: false,
             cursor_blink: false,
             opacity: 0.8,
+            ligatures: true,
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
@@ -203,6 +206,7 @@ mod tests {
             copy_on_select: false,
             cursor_blink: false,
             opacity: 99.0,
+            ligatures: false,
         }
         .sanitized();
         assert_eq!(

@@ -238,6 +238,7 @@ Test coverage today (≈220 tests):
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
 | Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
 | Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
+| Settings overlay extras: font ligatures toggle (renderer ligature shaping), desktop-notifications toggle (writes `native-notifications.json`); palette "Set ntfy topic…" edits the ntfy topic inline | works |
 | Background opacity (0.4–1.0, persisted): scales terminal background alpha on the window clear (opaque black by default; `--transparent` for compositor alpha) | works |
 | 10 built-in themes (Hive Dark/Light, Nord, Gruvbox, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light) | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
@@ -253,6 +254,8 @@ Test coverage today (≈220 tests):
 | Persistent tmux sessions: `native-sessions.json` `{"persistent": true}` runs shell/agent/env panes through `tmux new-session -A -s hivefield-<dir>-<hash>` (deterministic name from cwd/workspace/pane), re-attaches on restore, kills the session on pane close, palette "Toggle persistent tmux sessions" flips + persists the flag; falls back to plain PTYs with a toast when tmux is missing | works |
 | Execution environments: `native-environments.json` Docker/SSH profiles (image, dockerArgs, root, privileged, hostNetwork, x11, mountCwd; host, user, port, identityFile, remoteDir, sshArgs), palette `env <name>` → "Env: <name> (new tab)/(split right)" launches the default shell through the builder, titled with the profile; Docker force-removes its container on pane close | works (config-file profiles only; no profile editor UI) |
 | Agent awareness & notifications: per-pane output classification (`starting`/`working`/`waiting`/`idle`/`exited`) shown in the sidebar; background transitions fire desktop notifications (`notify-send`/`osascript`/PowerShell) and optional ntfy push from `native-notifications.json`; agent sessions with `worktree` get a throwaway git worktree removed on close | works |
+| `Ctrl+Shift+N` opens a new native window (spawns a second `hivefield` process in the active pane's directory); `--demo` launches in a prepared sample project with README and todo.txt | works |
+| Right-click context menu also offers Copy last command output / Rerun last command when an OSC 133 block is available | works |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, colored state word, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`), bearer-token auth, `native-api.json` + `--api-info` | works |

@@ -78,6 +78,27 @@ pub fn notifications_path(config_dir: &Path) -> PathBuf {
 
 /// Parse a config document tolerantly; malformed text yields defaults.
 #[allow(dead_code)]
+/// Persist notification configuration as pretty JSON.
+pub fn save_notifications(config_dir: &Path, config: &NotificationConfig) -> std::io::Result<()> {
+    std::fs::create_dir_all(config_dir)?;
+    #[derive(Serialize)]
+    struct Wire<'a> {
+        desktop: bool,
+        ntfy: WireNtfy<'a>,
+    }
+    #[derive(Serialize)]
+    struct WireNtfy<'a> {
+        server: &'a str,
+        topic: &'a str,
+    }
+    let wire = Wire { desktop: config.desktop, ntfy: WireNtfy { server: &config.ntfy.server, topic: &config.ntfy.topic } };
+    let json = serde_json::to_string_pretty(&wire).map_err(std::io::Error::other)?;
+    let path = notifications_path(config_dir);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)
+}
+
 pub fn parse_notifications(text: &str) -> NotificationConfig {
     match serde_json::from_str::<NotificationConfig>(text) {
         Ok(c) => c.sanitized(),

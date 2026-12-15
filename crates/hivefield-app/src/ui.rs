@@ -217,24 +217,27 @@ pub struct SettingsLayout {
     pub cursor_blink: Box2,
     pub opacity_minus: Box2,
     pub opacity_plus: Box2,
+    pub ligatures: Box2,
+    pub desktop_notifications: Box2,
     pub close: Box2,
 }
 
-pub const SETTINGS_ROW_STEP: f32 = 34.0;
+pub const SETTINGS_ROW_STEP: f32 = 30.0;
+pub const SETTINGS_THEME_STEP: f32 = 24.0;
 
 pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: f32) -> SettingsLayout {
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
-    let rows_h = theme_count as f32 * 28.0 * scale;
+    let rows_h = theme_count as f32 * SETTINGS_THEME_STEP * scale;
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     // One row each: font size, font family, line height, bold weight,
     // copy-on-select, cursor blink, opacity, plus 28px for the hint line.
-    let font_y_off = 60.0 * scale + rows_h + 18.0 * scale;
-    let h = font_y_off + 7.0 * SETTINGS_ROW_STEP * scale + 32.0 * scale;
+    let font_y_off = 60.0 * scale + rows_h + 16.0 * scale;
+    let h = font_y_off + 9.0 * SETTINGS_ROW_STEP * scale + 30.0 * scale;
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let mut theme_rows = Vec::with_capacity(theme_count);
     for i in 0..theme_count {
-        theme_rows.push(Box2::new(x + 16.0 * scale, y + (60.0 + i as f32 * 28.0) * scale, w - 32.0 * scale, 26.0 * scale));
+        theme_rows.push(Box2::new(x + 16.0 * scale, y + (60.0 + i as f32 * SETTINGS_THEME_STEP) * scale, w - 32.0 * scale, 22.0 * scale));
     }
     let font_y = y + font_y_off;
     let plus_x = x + w - 46.0 * scale;
@@ -259,6 +262,10 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let opacity_y = blink_y + SETTINGS_ROW_STEP * scale;
     let opacity_minus = Box2::new(minus_x, opacity_y, btn_w, btn_h);
     let opacity_plus = Box2::new(plus_x, opacity_y, btn_w, btn_h);
+    let ligatures_y = opacity_y + SETTINGS_ROW_STEP * scale;
+    let ligatures = Box2::new(plus_x, ligatures_y, btn_w, btn_h);
+    let notify_y = ligatures_y + SETTINGS_ROW_STEP * scale;
+    let desktop_notifications = Box2::new(plus_x, notify_y, btn_w, btn_h);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
     SettingsLayout {
         panel,
@@ -275,6 +282,8 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
         cursor_blink,
         opacity_minus,
         opacity_plus,
+        ligatures,
+        desktop_notifications,
         close,
     }
 }

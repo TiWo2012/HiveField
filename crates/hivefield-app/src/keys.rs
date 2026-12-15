@@ -21,7 +21,8 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
             WKey::Character(s) => {
                 let c = s.chars().next()?.to_ascii_lowercase();
                 return match c {
-                    't' | 'n' => Some(Command::NewTab),
+                    't' => Some(Command::NewTab),
+                    'n' => Some(Command::NewWindow),
                     'w' => Some(Command::ClosePane),
                     'd' => Some(Command::SplitRight),
                     'e' => Some(Command::SplitDown),
@@ -142,7 +143,7 @@ mod tests {
     #[test]
     fn ctrl_shift_shortcuts_map_to_commands() {
         assert_eq!(shortcut(&ch("T"), ctrl_shift()), Some(Command::NewTab));
-        assert_eq!(shortcut(&ch("n"), ctrl_shift()), Some(Command::NewTab));
+        assert_eq!(shortcut(&ch("n"), ctrl_shift()), Some(Command::NewWindow));
         assert_eq!(shortcut(&ch("d"), ctrl_shift()), Some(Command::SplitRight));
         assert_eq!(shortcut(&ch("E"), ctrl_shift()), Some(Command::SplitDown));
         assert_eq!(shortcut(&ch("w"), ctrl_shift()), Some(Command::ClosePane));

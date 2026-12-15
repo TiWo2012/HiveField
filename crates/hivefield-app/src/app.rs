@@ -173,6 +173,8 @@ enum MenuAction {
     Paste,
     SelectAll,
     ClearScrollback,
+    CopyLastOutput,
+    RerunLastCommand,
     SplitRight,
     SplitDown,
     ClosePane,
@@ -254,6 +256,8 @@ pub struct App {
     toast: Option<(String, Instant)>,
     backend_diag: Vec<(String, String)>,
     copy_on_select: bool,
+    ligatures: bool,
+    ntfy_prompt: Option<String>,
     active_workspace: usize,
     stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
     rename: Option<RenameUi>,
@@ -312,6 +316,7 @@ impl App {
             config::DEFAULT_BOLD_WEIGHT
         };
         let copy_on_select = persisted.copy_on_select;
+        let ligatures = persisted.ligatures;
         let cursor_blink = persisted.cursor_blink;
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
@@ -382,6 +387,8 @@ impl App {
             toast: None,
             backend_diag: Vec::new(),
             copy_on_select,
+            ligatures,
+            ntfy_prompt: None,
             active_workspace: 0,
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
@@ -443,7 +450,7 @@ impl App {
             bold_weight: self.bold_weight,
             italic: false,
             family: self.font_family.clone(),
-            ligatures: false,
+            ligatures: self.ligatures,
         }
     }
 
@@ -758,6 +765,7 @@ impl App {
             copy_on_select: self.copy_on_select,
             cursor_blink: self.cursor_blink,
             opacity: self.opacity,
+            ligatures: self.ligatures,
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -996,11 +1004,14 @@ impl App {
                 tab.active = pane;
             }
         }
+        let has_block = self.panes.get(&pane).map(|p| blocks::last_block(&p.block_marks, &p.term).is_some()).unwrap_or(false);
         let items = vec![
             MenuItem { action: MenuAction::Copy, label: "Copy", shortcut: "Ctrl+Shift+C", enabled: has_selection },
             MenuItem { action: MenuAction::Paste, label: "Paste", shortcut: "Ctrl+Shift+V", enabled: true },
             MenuItem { action: MenuAction::SelectAll, label: "Select all", shortcut: "", enabled: true },
             MenuItem { action: MenuAction::ClearScrollback, label: "Clear scrollback", shortcut: "", enabled: has_scrollback },
+            MenuItem { action: MenuAction::CopyLastOutput, label: "Copy last command output", shortcut: "", enabled: has_block },
+            MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command", shortcut: "", enabled: has_block },
             MenuItem { action: MenuAction::SplitRight, label: "Split right", shortcut: "Ctrl+Shift+D", enabled: true },
             MenuItem { action: MenuAction::SplitDown, label: "Split down", shortcut: "Ctrl+Shift+E", enabled: true },
             MenuItem { action: MenuAction::ClosePane, label: "Close pane", shortcut: "Ctrl+Shift+W", enabled: true },
@@ -1032,6 +1043,8 @@ impl App {
                     }
                 }
             }
+            MenuAction::CopyLastOutput => self.copy_last_output(),
+            MenuAction::RerunLastCommand => self.rerun_last_command(),
             MenuAction::SplitRight => self.split_active(Axis::Horizontal),
             MenuAction::SplitDown => self.split_active(Axis::Vertical),
             MenuAction::ClosePane => self.close_active_pane(),
@@ -1085,6 +1098,63 @@ impl App {
         self.copy_on_select = value;
         self.persist_settings();
         self.needs_redraw = true;
+    }
+
+    fn set_ligatures(&mut self, value: bool) {
+        self.ligatures = value;
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn set_desktop_notifications(&mut self, value: bool) {
+        self.notifications.desktop = value;
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = notify::save_notifications(dir, &self.notifications) {
+                log::warn!("could not save notification settings: {e}");
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    fn ntfy_prompt_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if self.ntfy_prompt.is_none() {
+            return false;
+        }
+        let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
+        match key {
+            WKey::Named(NamedKey::Escape) if !ctrl_or_alt => {
+                self.ntfy_prompt = None;
+            }
+            WKey::Named(NamedKey::Enter) if !ctrl_or_alt => {
+                let topic = self.ntfy_prompt.take().unwrap_or_default().trim().to_string();
+                self.notifications.ntfy.topic = topic.clone();
+                if let Some(dir) = &self.config_dir {
+                    if let Err(e) = notify::save_notifications(dir, &self.notifications) {
+                        log::warn!("could not save notification settings: {e}");
+                    }
+                }
+                let msg = if topic.is_empty() { "ntfy disabled (empty topic)".to_string() } else { format!("ntfy topic set: {topic}") };
+                self.toast = Some((msg, Instant::now()));
+            }
+            WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
+                if let Some(text) = self.ntfy_prompt.as_mut() {
+                    text.pop();
+                }
+            }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(text) = self.ntfy_prompt.as_mut() {
+                    text.push(' ');
+                }
+            }
+            WKey::Character(c) if !ctrl_or_alt => {
+                if let Some(text) = self.ntfy_prompt.as_mut() {
+                    text.push_str(c);
+                }
+            }
+            _ => return true,
+        }
+        self.needs_redraw = true;
+        true
     }
 
     fn set_cursor_blink(&mut self, value: bool) {
@@ -2141,6 +2211,30 @@ impl App {
             Command::NewTab => {
                 self.new_tab();
             }
+            Command::NewWindow => {
+                let cwd = self
+                    .active_pane_id()
+                    .and_then(|p| self.pane_cwd(p))
+                    .unwrap_or_else(|| self.launch_dir.clone());
+                match std::env::current_exe() {
+                    Ok(exe) => {
+                        let mut cmd = ProcessCommand::new(exe);
+                        cmd.arg("--cwd").arg(&cwd);
+                        if self.options.software {
+                            cmd.arg("--software-vulkan");
+                        }
+                        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                        if let Err(e) = cmd.spawn() {
+                            self.toast = Some((format!("Could not open a new window: {e}"), Instant::now()));
+                            self.needs_redraw = true;
+                        }
+                    }
+                    Err(e) => {
+                        self.toast = Some((format!("Could not locate the hivefield binary: {e}"), Instant::now()));
+                        self.needs_redraw = true;
+                    }
+                }
+            }
             Command::SplitRight => {
                 self.help_open = false;
                 self.split_active(Axis::Horizontal);
@@ -2263,6 +2357,10 @@ impl App {
                 self.start_update_check(true);
                 self.toast = Some(("Checking for updates…".to_string(), Instant::now()));
             }
+            Command::SetNtfyTopic => {
+                self.ntfy_prompt = Some(self.notifications.ntfy.topic.clone());
+                self.needs_redraw = true;
+            }
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
                 if let Some(cb) = self.clipboard() {
@@ -2380,6 +2478,9 @@ impl App {
         }
         let mods = self.modifiers;
         let key = event.logical_key.clone();
+        if self.ntfy_prompt.is_some() && self.ntfy_prompt_key(&key, mods) {
+            return;
+        }
         if self.rename.is_some() && self.rename_key(&key, mods) {
             return;
         }
@@ -2620,6 +2721,16 @@ impl App {
                     }
                     if lay.opacity_plus.contains(x, y) {
                         self.change_opacity(0.05);
+                        return;
+                    }
+                    if lay.ligatures.contains(x, y) {
+                        let next = !self.ligatures;
+                        self.set_ligatures(next);
+                        return;
+                    }
+                    if lay.desktop_notifications.contains(x, y) {
+                        let next = !self.notifications.desktop;
+                        self.set_desktop_notifications(next);
                         return;
                     }
                     return;
@@ -3516,6 +3627,8 @@ impl App {
             for (rect, label, checked) in [
                 (&lay.copy_on_select, "Copy on select", self.copy_on_select),
                 (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
+                (&lay.ligatures, "Font ligatures", self.ligatures),
+                (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
             ] {
                 renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
                 renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
@@ -3538,7 +3651,7 @@ impl App {
                 )
             };
             let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.desktop_notifications.y + 34.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
         }
 
         // ---- todo.txt panel ----
@@ -3616,6 +3729,19 @@ impl App {
             if caret + 8.0 * scale < w {
                 renderer.fill_rect(DrawRect::new(x + 10.0 * scale + caret + 1.0, y + 8.0 * scale, 1.5 * scale, 17.0 * scale), theme.accent);
             }
+        }
+
+        // ---- ntfy topic prompt ----
+        if let Some(text) = self.ntfy_prompt.as_ref() {
+            let w = (460.0 * scale).min(self.width as f32 - 20.0 * scale);
+            let h = 36.0 * scale;
+            let x = ((self.width as f32 - w) / 2.0).floor();
+            let y = ui::TOP_BAR * scale + 10.0 * scale;
+            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
+            let label = format!("ntfy topic (server {}): {}", self.notifications.ntfy.server, text);
+            let label = truncate_ui(&mut renderer, &label, 14.0 * scale, 500, w - 20.0 * scale);
+            renderer.draw_text(x + 10.0 * scale, y + 8.0 * scale, &label, 14.0 * scale, 500, theme.chrome_fg);
         }
 
         // ---- context menu (topmost) ----

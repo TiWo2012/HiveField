@@ -115,14 +115,19 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     snap menu.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+comma; sleep 0.5
-    # Click the third theme row (Nord), then the font-family next button.
+    # Click the third theme row (Nord), the font-family next button, then the
+    # ligature and desktop-notification checkboxes.
     # Coordinates assume 10 themes on an 1100x700 window at scale 1:
-    # panel height = 60 + 10*28 + 18 + 7*34 + 32 = 628, top = 36,
-    # rows start at top+60 (row 3 centre = top+60+2*28+13 = 165),
-    # font-family row = top + 60 + 280 + 18 + 34 = 428 (button centre 440),
-    # buttons near the right edge (plus x = panel.x + 460 - 46 + 15 = 749).
-    xdotool mousemove 550 165 click 1; sleep 0.4
-    xdotool mousemove 749 440 click 1; sleep 0.4
+    # panel height = 60 + 10*24 + 16 + 9*30 + 30 = 616, top = 42,
+    # theme rows start at top+60 with a 24px step (row 3 centre = 161),
+    # font-family row = top + 60 + 240 + 16 + 30 = 388 (button centre 400),
+    # option checkboxes end at ligatures (580) and notifications (610);
+    # plus-x = panel.x(320) + 460 - 46 + 15 = 749.
+    click() { xdotool mousemove "$1" "$2"; sleep 0.15; xdotool click 1; sleep 0.35; }
+    click 550 161
+    click 749 400
+    click 749 580
+    click 749 610
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+o; sleep 0.6
@@ -282,6 +287,8 @@ grep -q '"workspaces"' "$out"/config/dev.hivefield.terminal/native-workspace-*.j
 grep -q "Vulkan ready" "$out/config/dev.hivefield.terminal/logs/hivefield.log" || { echo "native-smoke: log file has no startup entries" >&2; cat "$out/config/dev.hivefield.terminal/logs/hivefield.log" >&2; exit 1; }
 grep -q '^x 20' "$out/project/todo.txt" || { echo "native-smoke: todo.txt was not updated" >&2; cat "$out/project/todo.txt" >&2; exit 1; }
 grep -q '"font_family": "' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: font family choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
+grep -q '"ligatures": true' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: ligature toggle was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
+grep -q '"desktop": false' "$out/config/dev.hivefield.terminal/native-notifications.json" || { echo "native-smoke: desktop notification toggle was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-notifications.json >&2; exit 1; }
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
 grep -q "restored workspace: 3 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
 grep -q "Split" "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: saved workspace has no split" >&2; exit 1; }
