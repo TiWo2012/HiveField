@@ -26,6 +26,7 @@ use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
+use crate::snippets::{self, Snippet};
 use crate::todo;
 use crate::ui::{self, Box2, TabHit};
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
@@ -52,6 +53,8 @@ struct PaneState {
     had_output: bool,
     /// Output arrived while this pane's tab was in the background.
     has_activity: bool,
+    /// Absolute buffer lines where OSC 133 prompt marks (`133;A`) arrived.
+    prompt_marks: Vec<usize>,
 }
 
 struct SearchUi {
@@ -63,11 +66,32 @@ struct SearchUi {
     pane: PaneId,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum PaletteEntry {
+    Command { cmd: Command, label: &'static str, shortcut: &'static str },
+    Snippet { index: usize, label: String },
+}
+
+impl PaletteEntry {
+    fn label(&self) -> &str {
+        match self {
+            PaletteEntry::Command { label, .. } => label,
+            PaletteEntry::Snippet { label, .. } => label,
+        }
+    }
+    fn shortcut(&self) -> &str {
+        match self {
+            PaletteEntry::Command { shortcut, .. } => shortcut,
+            PaletteEntry::Snippet { .. } => "",
+        }
+    }
+}
+
 struct PaletteUi {
     query: String,
     selected: usize,
     scroll: usize,
-    items: Vec<Command>,
+    items: Vec<PaletteEntry>,
 }
 
 #[derive(Clone, Copy)]
@@ -175,6 +199,7 @@ pub struct App {
     stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
     rename: Option<RenameUi>,
     last_tab_click: Option<(Instant, usize)>,
+    snippets: Vec<Snippet>,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -204,6 +229,7 @@ impl App {
         let font_size = options.font_size.unwrap_or(persisted.font_size).clamp(config::MIN_FONT_PX, config::MAX_FONT_PX);
         let font_family = options.font.clone().or_else(|| persisted.font_family.clone()).filter(|f| !f.trim().is_empty());
         let zoom = persisted.zoom;
+        let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         Self {
             options,
             proxy,
@@ -265,6 +291,7 @@ impl App {
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
             last_tab_click: None,
+            snippets,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -388,6 +415,7 @@ impl App {
                 rows,
                 had_output: false,
                 has_activity: false,
+                prompt_marks: Vec::new(),
             },
         );
         Ok(id)
@@ -497,6 +525,7 @@ impl App {
                     p.title.clear();
                     p.had_output = false;
                     p.has_activity = false;
+                    p.prompt_marks.clear();
                 }
                 self.needs_redraw = true;
             }
@@ -1325,6 +1354,12 @@ impl App {
                 }
                 self.update_search();
             }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.query.push(' ');
+                }
+                self.update_search();
+            }
             WKey::Named(NamedKey::Tab) if mods.control_key() => return false,
             _ => {}
         }
@@ -1341,17 +1376,58 @@ impl App {
             self.help_open = false;
             self.settings_open = false;
             self.menu = None;
-            self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items: commands::palette_items("") });
+            let items = palette_entries("", &self.snippets);
+            self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items });
         }
         self.needs_redraw = true;
     }
 
     fn refilter_palette(&mut self) {
+        let query = match self.palette.as_ref() {
+            Some(p) => p.query.clone(),
+            None => return,
+        };
+        let items = palette_entries(&query, &self.snippets);
         if let Some(p) = self.palette.as_mut() {
-            p.items = commands::palette_items(&p.query);
+            p.items = items;
             p.selected = 0;
             p.scroll = 0;
         }
+    }
+
+    fn insert_snippet(&mut self, index: usize) {
+        let Some(snippet) = self.snippets.get(index).cloned() else { return };
+        let bytes = encode_paste(&snippet.text, false);
+        let mut wrote = false;
+        for id in self.input_targets() {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                if pane.exited.is_some() {
+                    continue;
+                }
+                pane.session.write(&bytes);
+                pane.scroll_offset = 0;
+                wrote = true;
+            }
+        }
+        if wrote {
+            self.needs_redraw = true;
+        }
+    }
+
+    fn jump_prompt(&mut self, forward: bool) {
+        let Some(id) = self.active_pane_id() else { return };
+        let Some(p) = self.panes.get_mut(&id) else { return };
+        let sb = p.term.scrollback_len();
+        let offset = p.scroll_offset.min(sb);
+        let current_top = sb - offset;
+        let target = prompt_target(&p.prompt_marks, current_top, forward);
+        p.scroll_offset = match target {
+            Some(line) if line < sb => sb - line,
+            Some(_) => 0,
+            None if forward => 0,
+            None => sb,
+        };
+        self.needs_redraw = true;
     }
 
     fn palette_key(&mut self, key: &WKey, mods: ModifiersState, event_loop: &ActiveEventLoop) -> bool {
@@ -1365,10 +1441,12 @@ impl App {
         match key {
             WKey::Named(NamedKey::Escape) => self.palette = None,
             WKey::Named(NamedKey::Enter) => {
-                let cmd = self.palette.as_ref().and_then(|p| p.items.get(p.selected).copied());
+                let entry = self.palette.as_ref().and_then(|p| p.items.get(p.selected).cloned());
                 self.palette = None;
-                if let Some(cmd) = cmd {
-                    self.run_command(cmd, event_loop);
+                match entry {
+                    Some(PaletteEntry::Command { cmd, .. }) => self.run_command(cmd, event_loop),
+                    Some(PaletteEntry::Snippet { index, .. }) => self.insert_snippet(index),
+                    None => {}
                 }
             }
             WKey::Named(NamedKey::ArrowUp) => {
@@ -1392,6 +1470,12 @@ impl App {
             WKey::Character(s) if !ctrl_or_alt => {
                 if let Some(p) = self.palette.as_mut() {
                     p.query.push_str(s);
+                }
+                self.refilter_palette();
+            }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.query.push(' ');
                 }
                 self.refilter_palette();
             }
@@ -1503,6 +1587,8 @@ impl App {
                     }
                 }
             }
+            Command::PrevPrompt => self.jump_prompt(false),
+            Command::NextPrompt => self.jump_prompt(true),
             Command::SpecialKeys => {
                 self.special_keys_open = !self.special_keys_open;
                 self.needs_redraw = true;
@@ -1556,6 +1642,17 @@ impl App {
                 }
                 hivefield_term::TermEvent::Bell => {
                     bell = true;
+                }
+                hivefield_term::TermEvent::PromptMark { kind, .. } => {
+                    if kind == 'A' && !p.term.modes().alt_screen {
+                        let abs = p.term.scrollback_len() + p.term.cursor().row;
+                        if p.prompt_marks.last() != Some(&abs) {
+                            p.prompt_marks.push(abs);
+                            if p.prompt_marks.len() > 500 {
+                                p.prompt_marks.remove(0);
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -2514,15 +2611,19 @@ impl App {
             if p.items.is_empty() {
                 renderer.draw_text(list.x + 8.0 * scale, list.y + 6.0 * scale, "No matching commands", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
             }
-            for (row, cmd) in p.items.iter().enumerate().skip(p.scroll).take(visible) {
+            for (row, entry) in p.items.iter().enumerate().skip(p.scroll).take(visible) {
                 let ry = list.y + (row - p.scroll) as f32 * row_h;
                 let selected = row == p.selected;
                 if selected {
                     renderer.fill_rect(DrawRect::new(list.x, ry, list.w, row_h - 2.0 * scale), theme.accent.with_alpha(0.25));
                 }
-                renderer.draw_text(list.x + 10.0 * scale, ry + 5.0 * scale, cmd.label(), UI_PX * scale, if selected { 700 } else { 500 }, theme.chrome_fg);
-                let sw = renderer.text_width(cmd.shortcut(), UI_PX * scale, 400);
-                renderer.draw_text(list.x + list.w - sw - 10.0 * scale, ry + 5.0 * scale, cmd.shortcut(), UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                let label = entry.label().to_string();
+                let shortcut = entry.shortcut().to_string();
+                renderer.draw_text(list.x + 10.0 * scale, ry + 5.0 * scale, &label, UI_PX * scale, if selected { 700 } else { 500 }, theme.chrome_fg);
+                if !shortcut.is_empty() {
+                    let sw = renderer.text_width(&shortcut, UI_PX * scale, 400);
+                    renderer.draw_text(list.x + list.w - sw - 10.0 * scale, ry + 5.0 * scale, &shortcut, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                }
             }
         }
 
@@ -2852,6 +2953,33 @@ fn build_diagnostics(backend: &[(String, String)], extra: &[(&str, String)]) -> 
     out
 }
 
+/// Command palette entries for a query: matching commands first, then
+/// matching snippets (`snippet <name>` terms).
+fn palette_entries(query: &str, snippets: &[Snippet]) -> Vec<PaletteEntry> {
+    let mut out: Vec<PaletteEntry> = commands::palette_items(query)
+        .into_iter()
+        .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: cmd.shortcut() })
+        .collect();
+    let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
+    for (index, snippet) in snippets.iter().enumerate() {
+        let hay = format!("snippet {}", snippet.name).to_lowercase();
+        if terms.iter().all(|t| hay.contains(t)) {
+            out.push(PaletteEntry::Snippet { index, label: format!("Snippet: {}", snippet.name) });
+        }
+    }
+    out
+}
+
+/// Prompt-mark target for Ctrl+Shift+Up/Down: the nearest mark before or
+/// after the current viewport top (`current_top` is an absolute buffer line).
+fn prompt_target(marks: &[usize], current_top: usize, forward: bool) -> Option<usize> {
+    if forward {
+        marks.iter().copied().filter(|m| *m > current_top).min()
+    } else {
+        marks.iter().copied().filter(|m| *m < current_top).max()
+    }
+}
+
 fn next_enabled(items: &[MenuItem], current: Option<usize>) -> Option<usize> {
     let n = items.len();
     if n == 0 {
@@ -3133,6 +3261,46 @@ mod tests {
         let blob = build_diagnostics(&backend, &extra);
         assert_eq!(blob, "app: hivefield\nbackend: vulkan\ndevice: GPU\nzoom: 100%\n");
         assert_eq!(build_diagnostics(&[], &[]), "");
+    }
+
+    #[test]
+    fn palette_entries_lists_commands_then_matching_snippets() {
+        let snippets = vec![
+            Snippet { name: "git status".into(), text: "git status -sb".into() },
+            Snippet { name: "list files".into(), text: "ls -la".into() },
+        ];
+        let all = palette_entries("", &snippets);
+        assert_eq!(all.len(), commands::Command::ALL.len() + 2);
+        assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
+        assert_eq!(all.last().unwrap().label(), "Snippet: list files");
+        assert_eq!(all.last().unwrap().shortcut(), "");
+        let git = palette_entries("git", &snippets);
+        assert!(git.iter().any(|e| e.label() == "Snippet: git status"));
+        assert!(!git.iter().any(|e| e.label() == "Snippet: list files"));
+        assert!(git.iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::Git, .. })));
+        let snip = palette_entries("snippet list", &snippets);
+        assert_eq!(snip, vec![PaletteEntry::Snippet { index: 1, label: "Snippet: list files".into() }]);
+        assert!(palette_entries("snippet nothing", &snippets).is_empty());
+        // No snippets configured: behaves like the command list alone.
+        assert_eq!(palette_entries("split", &[]).len(), 2);
+    }
+
+    #[test]
+    fn prompt_target_finds_previous_and_next_marks() {
+        let marks = [3, 10, 20, 35];
+        assert_eq!(prompt_target(&marks, 40, false), Some(35));
+        assert_eq!(prompt_target(&marks, 40, true), None);
+        assert_eq!(prompt_target(&marks, 20, false), Some(10));
+        assert_eq!(prompt_target(&marks, 20, true), Some(35));
+        assert_eq!(prompt_target(&marks, 0, false), None);
+        assert_eq!(prompt_target(&marks, 0, true), Some(3));
+        assert_eq!(prompt_target(&[], 5, false), None);
+        assert_eq!(prompt_target(&[], 5, true), None);
+        // Duplicate marks (same line) do not confuse navigation.
+        let dup = [5, 5, 9];
+        assert_eq!(prompt_target(&dup, 9, false), Some(5));
+        assert_eq!(prompt_target(&dup, 6, false), Some(5));
+        assert_eq!(prompt_target(&dup, 5, true), Some(9));
     }
 
     #[test]

@@ -49,8 +49,8 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
             WKey::Named(NamedKey::PageDown) => return Some(Command::NextTab),
             WKey::Named(NamedKey::Home) => return Some(Command::ScrollTop),
             WKey::Named(NamedKey::End) => return Some(Command::ScrollBottom),
-            WKey::Named(NamedKey::ArrowUp) => return Some(Command::ScrollTop),
-            WKey::Named(NamedKey::ArrowDown) => return Some(Command::ScrollBottom),
+            WKey::Named(NamedKey::ArrowUp) => return Some(Command::PrevPrompt),
+            WKey::Named(NamedKey::ArrowDown) => return Some(Command::NextPrompt),
             _ => {}
         }
     }
@@ -181,6 +181,8 @@ mod tests {
         assert_eq!(shortcut(&WKey::Named(NamedKey::PageDown), ctrl_shift()), Some(Command::NextTab));
         assert_eq!(shortcut(&WKey::Named(NamedKey::Home), ctrl_shift()), Some(Command::ScrollTop));
         assert_eq!(shortcut(&WKey::Named(NamedKey::End), ctrl_shift()), Some(Command::ScrollBottom));
+        assert_eq!(shortcut(&WKey::Named(NamedKey::ArrowUp), ctrl_shift()), Some(Command::PrevPrompt));
+        assert_eq!(shortcut(&WKey::Named(NamedKey::ArrowDown), ctrl_shift()), Some(Command::NextPrompt));
         assert_eq!(shortcut(&WKey::Named(NamedKey::F1), ModifiersState::empty()), Some(Command::Help));
     }
 

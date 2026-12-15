@@ -24,6 +24,8 @@ pub enum Command {
     ZoomReset,
     ScrollTop,
     ScrollBottom,
+    PrevPrompt,
+    NextPrompt,
     SpecialKeys,
     Diagnostics,
     Workspace(u8),
@@ -55,6 +57,8 @@ impl Command {
         Command::ZoomReset,
         Command::ScrollTop,
         Command::ScrollBottom,
+        Command::PrevPrompt,
+        Command::NextPrompt,
         Command::SpecialKeys,
         Command::Diagnostics,
         Command::Workspace(1),
@@ -95,6 +99,8 @@ impl Command {
             Command::ZoomReset => "Reset zoom",
             Command::ScrollTop => "Scroll to top",
             Command::ScrollBottom => "Scroll to bottom",
+            Command::PrevPrompt => "Previous prompt",
+            Command::NextPrompt => "Next prompt",
             Command::SpecialKeys => "Toggle special-keys bar",
             Command::Diagnostics => "Copy diagnostics",
             Command::Workspace(n) => match n {
@@ -138,6 +144,8 @@ impl Command {
             Command::ZoomReset => "Ctrl+Shift+0",
             Command::ScrollTop => "Ctrl+Shift+Home",
             Command::ScrollBottom => "Ctrl+Shift+End",
+            Command::PrevPrompt => "Ctrl+Shift+Up",
+            Command::NextPrompt => "Ctrl+Shift+Down",
             Command::SpecialKeys => "Ctrl+Shift+S",
             Command::Diagnostics => "",
             Command::Workspace(n) => match n {
@@ -193,7 +201,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 36);
+        assert_eq!(Command::ALL.len(), 38);
     }
 
     #[test]
@@ -218,6 +226,7 @@ mod tests {
         assert_eq!(palette_items("workspace 10"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("ctrl+0"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("workspace").len(), 10);
+        assert_eq!(palette_items("prompt"), vec![Command::PrevPrompt, Command::NextPrompt]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());

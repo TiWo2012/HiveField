@@ -28,6 +28,8 @@ mkdir -p "$out"
 rm -rf "$out/config" "$out/data" "$out/cache" "$out/project"
 mkdir -p "$out/project"
 printf 'first smoke task\nx 2026-01-01 already done task\n' > "$out/project/todo.txt"
+mkdir -p "$out/config/dev.hivefield.terminal"
+printf '[{"name":"hello snippet","text":"echo from-snippet"}]\n' > "$out/config/dev.hivefield.terminal/snippets.json"
 
 args=()
 unset WAYLAND_DISPLAY || true
@@ -137,6 +139,11 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool type --delay 25 "diagnostics"; sleep 0.4
     xdotool key Return; sleep 0.5
     snap diagnostics.png
+    xdotool key ctrl+shift+p; sleep 0.4
+    xdotool type --delay 25 "snippet hello"; sleep 0.4
+    xdotool key Return; sleep 0.4
+    xdotool key Return; sleep 0.5
+    snap snippet.png
     # Workspace slots: Ctrl+2 opens a fresh slot, Ctrl+1 returns; rename the
     # active tab with Ctrl+Shift+R.
     xdotool key ctrl+2; sleep 0.8
@@ -218,7 +225,11 @@ if cmp -s "$out/special.png" "$out/diagnostics.png"; then
     echo "native-smoke: FAIL — copy-diagnostics command did not change the screen" >&2
     exit 1
 fi
-if cmp -s "$out/diagnostics.png" "$out/ws2.png"; then
+if cmp -s "$out/diagnostics.png" "$out/snippet.png"; then
+    echo "native-smoke: FAIL — snippet insertion did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/snippet.png" "$out/ws2.png"; then
     echo "native-smoke: FAIL — switching workspace did not change the screen" >&2
     exit 1
 fi
