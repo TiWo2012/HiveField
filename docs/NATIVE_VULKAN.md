@@ -209,8 +209,8 @@ Test coverage today (≈220 tests):
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
-| `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
-| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
+| `hivefield-term` | reflow on resize (soft-wrap tracking, scrollback/cursor/wide-char preservation, alt-screen behavior), VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
+| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature run shaping/caching with a ligature font, translucent background blending, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
 | `hivefield-app` | control-API HTTP request parsing, loopback Host guard, bearer auth, routing/status codes, snapshot JSON builders, real localhost HTTP round-trip against a recording handler, API-info file write/remove and token generation; updater version/asset selection, checksum parsing/verification, safe tar.gz extraction (traversal/symlink rejection), local-HTTP update-check/download/mismatch fixtures, plugin manifest parsing/discovery/deterministic ordering/placeholder quoting/palette entries and PTY execution; split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, agent awareness state machine/timeouts, notification config and decision logic, git worktree create/remove against a real repository,  prompt-mark navigation targets, command-block extraction from OSC 133 (multi-line commands, missing marks, exit codes), opacity/line-height/bold-weight helpers, settings roundtrip with the new fields, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising (including partial JSON), workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
@@ -218,6 +218,9 @@ Test coverage today (≈220 tests):
 | Area | State |
 |---|---|
 | Shell in a PTY, colours, truecolor, cursor, wide chars, combining marks | works |
+| Reflow on resize (soft-wrap tracking, cursor logical position, wide-glyph integrity, bounded scrollback; alt screen keeps overlap) | works |
+| Font ligatures (opt-in shaped runs cached per text/style; `Renderer::set_ligatures` or `TerminalStyle::ligatures`) | works |
+| Translucent theme backgrounds (alpha-blended over content below; glyphs/selection stay opaque) | works |
 | Tabs, split panes, draggable dividers, focus, close pane, tab cycling | works |
 | Scrollback (10k lines), wheel scrolling, Ctrl+Shift+Home/End, scrollbar | works |
 | Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste) | works |
@@ -280,17 +283,22 @@ In rough priority order:
    implemented; remaining backend pieces are git worktree/rollback actions,
    agent/workspace chrome and cutover.
 3. **Chrome parity** — worktree isolation for agent sessions, agent
-   awareness/output classification, full settings pages, per-block overlay /
-   context-menu actions. (Git changes, file explorer, todo.txt and broadcast
-   are now native; the git panel is read-only and refreshes from `git status`
-   every couple of seconds; the settings overlay covers themes, font size,
-   font family, line height, bold weight, copy-on-select, cursor blink and
-   opacity; last-block copy/rerun actions exist in the palette.)
-4. **Terminal details** — reflow on resize (currently overlap-preserving, not
-   reflowing), ligatures, clickable/hoverable command-block UI (OSC 133 blocks
+   full settings pages (notification/environment profiles are config-file
+   based for now), a UI toggle for font ligatures (renderer support is opt-in
+   via `Renderer::set_ligatures` / `TerminalStyle::ligatures`), per-block
+   overlay / context-menu actions and a UI control for theme alpha. (Git
+   changes, file explorer, todo.txt, broadcast, agent awareness,
+   notifications, worktree isolation, tmux sessions, environments, control
+   API + dashboard, updater and plugin commands are now native; the git panel
+   is read-only and refreshes from `git status` every couple of seconds; the
+   settings overlay covers themes, font size, font family, line height, bold
+   weight, copy-on-select, cursor blink and opacity; last-block copy/rerun
+   actions exist in the palette.)
+4. **Terminal details** — clickable/hoverable command-block UI (OSC 133 blocks
    are parsed and usable via palette actions, but not drawn or selectable in
-   the grid), on Linux/Windows real transparency needs `--transparent` plus a
-   compositor and has only been smoke-tested without alpha.
+   the grid); on Linux/Windows real transparency needs `--transparent` plus a
+   compositor and has only been smoke-tested without alpha. Reflow on resize,
+   ligature shaping and translucent background blending are implemented.
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.

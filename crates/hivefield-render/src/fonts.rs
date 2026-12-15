@@ -43,6 +43,9 @@ pub struct GlyphPart {
     pub size: [f32; 2],
     /// Colour bitmap (emoji): tint with white, not the text colour.
     pub color: bool,
+    /// Byte range of the cluster this glyph came from in the shaped text.
+    pub cluster_start: usize,
+    pub cluster_end: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -186,8 +189,9 @@ impl Fonts {
         let baseline = run.line_y;
         // Collect physical glyphs/images first so the font_system borrow ends
         // before touching the atlas.
-        let mut images: Vec<(i32, i32, u32, u32, bool, Vec<u8>)> = Vec::new();
+        let mut images: Vec<(i32, i32, u32, u32, bool, Vec<u8>, usize, usize)> = Vec::new();
         for glyph in run.glyphs {
+            let cluster = (glyph.start, glyph.end);
             let physical = glyph.physical((0.0, 0.0), 1.0);
             let _ = baseline;
             let Some(image) = self.swash.get_image(&mut self.font_system, physical.cache_key) else {
@@ -219,9 +223,9 @@ impl Fonts {
             let ox = physical.x + image.placement.left;
             // `placement.top` is the distance above the baseline (positive = up).
             let oy = physical.y - image.placement.top;
-            images.push((ox, oy, w, h, color, pixels));
+            images.push((ox, oy, w, h, color, pixels, cluster.0, cluster.1));
         }
-        for (ox, oy, w, h, color, pixels) in images {
+        for (ox, oy, w, h, color, pixels, cluster_start, cluster_end) in images {
             let Some(region) = atlas.alloc(w, h) else {
                 *atlas_full = true;
                 return GlyphEntry { parts: Vec::new(), advance };
@@ -239,6 +243,8 @@ impl Fonts {
                 offset: [ox as f32, oy as f32],
                 size: [w as f32, h as f32],
                 color,
+                cluster_start,
+                cluster_end,
             });
         }
         GlyphEntry { parts, advance }

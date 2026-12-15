@@ -102,9 +102,30 @@ pub enum TermEvent {
     WorkingDirectory(String),
 }
 
+/// One terminal row: its cells plus whether the row soft-wraps into the next
+/// row (`wrapped = true`) or ends with a hard line break / screen edge
+/// (`wrapped = false`). Reflow uses this to reconstruct logical lines.
+///
+/// Edge cases: trailing blank cells are trimmed when joining logical lines
+/// (except on soft-wrapped rows that fill the grid width, where trailing
+/// spaces may be real content; a wide glyph that wrapped early still trims the
+/// unused last cell). Explicit erase/insert/delete edits clear `wrapped` on
+/// the affected rows, and resize/scroll preserve the flag with the row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub cells: Vec<Cell>,
+    pub wrapped: bool,
+}
+
+impl Row {
+    fn blank(cols: usize) -> Self {
+        Self { cells: vec![Cell::blank(); cols], wrapped: false }
+    }
+}
+
 struct AltState {
-    grid: Vec<Vec<Cell>>,
-    scrollback: VecDeque<Vec<Cell>>,
+    grid: Vec<Row>,
+    scrollback: VecDeque<Row>,
     cursor: Cursor,
     saved: SavedCursor,
     pen: Pen,
@@ -116,8 +137,8 @@ struct AltState {
 pub struct Term {
     pub(crate) cols: usize,
     pub(crate) rows: usize,
-    pub(crate) grid: Vec<Vec<Cell>>,
-    pub(crate) scrollback: VecDeque<Vec<Cell>>,
+    pub(crate) grid: Vec<Row>,
+    pub(crate) scrollback: VecDeque<Row>,
     pub(crate) scrollback_limit: usize,
     pub(crate) cursor: Cursor,
     pub(crate) saved: SavedCursor,
@@ -154,7 +175,7 @@ impl Term {
         let mut term = Self {
             cols,
             rows,
-            grid: vec![vec![Cell::blank(); cols]; rows],
+            grid: vec![Row::blank(cols); rows],
             scrollback: VecDeque::new(),
             scrollback_limit: SCROLLBACK_LIMIT,
             cursor: Cursor::default(),
@@ -217,10 +238,10 @@ impl Term {
         self.scrollback.len()
     }
     pub fn grid_line(&self, row: usize) -> &[Cell] {
-        &self.grid[row]
+        &self.grid[row].cells
     }
     pub fn scrollback_line(&self, index: usize) -> Option<&[Cell]> {
-        self.scrollback.get(index).map(|v| v.as_slice())
+        self.scrollback.get(index).map(|v| v.cells.as_slice())
     }
 
     /// A viewport line: `scroll_offset` lines scrolled up from the live grid
@@ -231,9 +252,9 @@ impl Term {
         let start = total.saturating_sub(self.rows + offset);
         let index = start + row;
         if index < self.scrollback.len() {
-            &self.scrollback[index]
+            &self.scrollback[index].cells
         } else {
-            &self.grid[index - self.scrollback.len()]
+            &self.grid[index - self.scrollback.len()].cells
         }
     }
 
@@ -250,9 +271,9 @@ impl Term {
 
     pub fn absolute_line(&self, index: usize) -> Option<&[Cell]> {
         if index < self.scrollback.len() {
-            self.scrollback.get(index).map(|v| v.as_slice())
+            self.scrollback.get(index).map(|v| v.cells.as_slice())
         } else {
-            self.grid.get(index - self.scrollback.len()).map(|v| v.as_slice())
+            self.grid.get(index - self.scrollback.len()).map(|v| v.cells.as_slice())
         }
     }
 
@@ -372,8 +393,8 @@ impl Term {
         self.touch();
     }
 
-    fn blank_row(&self) -> Vec<Cell> {
-        vec![Cell::blank(); self.cols]
+    fn blank_row(&self) -> Row {
+        Row::blank(self.cols)
     }
 
     fn erased_cell(&self) -> Cell {
@@ -394,7 +415,7 @@ impl Term {
                 Some((self.cursor.row, col))
             });
             if let Some((row, col)) = target {
-                if let Some(cell) = self.grid.get_mut(row).and_then(|r| r.get_mut(col)) {
+                if let Some(cell) = self.grid.get_mut(row).and_then(|r| r.cells.get_mut(col)) {
                     if !cell.symbol.is_continuation() {
                         cell.symbol.append(c);
                         self.pending_wrap = false;
@@ -408,6 +429,8 @@ impl Term {
             // A wide glyph cannot start in the last column: wrap first.
             if self.cursor.col + 1 >= self.cols {
                 if self.modes.auto_wrap {
+                    // The current row soft-wraps into the next one.
+                    self.grid[self.cursor.row].wrapped = true;
                     self.cursor.col = 0;
                     self.line_feed();
                 } else {
@@ -418,6 +441,7 @@ impl Term {
         }
         if self.pending_wrap {
             if self.modes.auto_wrap {
+                self.grid[self.cursor.row].wrapped = true;
                 self.cursor.col = 0;
                 self.line_feed();
             }
@@ -437,8 +461,8 @@ impl Term {
         if self.modes.insert {
             let line = &mut self.grid[row];
             for _ in 0..width {
-                line.insert(col, Cell::blank());
-                line.pop();
+                line.cells.insert(col, Cell::blank());
+                line.cells.pop();
             }
         }
         let pen = self.pen;
@@ -449,9 +473,9 @@ impl Term {
             attrs: pen.attrs,
             link: pen.link,
         };
-        self.grid[row][col] = cell;
+        self.grid[row].cells[col] = cell;
         if width == 2 && col + 1 < self.cols {
-            self.grid[row][col + 1] = Cell {
+            self.grid[row].cells[col + 1] = Cell {
                 symbol: Symbol::Empty,
                 fg: pen.fg,
                 bg: pen.bg,
@@ -474,7 +498,7 @@ impl Term {
     /// CSI b (REP): repeat the last printed printable `n` times.
     pub(crate) fn repeat_last(&mut self, n: usize) {
         if let Some((row, col)) = self.last_printed {
-            let ch = match &self.grid[row][col].symbol {
+            let ch = match &self.grid[row].cells[col].symbol {
                 Symbol::Char(c) => Some(*c),
                 Symbol::Text(s) => s.chars().next(),
                 Symbol::Empty => None,
@@ -510,6 +534,10 @@ impl Term {
                 self.last_printed = None;
             }
             0x0A | 0x0B | 0x0C => {
+                // An explicit line feed ends the current row as a hard break.
+                if let Some(row) = self.grid.get_mut(self.cursor.row) {
+                    row.wrapped = false;
+                }
                 self.line_feed();
                 if byte == 0x0C {
                     // Form feed behaves like line feed in terminals.
@@ -582,7 +610,7 @@ impl Term {
         self.touch();
     }
 
-    fn push_scrollback(&mut self, line: Vec<Cell>) {
+    fn push_scrollback(&mut self, line: Row) {
         if self.scrollback_limit == 0 {
             return;
         }
@@ -697,20 +725,24 @@ impl Term {
         match mode {
             0 => {
                 for c in col..self.cols {
-                    self.grid[row][c] = erased.clone();
+                    self.grid[row].cells[c] = erased.clone();
                 }
             }
             1 => {
                 for c in 0..=col.min(self.cols - 1) {
-                    self.grid[row][c] = erased.clone();
+                    self.grid[row].cells[c] = erased.clone();
                 }
             }
             2 => {
                 for c in 0..self.cols {
-                    self.grid[row][c] = erased.clone();
+                    self.grid[row].cells[c] = erased.clone();
                 }
             }
             _ => {}
+        }
+        // Editing a row can break a soft wrap; treat it as a hard-ended row.
+        if mode <= 2 {
+            self.grid[row].wrapped = false;
         }
         self.pending_wrap = false;
         self.last_printed = None;
@@ -724,29 +756,35 @@ impl Term {
         match mode {
             0 => {
                 for c in col..self.cols {
-                    self.grid[row][c] = erased.clone();
+                    self.grid[row].cells[c] = erased.clone();
                 }
                 for r in row + 1..self.rows {
                     for c in 0..self.cols {
-                        self.grid[r][c] = erased.clone();
+                        self.grid[r].cells[c] = erased.clone();
                     }
+                }
+                for r in row..self.rows {
+                    self.grid[r].wrapped = false;
                 }
             }
             1 => {
                 for r in 0..row {
                     for c in 0..self.cols {
-                        self.grid[r][c] = erased.clone();
+                        self.grid[r].cells[c] = erased.clone();
                     }
+                    self.grid[r].wrapped = false;
                 }
                 for c in 0..=col.min(self.cols - 1) {
-                    self.grid[row][c] = erased.clone();
+                    self.grid[row].cells[c] = erased.clone();
                 }
+                self.grid[row].wrapped = false;
             }
             2 | 3 => {
                 for r in 0..self.rows {
                     for c in 0..self.cols {
-                        self.grid[r][c] = erased.clone();
+                        self.grid[r].cells[c] = erased.clone();
                     }
+                    self.grid[r].wrapped = false;
                 }
                 if mode == 3 {
                     self.scrollback.clear();
@@ -765,8 +803,9 @@ impl Term {
         let row = self.cursor.row;
         let end = (self.cursor.col + n.max(1)).min(self.cols);
         for c in self.cursor.col..end {
-            self.grid[row][c] = erased.clone();
+            self.grid[row].cells[c] = erased.clone();
         }
+        self.grid[row].wrapped = false;
         self.touch();
     }
 
@@ -776,9 +815,10 @@ impl Term {
         let col = self.cursor.col;
         let blank = self.erased_cell();
         for _ in 0..n {
-            self.grid[row].insert(col, blank.clone());
-            self.grid[row].pop();
+            self.grid[row].cells.insert(col, blank.clone());
+            self.grid[row].cells.pop();
         }
+        self.grid[row].wrapped = false;
         self.touch();
     }
 
@@ -787,9 +827,10 @@ impl Term {
         let row = self.cursor.row;
         let col = self.cursor.col;
         for _ in 0..n {
-            self.grid[row].remove(col);
-            self.grid[row].push(Cell::blank());
+            self.grid[row].cells.remove(col);
+            self.grid[row].cells.push(Cell::blank());
         }
+        self.grid[row].wrapped = false;
         self.touch();
     }
 
@@ -803,6 +844,10 @@ impl Term {
         for _ in 0..n {
             self.grid.remove(bottom);
             self.grid.insert(row, self.blank_row());
+        }
+        if row > 0 {
+            // A blank line inserted inside a wrapped logical line cuts it.
+            self.grid[row - 1].wrapped = false;
         }
         self.cursor.col = 0;
         self.pending_wrap = false;
@@ -819,6 +864,9 @@ impl Term {
         for _ in 0..n {
             self.grid.remove(row);
             self.grid.insert(bottom, self.blank_row());
+        }
+        if row > 0 {
+            self.grid[row - 1].wrapped = false;
         }
         self.cursor.col = 0;
         self.pending_wrap = false;
@@ -984,14 +1032,15 @@ impl Term {
             // Already on the alternate screen: 1049 clears it.
             if clear {
                 for row in &mut self.grid {
-                    row.fill(Cell::blank());
+                    row.cells.fill(Cell::blank());
+                    row.wrapped = false;
                 }
                 self.cursor = Cursor::default();
             }
             return;
         }
         let alt_grid = if clear {
-            vec![vec![Cell::blank(); self.cols]; self.rows]
+            vec![Row::blank(self.cols); self.rows]
         } else {
             self.grid.clone()
         };
@@ -1058,7 +1107,7 @@ impl Term {
     /// RIS (ESC c): full reset, including scrollback and alternate screen.
     pub(crate) fn hard_reset(&mut self) {
         self.alt = None;
-        self.grid = vec![vec![Cell::blank(); self.cols]; self.rows];
+        self.grid = vec![Row::blank(self.cols); self.rows];
         self.scrollback.clear();
         self.cursor = Cursor::default();
         self.pen = Pen::default();
@@ -1171,59 +1220,73 @@ impl Term {
 
     // ---- resize ----
 
-    /// Resize the visible grid, preserving the overlapping top-left region.
-    /// Lines pushed out of the bottom are dropped; newly exposed area is blank.
+    /// Resize the terminal.
+    ///
+    /// Changing the width reflows the primary screen (scrollback + grid):
+    /// soft-wrapped rows are joined into logical lines, rewrapped to the new
+    /// width preserving cells/styles/wide-glyph pairs, and the cursor keeps
+    /// its logical line and offset. Height-only changes (and the alternate
+    /// screen on any resize) keep the classic overlap behaviour: the
+    /// top-left region is preserved and newly exposed area is blank.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let cols = cols.max(2);
         let rows = rows.max(2);
-        if cols == self.cols && rows == self.rows {
+        let old_cols = self.cols;
+        let old_rows = self.rows;
+        if cols == old_cols && rows == old_rows {
             return;
         }
-        let mut grid = vec![vec![Cell::blank(); cols]; rows];
-        for (r, line) in self.grid.iter().take(rows).enumerate() {
-            for (c, cell) in line.iter().take(cols).enumerate() {
-                grid[r][c] = cell.clone();
+        if cols != old_cols {
+            if let Some(alt) = &mut self.alt {
+                // Currently on the alternate screen: it is not reflowed, but
+                // the parked primary buffer behind it is.
+                resize_grid_overlap(&mut self.grid, old_cols, cols, rows);
+                fix_wide_rows(&mut self.grid);
+                self.cursor.row = self.cursor.row.min(rows - 1);
+                self.cursor.col = self.cursor.col.min(cols - 1);
+                reflow_buffer(
+                    &mut alt.grid,
+                    &mut alt.scrollback,
+                    &mut alt.cursor,
+                    cols,
+                    rows,
+                    self.scrollback_limit,
+                );
+            } else {
+                reflow_buffer(
+                    &mut self.grid,
+                    &mut self.scrollback,
+                    &mut self.cursor,
+                    cols,
+                    rows,
+                    self.scrollback_limit,
+                );
             }
+        } else {
+            // Height-only resize keeps the overlap-preserving behaviour.
+            resize_grid_overlap(&mut self.grid, old_cols, cols, rows);
+            self.cursor.row = self.cursor.row.min(rows - 1);
+            self.cursor.col = self.cursor.col.min(cols - 1);
+            if let Some(alt) = &mut self.alt {
+                resize_grid_overlap(&mut alt.grid, old_cols, cols, rows);
+                alt.cursor.row = alt.cursor.row.min(rows - 1);
+                alt.cursor.col = alt.cursor.col.min(cols - 1);
+            }
+            let _ = old_rows;
         }
-        self.grid = grid;
+        self.grid.truncate(rows);
+        while self.grid.len() < rows {
+            self.grid.push(Row::blank(cols));
+        }
         self.cols = cols;
         self.rows = rows;
-        self.cursor.row = self.cursor.row.min(rows - 1);
-        self.cursor.col = self.cursor.col.min(cols - 1);
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.pending_wrap = false;
         self.last_printed = None;
         self.tabs = default_tabs(cols);
-        self.fix_wide_cells();
-        if let Some(alt) = &mut self.alt {
-            // Keep the parked primary buffer at the new size too.
-            alt.grid.resize_with(rows, || vec![Cell::blank(); cols]);
-            for line in &mut alt.grid {
-                line.resize(cols, Cell::blank());
-            }
-            alt.cursor.row = alt.cursor.row.min(rows - 1);
-            alt.cursor.col = alt.cursor.col.min(cols - 1);
-        }
         self.cleared = self.cleared.wrapping_add(1);
         self.touch();
-    }
-
-    /// Repair wide-glyph pairs that a resize may have split.
-    fn fix_wide_cells(&mut self) {
-        for row in &mut self.grid {
-            for col in 0..row.len() {
-                if row[col].symbol.is_continuation() {
-                    if col == 0 || (!row[col - 1].symbol.is_continuation() && UnicodeWidthChar::width(row[col - 1].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) != 2) {
-                        row[col].symbol = Symbol::Char(' ');
-                    }
-                } else if UnicodeWidthChar::width(row[col].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) == 2 {
-                    if col + 1 >= row.len() || !row[col + 1].symbol.is_continuation() {
-                        row[col].symbol = Symbol::Char(' ');
-                    }
-                }
-            }
-        }
     }
 
     /// Scrollback limit (0 disables scrollback).
@@ -1234,6 +1297,215 @@ impl Term {
         }
     }
 
+}
+
+/// Overlap-preserving resize used for height-only changes and the alternate
+/// screen: keep the top-left region, blank the newly exposed area.
+fn resize_grid_overlap(grid: &mut Vec<Row>, old_cols: usize, new_cols: usize, new_rows: usize) {
+    if new_cols != old_cols {
+        for row in grid.iter_mut() {
+            row.cells.resize(new_cols, Cell::blank());
+            // The old soft-wrap boundary is meaningless after hard truncation.
+            row.wrapped = false;
+        }
+    }
+    grid.truncate(new_rows);
+    while grid.len() < new_rows {
+        grid.push(Row::blank(new_cols));
+    }
+}
+
+fn fix_wide_rows(rows: &mut [Row]) {
+    for row in rows.iter_mut() {
+        let cells = &mut row.cells;
+        for col in 0..cells.len() {
+            if cells[col].symbol.is_continuation() {
+                let orphan = col == 0
+                    || (!cells[col - 1].symbol.is_continuation()
+                        && UnicodeWidthChar::width(cells[col - 1].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1)
+                            != 2);
+                if orphan {
+                    cells[col].symbol = Symbol::Char(' ');
+                }
+            } else if UnicodeWidthChar::width(cells[col].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) == 2 {
+                if col + 1 >= cells.len() || !cells[col + 1].symbol.is_continuation() {
+                    cells[col].symbol = Symbol::Char(' ');
+                }
+            }
+        }
+    }
+}
+
+fn trimmed_len(cells: &[Cell]) -> usize {
+    cells.iter().rposition(|c| !c.is_blank()).map(|i| i + 1).unwrap_or(0)
+}
+
+fn padded_row(mut cells: Vec<Cell>, cols: usize, wrapped: bool) -> Row {
+    cells.resize(cols, Cell::blank());
+    Row { cells, wrapped }
+}
+
+/// Split one logical line (cell sequence with continuation cells for wide
+/// glyphs) into rows of `cols` cells, never splitting a wide glyph.
+fn rewrap_line(cells: &[Cell], cols: usize) -> Vec<Row> {
+    if cells.is_empty() {
+        return vec![Row::blank(cols)];
+    }
+    let mut rows = Vec::new();
+    let mut cur: Vec<Cell> = Vec::with_capacity(cols);
+    let mut i = 0;
+    while i < cells.len() {
+        let cell = &cells[i];
+        let is_cont = cell.symbol.is_continuation();
+        let width = if is_cont {
+            1
+        } else {
+            UnicodeWidthChar::width(cell.symbol.text().chars().next().unwrap_or(' '))
+                .unwrap_or(1)
+                .clamp(1, 2)
+        };
+        if cur.len() + width > cols && !cur.is_empty() {
+            rows.push(padded_row(std::mem::take(&mut cur), cols, true));
+        }
+        if is_cont {
+            // Orphan continuation cell: repair to a space rather than keep it.
+            let mut fixed = cell.clone();
+            fixed.symbol = Symbol::Char(' ');
+            cur.push(fixed);
+            i += 1;
+            continue;
+        }
+        if width == 2 && cols >= 2 {
+            if cur.len() + 2 > cols && !cur.is_empty() {
+                rows.push(padded_row(std::mem::take(&mut cur), cols, true));
+            }
+            cur.push(cell.clone());
+            if cells.get(i + 1).map(|c| c.symbol.is_continuation()).unwrap_or(false) {
+                cur.push(cells[i + 1].clone());
+                i += 2;
+            } else {
+                let mut cont = cell.clone();
+                cont.symbol = Symbol::Empty;
+                cur.push(cont);
+                i += 1;
+            }
+        } else {
+            cur.push(cell.clone());
+            i += 1;
+        }
+    }
+    if !cur.is_empty() {
+        rows.push(padded_row(cur, cols, false));
+    }
+    if rows.is_empty() {
+        rows.push(Row::blank(cols));
+    }
+    rows
+}
+
+/// Reflow a primary buffer (scrollback + grid) to `new_cols` x `new_rows`.
+/// The last `new_rows` rows form the grid; older rows stay in scrollback,
+/// bounded by `scrollback_limit`.
+fn reflow_buffer(
+    grid: &mut Vec<Row>,
+    scrollback: &mut VecDeque<Row>,
+    cursor: &mut Cursor,
+    new_cols: usize,
+    new_rows: usize,
+    scrollback_limit: usize,
+) {
+    let old_sb = scrollback.len();
+    let total_rows = old_sb + grid.len();
+    if total_rows == 0 {
+        *grid = vec![Row::blank(new_cols); new_rows];
+        *cursor = Cursor::default();
+        scrollback.clear();
+        return;
+    }
+    let cursor_abs = (old_sb + cursor.row.min(grid.len().saturating_sub(1))).min(total_rows - 1);
+
+    let mut lines: Vec<Vec<Cell>> = Vec::new();
+    let mut row_map: Vec<(usize, usize)> = Vec::with_capacity(total_rows);
+    {
+        let rows_ref: Vec<&Row> = scrollback.iter().chain(grid.iter()).collect();
+        let mut current: Vec<Cell> = Vec::new();
+        for (i, row) in rows_ref.iter().enumerate() {
+            let line_idx = lines.len();
+            let start = current.len();
+            row_map.push((line_idx, start));
+            // A soft-wrapped row normally fills the full width, including any
+            // trailing spaces that were printed. Trim only when the next row
+            // starts with a wide glyph (which may have wrapped early, leaving
+            // an unused last cell on this row), or when the row ends hard.
+            let early_wide_wrap = row.wrapped
+                && rows_ref
+                    .get(i + 1)
+                    .map(|next| {
+                        next.cells
+                            .first()
+                            .map(|c| {
+                                !c.symbol.is_continuation()
+                                    && UnicodeWidthChar::width(c.symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) == 2
+                            })
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+            let len = if row.wrapped && !early_wide_wrap { row.cells.len() } else { trimmed_len(&row.cells) };
+            current.extend_from_slice(&row.cells[..len]);
+            if !row.wrapped {
+                lines.push(std::mem::take(&mut current));
+            }
+        }
+        let pending_last = row_map.last().map(|(li, _)| *li == lines.len()).unwrap_or(false);
+        if pending_last {
+            lines.push(current);
+        }
+    }
+
+    let mut new_rows_vec: Vec<Row> = Vec::new();
+    let mut line_starts: Vec<usize> = Vec::with_capacity(lines.len());
+    let mut line_segs: Vec<usize> = Vec::with_capacity(lines.len());
+    for line in &lines {
+        line_starts.push(new_rows_vec.len());
+        let segs = rewrap_line(line, new_cols);
+        line_segs.push(segs.len());
+        new_rows_vec.extend(segs);
+    }
+
+    // Map cursor's logical line + offset back to its new row/column.
+    let (cline, coff) = row_map[cursor_abs];
+    let offset = coff + cursor.col;
+    let start = line_starts[cline];
+    let segs = line_segs[cline].max(1);
+    let mut seg = offset / new_cols;
+    let mut col = offset % new_cols;
+    if seg >= segs {
+        seg = segs - 1;
+        col = offset.min(new_cols - 1);
+    }
+    let cursor_flat = start + seg;
+    let new_cursor_col = col.min(new_cols - 1);
+
+    let total_new = new_rows_vec.len();
+    let mut sb_start = total_new.saturating_sub(new_rows);
+    if cursor_flat < sb_start {
+        // Keep the cursor on screen even when shrinking expanded its line.
+        sb_start = cursor_flat;
+    }
+    let mut new_sb: Vec<Row> = new_rows_vec[..sb_start].to_vec();
+    if new_sb.len() > scrollback_limit {
+        let drop = new_sb.len() - scrollback_limit;
+        new_sb.drain(..drop);
+    }
+    scrollback.clear();
+    scrollback.extend(new_sb);
+    let mut new_grid: Vec<Row> = new_rows_vec[sb_start..(sb_start + new_rows).min(total_new)].to_vec();
+    while new_grid.len() < new_rows {
+        new_grid.push(Row::blank(new_cols));
+    }
+    *grid = new_grid;
+    let grid_row = cursor_flat.saturating_sub(sb_start).min(new_rows - 1);
+    *cursor = Cursor { row: grid_row, col: new_cursor_col };
 }
 
 fn default_tabs(cols: usize) -> Vec<bool> {

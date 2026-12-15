@@ -517,23 +517,229 @@ fn soft_and_hard_reset() {
 
 #[test]
 fn resize_preserves_content_and_clamps_cursor() {
+    // Width changes reflow primary-screen logical lines rather than truncating
+    // them; hard newlines still keep the three lines separate.
     let mut t = Term::new(6, 3);
     t.feed(b"abcdef\r\nghijkl\r\nmnopqr");
     t.feed(b"\x1b[3;6H");
     t.resize(4, 2);
     assert_eq!(t.cols(), 4);
     assert_eq!(t.rows(), 2);
-    assert_eq!(row_text(&t, 0), "abcd");
-    assert_eq!(row_text(&t, 1), "ghij");
-    assert_eq!((t.cursor().row, t.cursor().col), (1, 3));
+    // The three 6-column hard lines wrap to 4 columns each (2 rows per line);
+    // the last two rows are visible and the rest is scrollback.
+    assert_eq!(row_text(&t, 0), "mnop");
+    assert_eq!(row_text(&t, 1), "qr");
+    assert_eq!(t.scrollback_len(), 4);
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 1));
     t.resize(8, 4);
-    assert_eq!(row_text(&t, 0), "abcd");
-    assert_eq!(row_text(&t, 2), "");
-    // Wide glyph split by shrinking is repaired rather than left half-empty.
+    assert_eq!(row_text(&t, 0), "abcdef");
+    assert_eq!(row_text(&t, 1), "ghijkl");
+    assert_eq!(row_text(&t, 2), "mnopqr");
+    assert_eq!(row_text(&t, 3), "");
+    assert_eq!(t.scrollback_len(), 0);
+    assert_eq!((t.cursor().row, t.cursor().col), (2, 5));
+    // Wide glyphs are never split across rows when reflowing.
+    let mut t = Term::new(6, 3);
+    t.feed("a你b".as_bytes());
+    t.resize(2, 3);
+    assert_eq!(t.scrollback_len(), 2);
+    let wide = t.scrollback_line(1).unwrap();
+    assert_eq!(wide[0].symbol, Symbol::Char('你'));
+    assert!(wide[1].symbol.is_continuation());
+    assert_eq!(row_text(&t, 0), "b");
+    t.resize(6, 3);
+    assert_eq!(row_text(&t, 0), "a你b");
+}
+
+#[test]
+fn reflow_shrink_then_grow_restores_wrapped_text() {
+    let mut t = Term::new(10, 2);
+    t.feed(b"0123456789abcdefghij");
+    assert_eq!(row_text(&t, 0), "0123456789");
+    assert_eq!(row_text(&t, 1), "abcdefghij");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 9));
+
+    t.resize(5, 2);
+    assert_eq!(t.scrollback_len(), 2);
+    assert_eq!(row_text(&t, 0), "abcde");
+    assert_eq!(row_text(&t, 1), "fghij");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 4));
+
+    t.resize(10, 2);
+    assert_eq!(t.scrollback_len(), 0);
+    assert_eq!(row_text(&t, 0), "0123456789");
+    assert_eq!(row_text(&t, 1), "abcdefghij");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 9));
+}
+
+#[test]
+fn reflow_scrollback_lines_expand_and_collapse() {
+    let mut t = Term::new(10, 2);
+    t.feed(b"0123456789ABCDEFGHIJ\r\nend");
+    assert_eq!(t.scrollback_len(), 1);
+    assert_eq!(row_text(&t, 0), "ABCDEFGHIJ");
+    assert_eq!(row_text(&t, 1), "end");
+
+    t.resize(5, 2);
+    assert_eq!(t.scrollback_len(), 3);
+    assert_eq!(row_text(&t, 0), "FGHIJ");
+    assert_eq!(row_text(&t, 1), "end");
+    let sb_text = |t: &Term, i: usize| -> String {
+        t.scrollback_line(i)
+            .unwrap()
+            .iter()
+            .filter(|c| !c.symbol.is_continuation())
+            .map(|c| c.symbol.text())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(sb_text(&t, 0), "01234");
+    assert_eq!(sb_text(&t, 1), "56789");
+    assert_eq!(sb_text(&t, 2), "ABCDE");
+
+    t.resize(10, 2);
+    assert_eq!(t.scrollback_len(), 1);
+    assert_eq!(sb_text(&t, 0), "0123456789");
+    assert_eq!(row_text(&t, 0), "ABCDEFGHIJ");
+    assert_eq!(row_text(&t, 1), "end");
+}
+
+#[test]
+fn reflow_keeps_hard_newlines_separate() {
     let mut t = Term::new(6, 2);
+    t.feed(b"abcdef\r\nghijkl");
+    t.resize(4, 2);
+    assert_eq!(t.scrollback_len(), 2);
+    let sb_text = |t: &Term, i: usize| -> String {
+        t.scrollback_line(i)
+            .unwrap()
+            .iter()
+            .filter(|c| !c.symbol.is_continuation())
+            .map(|c| c.symbol.text())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    assert_eq!(sb_text(&t, 0), "abcd");
+    assert_eq!(sb_text(&t, 1), "ef");
+    assert_eq!(row_text(&t, 0), "ghij");
+    assert_eq!(row_text(&t, 1), "kl");
+    t.resize(10, 2);
+    assert_eq!(t.scrollback_len(), 0);
+    assert_eq!(row_text(&t, 0), "abcdef");
+    assert_eq!(row_text(&t, 1), "ghijkl");
+    // A short line is not joined with the next one when widening.
+    let mut t = Term::new(4, 3);
+    t.feed(b"ab\r\ncd");
+    t.resize(8, 3);
+    assert_eq!(row_text(&t, 0), "ab");
+    assert_eq!(row_text(&t, 1), "cd");
+}
+
+#[test]
+fn reflow_tracks_cursor_logical_position() {
+    let mut t = Term::new(10, 4);
+    t.feed(b"hello world");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 1));
+    t.resize(6, 4);
+    assert_eq!(row_text(&t, 0), "hello");
+    assert_eq!(row_text(&t, 1), "world");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 5));
+    t.feed(b"!");
+    assert_eq!(row_text(&t, 1), "world!");
+
+    // Cursor on the second hard line keeps its offset inside that line.
+    let mut t = Term::new(10, 4);
+    t.feed(b"abc\r\ndef");
+    t.feed(b"\x1b[2;3H");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 2));
+    t.resize(6, 4);
+    assert_eq!(row_text(&t, 0), "abc");
+    assert_eq!(row_text(&t, 1), "def");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 2));
+
+    // Cursor after a wrapped line maps to the matching wrapped row.
+    let mut t = Term::new(10, 4);
+    t.feed(b"0123456789abcd");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 4));
+    t.resize(5, 4);
+    assert_eq!(t.scrollback_len(), 1);
+    assert_eq!(row_text(&t, 0), "56789");
+    assert_eq!(row_text(&t, 1), "abcd");
+    assert_eq!(row_text(&t, 2), "");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 4));
+}
+
+#[test]
+fn reflow_preserves_wide_characters_at_wrap_boundaries() {
+    // Early wrap of a wide glyph leaves an unused last cell; widening must not
+    // turn that blank into a space in the logical line.
+    let mut t = Term::new(5, 3);
+    t.feed("abcd你".as_bytes());
+    assert_eq!(row_text(&t, 0), "abcd");
+    assert_eq!(row_text(&t, 1), "你");
+    t.resize(8, 3);
+    assert_eq!(row_text(&t, 0), "abcd你");
+    assert_eq!(row_text(&t, 1), "");
+
+    // Narrowing puts the wide pair on the next row intact.
+    let mut t = Term::new(4, 2);
     t.feed("a你b".as_bytes());
     t.resize(2, 2);
-    assert_eq!(t.grid_line(0)[1].symbol, Symbol::Char(' '));
+    assert_eq!(t.scrollback_len(), 1);
+    assert_eq!(row_text(&t, 0), "你");
+    assert_eq!(t.grid_line(0)[0].symbol, Symbol::Char('你'));
+    assert!(t.grid_line(0)[1].symbol.is_continuation());
+    assert_eq!(row_text(&t, 1), "b");
+    t.resize(4, 2);
+    assert_eq!(row_text(&t, 0), "a你b");
+}
+
+#[test]
+fn resize_alt_screen_overlap_and_primary_reflow() {
+    let mut t = Term::new(10, 4);
+    t.feed(b"0123456789abcdef");
+    assert_eq!(row_text(&t, 0), "0123456789");
+    assert_eq!(row_text(&t, 1), "abcdef");
+    t.feed(b"\x1b[?1049h");
+    assert!(t.modes().alt_screen);
+    t.feed(b"alt text");
+    assert_eq!(row_text(&t, 0), "alt text");
+
+    t.resize(5, 4);
+    // The alternate screen keeps overlap truncation, not reflow.
+    assert!(t.modes().alt_screen);
+    assert_eq!(row_text(&t, 0), "alt t");
+    assert_eq!(row_text(&t, 1), "");
+    assert_eq!(t.scrollback_len(), 0);
+
+    t.feed(b"\x1b[?1049l");
+    assert!(!t.modes().alt_screen);
+    // The parked primary buffer was reflowed while hidden.
+    assert_eq!(t.scrollback_len(), 2);
+    assert_eq!(row_text(&t, 0), "abcde");
+    assert_eq!(row_text(&t, 1), "f");
+    assert_eq!(row_text(&t, 2), "");
+    assert_eq!(row_text(&t, 3), "");
+    assert_eq!((t.cursor().row, t.cursor().col), (1, 1));
+}
+
+#[test]
+fn resize_same_size_is_noop() {
+    let mut t = Term::new(8, 3);
+    t.feed(b"hello\r\nworld");
+    let rev = t.revision();
+    let cleared = t.cleared_revision();
+    let cursor = t.cursor();
+    let cols = t.cols();
+    let rows = t.rows();
+    t.resize(cols, rows);
+    assert_eq!(t.revision(), rev);
+    assert_eq!(t.cleared_revision(), cleared);
+    assert_eq!(t.cursor(), cursor);
+    assert_eq!(row_text(&t, 0), "hello");
+    assert_eq!(row_text(&t, 1), "world");
 }
 
 #[test]

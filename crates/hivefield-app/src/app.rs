@@ -443,6 +443,7 @@ impl App {
             bold_weight: self.bold_weight,
             italic: false,
             family: self.font_family.clone(),
+            ligatures: false,
         }
     }
 

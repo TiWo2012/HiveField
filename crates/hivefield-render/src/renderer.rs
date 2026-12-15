@@ -120,11 +120,14 @@ pub struct TerminalStyle {
     pub italic: bool,
     /// Terminal font family (`None` = system monospace).
     pub family: Option<String>,
+    /// Shape runs of cells so ligature-capable fonts can substitute
+    /// programming ligatures (`=>`, `==`, ...). Off by default.
+    pub ligatures: bool,
 }
 
 impl Default for TerminalStyle {
     fn default() -> Self {
-        Self { px: 15.0, line_height: 1.3, bold_weight: 700, italic: false, family: None }
+        Self { px: 15.0, line_height: 1.3, bold_weight: 700, italic: false, family: None, ligatures: false }
     }
 }
 
@@ -163,6 +166,10 @@ pub struct Renderer<R: Rhi> {
     frame_size: (u32, u32),
     metrics_cache: Option<(u32, u16, f32, crate::fonts::CellMetrics)>,
     image_textures: HashMap<ImageKey, TextureId>,
+    /// Shape runs of terminal cells with cosmic-text so programming ligatures
+    /// (`->`, `=>`, `!=`, ...) can be substituted by ligature-capable fonts.
+    /// Off by default so per-cell rendering stays byte-for-byte unchanged.
+    ligatures: bool,
 }
 
 impl<R: Rhi> Renderer<R> {
@@ -225,6 +232,7 @@ impl<R: Rhi> Renderer<R> {
             frame_size: (0, 0),
             metrics_cache: None,
             image_textures: HashMap::new(),
+            ligatures: false,
         })
     }
 
@@ -263,6 +271,16 @@ impl<R: Rhi> Renderer<R> {
     pub fn set_family(&mut self, role: FontRole, family: Option<&str>) {
         self.fonts.set_family(role, family);
         self.metrics_cache = None;
+    }
+
+    /// Enable or disable terminal font ligatures (shaped runs). Cached glyphs
+    /// are reused across frames; the fixed cell grid is unchanged.
+    pub fn set_ligatures(&mut self, enabled: bool) {
+        self.ligatures = enabled;
+    }
+
+    pub fn ligatures(&self) -> bool {
+        self.ligatures
     }
 
     /// Start a frame of the given pixel size; clears queued quads.
@@ -307,6 +325,12 @@ impl<R: Rhi> Renderer<R> {
             (white.x as f32 + 0.5) / ATLAS_SIZE as f32,
             (white.y as f32 + 0.5) / ATLAS_SIZE as f32,
         ];
+    }
+
+    fn push_part(&mut self, part: &crate::fonts::GlyphPart, x: f32, y: f32, fg: Rgba) {
+        let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
+        let prect = Rect::new(x + part.offset[0], y + part.offset[1], part.size[0], part.size[1]);
+        self.push_quad(prect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
     }
 
     fn glyph_with_atlas(&mut self, role: FontRole, text: &str, px: f32, weight: u16, italic: bool) -> std::rc::Rc<crate::fonts::GlyphEntry> {
@@ -384,100 +408,287 @@ impl<R: Rhi> Renderer<R> {
         let offset = view.scroll_offset.min(sb);
         let first_abs = sb - offset;
         let cols = term.cols().min(vis_cols);
+        let use_ligatures = self.ligatures || style.ligatures;
 
         for row in 0..vis_rows.min(term.rows()) {
             let cells = term.viewport_line(row, offset);
             let abs_line = first_abs + row;
             let y = rect.y + row as f32 * cell_h;
+            // Shaping offsets are relative to the baseline; place that baseline
+            // `ascent` pixels below the top of the cell so glyphs sit in their row.
+            let baseline_y = y + metrics.ascent;
             let selection_span = view.selection.and_then(|s| s.span_on(abs_line, cells.len()));
-            for col in 0..cols {
-                let Some(cell) = cells.get(col) else { break };
-                if cell.symbol.is_continuation() {
-                    continue;
-                }
-                let mut fg = theme.resolve(cell.fg, theme.fg);
-                let mut bg = theme.resolve(cell.bg, theme.bg);
-                let attrs = cell.attrs;
-                if attrs.bold && matches!(cell.fg, hivefield_term::Color::Indexed(i) if i < 8) {
-                    if let hivefield_term::Color::Indexed(i) = cell.fg {
-                        fg = theme.indexed(i + 8);
+            if !use_ligatures {
+                for col in 0..cols {
+                    let Some(cell) = cells.get(col) else { break };
+                    if cell.symbol.is_continuation() {
+                        continue;
                     }
-                }
-                if attrs.dim {
-                    fg = fg.scale_rgb(0.66);
-                }
-                if attrs.inverse {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-                if attrs.hidden {
-                    fg = bg;
-                }
-                if let Some((c0, c1)) = selection_span {
-                    if col >= c0 && col < c1 {
-                        bg = theme.selection.over(bg);
-                    }
-                }
-                if let Some(search) = view.search {
-                    for (i, m) in search.matches.iter().enumerate() {
-                        if m.line == abs_line && col >= m.start && col < m.end {
-                            let tint = if search.current == Some(i) {
-                                theme.accent.with_alpha(0.65)
-                            } else {
-                                theme.accent.with_alpha(0.3)
-                            };
-                            bg = tint.over(bg);
-                            break;
+                    let mut fg = theme.resolve(cell.fg, theme.fg);
+                    let mut bg = theme.resolve(cell.bg, theme.bg);
+                    let attrs = cell.attrs;
+                    if attrs.bold && matches!(cell.fg, hivefield_term::Color::Indexed(i) if i < 8) {
+                        if let hivefield_term::Color::Indexed(i) = cell.fg {
+                            fg = theme.indexed(i + 8);
                         }
                     }
+                    if attrs.dim {
+                        fg = fg.scale_rgb(0.66);
+                    }
+                    if attrs.inverse {
+                        std::mem::swap(&mut fg, &mut bg);
+                    }
+                    if attrs.hidden {
+                        fg = bg;
+                    }
+                    if let Some((c0, c1)) = selection_span {
+                        if col >= c0 && col < c1 {
+                            bg = theme.selection.over(bg);
+                        }
+                    }
+                    if let Some(search) = view.search {
+                        for (i, m) in search.matches.iter().enumerate() {
+                            if m.line == abs_line && col >= m.start && col < m.end {
+                                let tint = if search.current == Some(i) {
+                                    theme.accent.with_alpha(0.65)
+                                } else {
+                                    theme.accent.with_alpha(0.3)
+                                };
+                                bg = tint.over(bg);
+                                break;
+                            }
+                        }
+                    }
+                    let x = rect.x + col as f32 * cell_w;
+                    let is_cursor = view.focused
+                        && view.cursor_on
+                        && offset == 0
+                        && term.modes().cursor_visible
+                        && term.cursor().row == row
+                        && term.cursor().col == col;
+                    if is_cursor {
+                        bg = theme.cursor;
+                        fg = theme.bg;
+                    }
+                    let cell_rect = Rect::new(x, y, cell_w, cell_h);
+                    if bg != theme.bg || is_cursor {
+                        self.fill_rect(cell_rect, bg);
+                    }
+                    let blank = matches!(cell.symbol, Symbol::Char(' '));
+                    if !blank {
+                        let text: std::borrow::Cow<'_, str> = match &cell.symbol {
+                            Symbol::Empty => std::borrow::Cow::Borrowed(" "),
+                            Symbol::Char(c) => std::borrow::Cow::Owned(c.to_string()),
+                            Symbol::Text(s) => std::borrow::Cow::Borrowed(s.as_ref()),
+                        };
+                        let weight = if attrs.bold { style.bold_weight } else { 400 };
+                        let italic = attrs.italic || style.italic;
+                        let entry = self.glyph_with_atlas(FontRole::Terminal, text.as_ref(), style.px, weight, italic);
+                        for part in &entry.parts {
+                            let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
+                            let prect = Rect::new(x + part.offset[0], baseline_y + part.offset[1], part.size[0], part.size[1]);
+                            self.push_quad(prect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
+                        }
+                    }
+                    let color = fg;
+                    match attrs.underline {
+                        Underline::None => {}
+                        Underline::Double => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 3.0, cell_w, 1.0), color);
+                            self.fill_rect(Rect::new(x, y + cell_h - 1.0, cell_w, 1.0), color);
+                        }
+                        Underline::Curly | Underline::Dotted | Underline::Dashed => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0), color);
+                        }
+                        Underline::Single => self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), color),
+                    }
+                    if attrs.strikethrough {
+                        self.fill_rect(Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0), color);
+                    }
+                    if attrs.overline {
+                        self.fill_rect(Rect::new(x, y, cell_w, 1.0), color);
+                    }
                 }
-                let x = rect.x + col as f32 * cell_w;
-                let is_cursor = view.focused
-                    && view.cursor_on
-                    && offset == 0
-                    && term.modes().cursor_visible
-                    && term.cursor().row == row
-                    && term.cursor().col == col;
-                if is_cursor {
-                    bg = theme.cursor;
-                    fg = theme.bg;
+            } else {
+                // Ligature path: draw cell backgrounds first (so a shaped
+                // glyph spanning several cells is never covered by a later
+                // cell's background), then shape runs of consecutive cells
+                // with the same weight/italic and draw their glyph quads.
+                let mut infos: Vec<(usize, f32, Rgba, Rgba, hivefield_term::Attrs, bool)> = Vec::new();
+                infos.reserve(cols);
+                for col in 0..cols {
+                    let Some(cell) = cells.get(col) else { break };
+                    if cell.symbol.is_continuation() {
+                        continue;
+                    }
+                    let mut fg = theme.resolve(cell.fg, theme.fg);
+                    let mut bg = theme.resolve(cell.bg, theme.bg);
+                    let attrs = cell.attrs;
+                    if attrs.bold && matches!(cell.fg, hivefield_term::Color::Indexed(i) if i < 8) {
+                        if let hivefield_term::Color::Indexed(i) = cell.fg {
+                            fg = theme.indexed(i + 8);
+                        }
+                    }
+                    if attrs.dim {
+                        fg = fg.scale_rgb(0.66);
+                    }
+                    if attrs.inverse {
+                        std::mem::swap(&mut fg, &mut bg);
+                    }
+                    if attrs.hidden {
+                        fg = bg;
+                    }
+                    if let Some((c0, c1)) = selection_span {
+                        if col >= c0 && col < c1 {
+                            bg = theme.selection.over(bg);
+                        }
+                    }
+                    if let Some(search) = view.search {
+                        for (i, m) in search.matches.iter().enumerate() {
+                            if m.line == abs_line && col >= m.start && col < m.end {
+                                let tint = if search.current == Some(i) {
+                                    theme.accent.with_alpha(0.65)
+                                } else {
+                                    theme.accent.with_alpha(0.3)
+                                };
+                                bg = tint.over(bg);
+                                break;
+                            }
+                        }
+                    }
+                    let x = rect.x + col as f32 * cell_w;
+                    let is_cursor = view.focused
+                        && view.cursor_on
+                        && offset == 0
+                        && term.modes().cursor_visible
+                        && term.cursor().row == row
+                        && term.cursor().col == col;
+                    if is_cursor {
+                        bg = theme.cursor;
+                        fg = theme.bg;
+                    }
+                    let cell_rect = Rect::new(x, y, cell_w, cell_h);
+                    if bg != theme.bg || is_cursor {
+                        self.fill_rect(cell_rect, bg);
+                    }
+                    let has_glyph = !matches!(cell.symbol, Symbol::Char(' '));
+                    infos.push((col, x, fg, bg, attrs, has_glyph));
                 }
-                let cell_rect = Rect::new(x, y, cell_w, cell_h);
-                if bg != theme.bg || is_cursor {
-                    self.fill_rect(cell_rect, bg);
-                }
-                let blank = matches!(cell.symbol, Symbol::Char(' '));
-                if !blank {
-                    let text: std::borrow::Cow<'_, str> = match &cell.symbol {
-                        Symbol::Empty => std::borrow::Cow::Borrowed(" "),
-                        Symbol::Char(c) => std::borrow::Cow::Owned(c.to_string()),
-                        Symbol::Text(s) => std::borrow::Cow::Borrowed(s.as_ref()),
-                    };
+
+                // Draw shaped runs of consecutive same-style cells.
+                let mut i = 0;
+                while i < infos.len() {
+                    let (col, x, fg, _bg, attrs, has_glyph) = infos[i];
+                    if !has_glyph {
+                        i += 1;
+                        continue;
+                    }
                     let weight = if attrs.bold { style.bold_weight } else { 400 };
                     let italic = attrs.italic || style.italic;
-                    let entry = self.glyph_with_atlas(FontRole::Terminal, text.as_ref(), style.px, weight, italic);
-                    for part in &entry.parts {
-                        let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
-                        let prect = Rect::new(x + part.offset[0], y + part.offset[1], part.size[0], part.size[1]);
-                        self.push_quad(prect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
+                    let mut text = String::new();
+                    let mut byte_map: Vec<(usize, usize, Rgba)> = Vec::new();
+                    let mut j = i;
+                    let mut prev_col: Option<usize> = None;
+                    while j < infos.len() && j - i < 64 {
+                        let (c, _cx, cfg, _cbg, cattrs, chas) = infos[j];
+                        if !chas {
+                            break;
+                        }
+                        if let Some(pc) = prev_col {
+                            if c != pc + 1 {
+                                break;
+                            }
+                        }
+                        let cw = if cattrs.bold { style.bold_weight } else { 400 };
+                        let ci = cattrs.italic || style.italic;
+                        if cw != weight || ci != italic {
+                            break;
+                        }
+                        let Some(cell) = cells.get(c) else { break };
+                        let start = text.len();
+                        text.push_str(&cell.symbol.text());
+                        let end = text.len();
+                        byte_map.push((start, end, cfg));
+                        prev_col = Some(c);
+                        j += 1;
                     }
-                }
-                let color = fg;
-                match attrs.underline {
-                    Underline::None => {}
-                    Underline::Double => {
-                        self.fill_rect(Rect::new(x, y + cell_h - 3.0, cell_w, 1.0), color);
-                        self.fill_rect(Rect::new(x, y + cell_h - 1.0, cell_w, 1.0), color);
+                    let count = j - i;
+                    if count == 1 && infos[i].0 == col {
+                        // Single cell: regular per-cell glyph path.
+                        let cell = &cells[col];
+                        let txt = match &cell.symbol {
+                            Symbol::Empty => " ".to_string(),
+                            Symbol::Char(c) => c.to_string(),
+                            Symbol::Text(t) => t.to_string(),
+                        };
+                        let entry = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, weight, italic);
+                        for part in &entry.parts {
+                            self.push_part(part, x, baseline_y, fg);
+                        }
+                    } else if count > 1 {
+                        let entry = self.glyph_with_atlas(FontRole::Terminal, &text, style.px, weight, italic);
+                        if entry.parts.is_empty() {
+                            // Atlas overflow / cache miss fallback: per cell.
+                            for k in i..j {
+                                let (c, cx, kfg, _kbg, kattrs, _) = infos[k];
+                                let cell = &cells[c];
+                                let kw = if kattrs.bold { style.bold_weight } else { 400 };
+                                let ki = kattrs.italic || style.italic;
+                                let txt = match &cell.symbol {
+                                    Symbol::Empty => " ".to_string(),
+                                    Symbol::Char(ch) => ch.to_string(),
+                                    Symbol::Text(t) => t.to_string(),
+                                };
+                                let e = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, kw, ki);
+                                for part in &e.parts {
+                                    self.push_part(part, cx, baseline_y, kfg);
+                                }
+                            }
+                        } else {
+                            for part in &entry.parts {
+                                let part_fg = byte_map
+                                    .iter()
+                                    .rev()
+                                    .find(|(start, _, _)| part.cluster_start >= *start)
+                                    .map(|(_, _, cfg)| *cfg)
+                                    .unwrap_or(fg);
+                                self.push_part(part, x, baseline_y, part_fg);
+                            }
+                        }
+                    } else {
+                        // Should not happen (at least the starting cell is
+                        // in the run), but never spin without progress.
+                        let cell = &cells.get(col);
+                        if let Some(cell) = cell {
+                            let txt = cell.symbol.text();
+                            let entry = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, weight, italic);
+                            for part in &entry.parts {
+                                self.push_part(part, x, baseline_y, fg);
+                            }
+                        }
                     }
-                    Underline::Curly | Underline::Dotted | Underline::Dashed => {
-                        self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0), color);
+                    i = j.max(i + 1);
+                }
+
+                // Decorations and underlines stay per-cell and colour-accurate.
+                for &(_col, x, fg, _bg, attrs, _has_glyph) in &infos {
+                    match attrs.underline {
+                        Underline::None => {}
+                        Underline::Double => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 3.0, cell_w, 1.0), fg);
+                            self.fill_rect(Rect::new(x, y + cell_h - 1.0, cell_w, 1.0), fg);
+                        }
+                        Underline::Curly | Underline::Dotted | Underline::Dashed => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0), fg);
+                        }
+                        Underline::Single => self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), fg),
                     }
-                    Underline::Single => self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), color),
-                }
-                if attrs.strikethrough {
-                    self.fill_rect(Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0), color);
-                }
-                if attrs.overline {
-                    self.fill_rect(Rect::new(x, y, cell_w, 1.0), color);
+                    if attrs.strikethrough {
+                        self.fill_rect(Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0), fg);
+                    }
+                    if attrs.overline {
+                        self.fill_rect(Rect::new(x, y, cell_w, 1.0), fg);
+                    }
                 }
             }
         }

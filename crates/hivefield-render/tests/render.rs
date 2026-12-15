@@ -352,3 +352,158 @@ fn gpu_theme_light_and_high_contrast_colors_render() {
     assert_eq!(g.pixel(&px, 95, 55), bg);
     assert!(g.count_non(&px, bg) > 10);
 }
+
+#[test]
+fn ligatures_shape_runs_with_ligature_font() {
+    let (mut r, _) = setup_mock(400, 100);
+    let families = r.monospace_families();
+    if !families.iter().any(|f| f == "Maple Mono NF") {
+        return; // ligature-capable font not installed; skip gracefully
+    }
+    let style = TerminalStyle {
+        px: 20.0,
+        line_height: 1.3,
+        bold_weight: 700,
+        italic: false,
+        family: Some("Maple Mono NF".into()),
+        ligatures: false,
+    };
+    let mut term = Term::new(12, 2);
+    // Maple Mono NF substitutes these pairs into single contextual glyphs.
+    term.feed(b"a => b == c");
+    let view = TerminalView { focused: false, cursor_on: false, ..Default::default() };
+
+    r.begin(400, 100);
+    r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 100.0), &style, &view);
+    let disabled = r.instance_count();
+
+    r.set_ligatures(true);
+    assert!(r.ligatures());
+    r.begin(400, 100);
+    r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 100.0), &style, &view);
+    let enabled = r.instance_count();
+    assert!(
+        enabled < disabled,
+        "ligatures should collapse glyph quads: enabled {enabled}, disabled {disabled}"
+    );
+
+    // Shaped runs are cached: drawing the same frame again is stable.
+    r.begin(400, 100);
+    r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 100.0), &style, &view);
+    assert_eq!(r.instance_count(), enabled);
+
+    // Disabling restores the per-cell count.
+    r.set_ligatures(false);
+    assert!(!r.ligatures());
+    r.begin(400, 100);
+    r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 100.0), &style, &view);
+    assert_eq!(r.instance_count(), disabled);
+
+    // The style-level flag enables ligatures too.
+    let mut ligature_style = style.clone();
+    ligature_style.ligatures = true;
+    r.begin(400, 100);
+    r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 100.0), &ligature_style, &view);
+    assert_eq!(r.instance_count(), enabled);
+}
+
+#[test]
+fn gpu_ligatures_change_rendered_pixels() {
+    let mut g = setup_gpu(160, 60);
+    let family = "Maple Mono NF";
+    if !g.r.monospace_families().iter().any(|f| f == family) {
+        return; // ligature-capable font not installed; skip gracefully
+    }
+    let style = TerminalStyle {
+        px: 22.0,
+        line_height: 1.3,
+        bold_weight: 700,
+        italic: false,
+        family: Some(family.into()),
+        ligatures: false,
+    };
+    let theme = Theme::dark();
+    let mut term = Term::new(8, 3);
+    // Row 1 keeps the glyphs inside the offscreen frame; the sequence
+    // includes arrow/equality ligatures supported by Maple Mono NF.
+    term.feed(b"\r\n-> => ==");
+    let view = TerminalView { focused: false, cursor_on: false, theme: Some(&theme), ..Default::default() };
+    let render = |g: &mut Gpu| -> Vec<u8> {
+        g.r.begin(160, 60);
+        g.r.draw_terminal(&term, Rect::new(0.0, 0.0, 160.0, 60.0), &style, &view);
+        g.frame([0.0, 0.0, 0.0, 1.0])
+    };
+    let plain = render(&mut g);
+    g.r.set_ligatures(true);
+    let shaped = render(&mut g);
+    assert_ne!(plain, shaped, "enabling ligatures should change the rendered pixels for \"=>\" / \"==\"");
+}
+
+#[test]
+fn gpu_translucent_theme_background_blends_with_content_below() {
+    let mut g = setup_gpu(220, 90);
+    let style = TerminalStyle { px: 18.0, line_height: 1.25, ..TerminalStyle::default() };
+    let base = Theme::dark();
+    let mut theme = base.clone();
+    // Translucent theme background with opaque foreground/selection/cursor.
+    theme.bg = Rgba::new(base.bg.r, base.bg.g, base.bg.b, 0.5);
+    theme.fg = Rgba::new(1.0, 1.0, 1.0, 1.0);
+    theme.selection = Rgba::new(0.8, 0.2, 0.1, 1.0);
+    theme.cursor = Rgba::new(0.9, 0.9, 0.1, 1.0);
+
+    let underlying = Rgba::new(0.0, 1.0, 0.0, 1.0);
+    let mut term = Term::new(8, 3);
+    term.feed(b"MMMM");
+
+    let m = g.r.cell_metrics(&style);
+    // Select two blank cells on row 1 so the glyphs on row 0 don't cover them.
+    let sel = Selection { anchor: (1, 0), focus: (1, 1), mode: SelectionMode::Simple };
+    g.r.begin(220, 90);
+    // Everything drawn before the terminal pane.
+    g.r.fill_rect(Rect::new(0.0, 0.0, 220.0, 90.0), underlying);
+    let view = TerminalView { focused: true, cursor_on: false, selection: Some(sel), theme: Some(&theme), ..Default::default() };
+    g.r.draw_terminal(&term, Rect::new(0.0, 0.0, 220.0, 90.0), &style, &view);
+    let px = g.frame([0.0, 0.0, 0.0, 1.0]);
+
+    // Empty cell area far from text and selection: theme bg at 0.5 over green.
+    let x = 180u32;
+    let y = 80u32;
+    let p = g.pixel(&px, x, y);
+    let exp = [
+        (theme.bg.r * 0.5 + underlying.r * 0.5) * 255.0,
+        (theme.bg.g * 0.5 + underlying.g * 0.5) * 255.0,
+        (theme.bg.b * 0.5 + underlying.b * 0.5) * 255.0,
+        255.0,
+    ];
+    for i in 0..3 {
+        assert!((p[i] as f32 - exp[i]).abs() <= 1.5, "channel {i}: pixel {p:?}, expected {exp:?}");
+    }
+    assert_eq!(p[3], 255);
+    assert_ne!(p, [(theme.bg.r * 255.0) as u8, (theme.bg.g * 255.0) as u8, (theme.bg.b * 255.0) as u8, 255]);
+
+    // Opaque selection cell covers the underlying colour completely.
+    let sel_px = g.pixel(&px, 1, m.height as u32 + 1);
+    let exp_sel = [
+        (theme.selection.r * 255.0).round() as u8,
+        (theme.selection.g * 255.0).round() as u8,
+        (theme.selection.b * 255.0).round() as u8,
+        255,
+    ];
+    assert_eq!(sel_px, exp_sel);
+    assert_ne!(sel_px[1], 255, "selected pixel is the opaque selection colour, not green");
+
+    // Glyph pixels still paint opaquely over the translucent background.
+    let mut brightest = 0u8;
+    let mut lit = 0usize;
+    for yy in 0..((m.height as u32) * 2) {
+        for xx in (m.width as u32 * 2)..(m.width as u32 * 7) {
+            let p = g.pixel(&px, xx, yy);
+            if p[0] > 180 && p[1] > 180 && p[2] > 180 {
+                lit += 1;
+            }
+            brightest = brightest.max(p[0]);
+        }
+    }
+    assert!(brightest > 150, "expected bright glyph pixels, got {brightest}");
+    assert!(lit > 5, "expected opaque glyph pixels, got {lit}");
+}
