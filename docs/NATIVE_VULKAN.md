@@ -125,7 +125,7 @@ checks that the screenshots actually changed and the app stayed alive. Set
 `HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
 `--software-vulkan` is refused); leave it unset to use the machine's GPU.
 
-Test coverage today (≈170 tests):
+Test coverage today (≈175 tests):
 
 | Crate | What is covered |
 |---|---|
@@ -133,7 +133,7 @@ Test coverage today (≈170 tests):
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, palette filtering/selection, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, palette filtering/selection, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -149,6 +149,9 @@ Test coverage today (≈170 tests):
 | Links: OSC 8 and bare URLs, Ctrl+click opens in the browser, pointer + status hint | works |
 | Settings persistence (theme/zoom/font) and per-directory workspace restore (tabs, split tree, pane cwds) | works |
 | Tab close buttons, middle-click close, attention request on BEL in background, OSC 52 clipboard | works |
+| Right-click context menu (copy, paste, select all, clear scrollback, split right/down, close pane; keyboard navigable) | works |
+| Scrollbar dragging/click-to-jump in the scrollback | works |
+| Settings overlay (Ctrl+Shift+,): click a theme, adjust font size with −/+; zoom, persisted to disk | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -175,7 +178,8 @@ In rough priority order:
    refreshes from `git status` every couple of seconds.)
 4. **Terminal details** — reflow on resize (currently overlap-preserving, not
    reflowing), ligatures, mouse drag auto-scroll, OSC 133 block navigation,
-   font picker UI (currently `--font` only).
+   font-family picker (currently `--font` / settings file only; the settings
+   overlay covers theme and font size).
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.

@@ -77,6 +77,32 @@ struct CellHit {
 enum Drag {
     Divider(Vec<bool>),
     Selection(PaneId),
+    Scrollbar(PaneId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    Copy,
+    Paste,
+    SelectAll,
+    ClearScrollback,
+    SplitRight,
+    SplitDown,
+    ClosePane,
+}
+
+#[derive(Clone, Debug)]
+struct MenuItem {
+    action: MenuAction,
+    label: &'static str,
+    shortcut: &'static str,
+    enabled: bool,
+}
+
+struct ContextMenu {
+    anchor: (f32, f32),
+    items: Vec<MenuItem>,
+    hover: Option<usize>,
 }
 
 pub struct App {
@@ -122,6 +148,8 @@ pub struct App {
     git_pending: bool,
     git_panel_open: bool,
     last_git_tick: Instant,
+    menu: Option<ContextMenu>,
+    settings_open: bool,
 }
 
 impl App {
@@ -186,6 +214,8 @@ impl App {
             git_pending: false,
             git_panel_open: false,
             last_git_tick: Instant::now(),
+            menu: None,
+            settings_open: false,
         }
     }
 
@@ -585,6 +615,82 @@ impl App {
         self.hover_link.clone()
     }
 
+    // ---- context menu / settings ----
+
+    fn open_context_menu(&mut self, pane: PaneId, x: f32, y: f32) {
+        let (has_selection, has_scrollback) = match self.panes.get(&pane) {
+            Some(p) => (p.selection.is_some(), p.term.scrollback_len() > 0),
+            None => return,
+        };
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            if tab.layout.contains(pane) {
+                tab.active = pane;
+            }
+        }
+        let items = vec![
+            MenuItem { action: MenuAction::Copy, label: "Copy", shortcut: "Ctrl+Shift+C", enabled: has_selection },
+            MenuItem { action: MenuAction::Paste, label: "Paste", shortcut: "Ctrl+Shift+V", enabled: true },
+            MenuItem { action: MenuAction::SelectAll, label: "Select all", shortcut: "", enabled: true },
+            MenuItem { action: MenuAction::ClearScrollback, label: "Clear scrollback", shortcut: "", enabled: has_scrollback },
+            MenuItem { action: MenuAction::SplitRight, label: "Split right", shortcut: "Ctrl+Shift+D", enabled: true },
+            MenuItem { action: MenuAction::SplitDown, label: "Split down", shortcut: "Ctrl+Shift+E", enabled: true },
+            MenuItem { action: MenuAction::ClosePane, label: "Close pane", shortcut: "Ctrl+Shift+W", enabled: true },
+        ];
+        self.menu = Some(ContextMenu { anchor: (x, y), items, hover: None });
+        self.needs_redraw = true;
+    }
+
+    fn activate_menu(&mut self, action: MenuAction, event_loop: &ActiveEventLoop) {
+        self.menu = None;
+        match action {
+            MenuAction::Copy => self.copy_selection(),
+            MenuAction::Paste => self.paste_clipboard(),
+            MenuAction::SelectAll => {
+                if let Some(id) = self.active_pane_id() {
+                    if let Some(p) = self.panes.get_mut(&id) {
+                        let last = p.term.absolute_line_count().saturating_sub(1);
+                        p.selection = Some(Selection { anchor: (0, 0), focus: (last, usize::MAX / 2), mode: SelectionMode::Line });
+                        p.scroll_offset = 0;
+                    }
+                }
+            }
+            MenuAction::ClearScrollback => {
+                if let Some(id) = self.active_pane_id() {
+                    if let Some(p) = self.panes.get_mut(&id) {
+                        p.term.feed(b"\x1b[2J\x1b[3J\x1b[H");
+                        p.selection = None;
+                        p.scroll_offset = 0;
+                    }
+                }
+            }
+            MenuAction::SplitRight => self.split_active(Axis::Horizontal),
+            MenuAction::SplitDown => self.split_active(Axis::Vertical),
+            MenuAction::ClosePane => self.close_active_pane(),
+        }
+        let _ = event_loop;
+        self.needs_redraw = true;
+    }
+
+    fn menu_panel(&self, menu: &ContextMenu) -> Box2 {
+        ui::context_menu_panel(menu.anchor.0, menu.anchor.1, menu.items.len(), self.width as f32, self.height as f32, self.scale)
+    }
+
+    fn apply_theme_index(&mut self, index: usize) {
+        let themes = Theme::all();
+        if index < themes.len() {
+            self.theme_index = index;
+            self.theme = themes[index].clone();
+            self.persist_settings();
+            self.needs_redraw = true;
+        }
+    }
+
+    fn change_font_size(&mut self, delta: f32) {
+        self.font_size = (self.font_size + delta).clamp(8.0, 32.0);
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
     fn focus_changed(&mut self) {
         self.search = None;
         self.drag = None;
@@ -783,6 +889,8 @@ impl App {
         } else {
             self.search = None;
             self.help_open = false;
+            self.settings_open = false;
+            self.menu = None;
             self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items: commands::palette_items("") });
         }
         self.needs_redraw = true;
@@ -872,6 +980,16 @@ impl App {
                 }
             }
             Command::Palette => self.open_palette(),
+            Command::Settings => {
+                self.settings_open = !self.settings_open;
+                if self.settings_open {
+                    self.palette = None;
+                    self.search = None;
+                    self.help_open = false;
+                    self.git_panel_open = false;
+                    self.menu = None;
+                }
+            }
             Command::NextTheme => {
                 let themes = Theme::all();
                 self.theme_index = (self.theme_index + 1) % themes.len();
@@ -988,6 +1106,56 @@ impl App {
         }
         let mods = self.modifiers;
         let key = event.logical_key.clone();
+        if let Some(menu) = self.menu.take() {
+            let mut reopen = false;
+            match key {
+                WKey::Named(NamedKey::Escape) => {}
+                WKey::Named(NamedKey::ArrowUp) => {
+                    let hover = prev_enabled(&menu.items, menu.hover);
+                    let mut m = menu;
+                    m.hover = hover;
+                    reopen = true;
+                    self.menu = Some(m);
+                }
+                WKey::Named(NamedKey::ArrowDown) => {
+                    let hover = next_enabled(&menu.items, menu.hover);
+                    let mut m = menu;
+                    m.hover = hover;
+                    reopen = true;
+                    self.menu = Some(m);
+                }
+                WKey::Named(NamedKey::Enter) => {
+                    if let Some(idx) = menu.hover {
+                        if let Some(item) = menu.items.get(idx) {
+                            if item.enabled {
+                                let action = item.action;
+                                self.activate_menu(action, event_loop);
+                                return;
+                            }
+                        }
+                    }
+                    reopen = true;
+                    self.menu = Some(menu);
+                }
+                _ => {}
+            }
+            if reopen || self.menu.is_some() {
+                self.needs_redraw = true;
+                return;
+            }
+            // Any other key closes the menu and continues to its normal handler.
+            self.needs_redraw = true;
+        }
+        if self.settings_open {
+            if matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
+                self.settings_open = false;
+                self.needs_redraw = true;
+                return;
+            }
+            if keys::shortcut(&key, mods).is_none() {
+                return;
+            }
+        }
         if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
             self.git_panel_open = false;
             self.needs_redraw = true;
@@ -1074,6 +1242,47 @@ impl App {
         let left = mb == MouseButton::Left;
         match state {
             ElementState::Pressed => {
+                if let Some(menu) = self.menu.take() {
+                    let panel = self.menu_panel(&menu);
+                    self.needs_redraw = true;
+                    if left {
+                        if let Some(idx) = ui::context_menu_item_at(panel, x, y, menu.items.len(), self.scale) {
+                            if let Some(item) = menu.items.get(idx) {
+                                if item.enabled {
+                                    let action = item.action;
+                                    self.activate_menu(action, event_loop);
+                                    return;
+                                }
+                                self.menu = Some(menu);
+                                return;
+                            }
+                        }
+                        return;
+                    }
+                    // Right/middle clicks elsewhere close the menu and act on
+                    // what's under the pointer.
+                }
+                if self.settings_open && left {
+                    let lay = ui::settings_layout(self.width as f32, self.height as f32, Theme::all().len(), self.scale);
+                    if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
+                        self.settings_open = false;
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    if let Some(idx) = lay.theme_rows.iter().position(|r| r.contains(x, y)) {
+                        self.apply_theme_index(idx);
+                        return;
+                    }
+                    if lay.font_minus.contains(x, y) {
+                        self.change_font_size(-1.0);
+                        return;
+                    }
+                    if lay.font_plus.contains(x, y) {
+                        self.change_font_size(1.0);
+                        return;
+                    }
+                    return;
+                }
                 if left && self.palette.is_none() && self.help_open {
                     self.help_open = false;
                     self.needs_redraw = true;
@@ -1142,7 +1351,12 @@ impl App {
                         self.search = None;
                     }
                 }
+                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
                 if !left {
+                    if mb == MouseButton::Right && mouse_mode == hivefield_term::MouseMode::None {
+                        self.open_context_menu(pane, x, y);
+                        return;
+                    }
                     if let Some(hit) = self.cell_at(pane, x, y) {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
                     }
@@ -1153,7 +1367,22 @@ impl App {
                     self.restart_pane(pane);
                     return;
                 }
-                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
+                // Scrollbar drag (strip at the right edge of the pane).
+                let sb = self.panes.get(&pane).map(|p| p.term.scrollback_len()).unwrap_or(0);
+                if sb > 0 && mouse_mode == hivefield_term::MouseMode::None {
+                    if let Some(rect) = self.pane_rects.get(&pane).copied() {
+                        if x >= rect.x + rect.w - 8.0 {
+                            let rows = self.panes.get(&pane).map(|p| p.rows).unwrap_or(1);
+                            let offset = ui::scroll_offset_at(y, rect.y, rect.h, rows, sb);
+                            if let Some(p) = self.panes.get_mut(&pane) {
+                                p.scroll_offset = offset;
+                            }
+                            self.drag = Some(Drag::Scrollbar(pane));
+                            self.needs_redraw = true;
+                            return;
+                        }
+                    }
+                }
                 if mouse_mode != hivefield_term::MouseMode::None {
                     if let Some(hit) = self.cell_at(pane, x, y) {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
@@ -1231,6 +1460,13 @@ impl App {
                     if tab.layout.drag_divider(area, &path, x, y) {
                         self.needs_redraw = true;
                     }
+                }
+            }
+            Some(Drag::Scrollbar(pane)) => {
+                let sb = self.panes.get(&pane).map(|p| p.term.scrollback_len()).unwrap_or(0);
+                if let (Some(rect), Some(p)) = (self.pane_rects.get(&pane).copied(), self.panes.get_mut(&pane)) {
+                    p.scroll_offset = ui::scroll_offset_at(y, rect.y, rect.h, p.rows, sb);
+                    self.needs_redraw = true;
                 }
             }
             Some(Drag::Selection(pane)) => {
@@ -1578,6 +1814,40 @@ impl App {
             }
         }
 
+        // ---- settings overlay ----
+        if self.settings_open {
+            let themes = Theme::all();
+            let lay = ui::settings_layout(self.width as f32, self.height as f32, themes.len(), scale);
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
+            renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
+            renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
+            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 38.0 * scale, "Theme", UI_PX * scale, 700, theme.chrome_fg.scale_rgb(0.7));
+            for (i, row) in lay.theme_rows.iter().enumerate() {
+                let current = i == self.theme_index;
+                if current {
+                    renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.22));
+                }
+                let label = format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
+                renderer.draw_text(row.x + 8.0 * scale, row.y + 4.0 * scale, &label, UI_PX * scale, if current { 700 } else { 500 }, theme.chrome_fg);
+            }
+            let font_y = lay.font_minus.y;
+            let font_label = format!("Font size: {:.0} px", self.font_size);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
+            for (rect, glyph) in [(&lay.font_minus, "−"), (&lay.font_plus, "+")] {
+                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                let gw = renderer.text_width(glyph, 15.0 * scale, 700);
+                renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
+            }
+            let hint = format!(
+                "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  Esc close",
+                self.zoom * 100.0
+            );
+            let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+        }
+
         // ---- help overlay ----
         if self.help_open {
             renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
@@ -1591,6 +1861,27 @@ impl App {
                 renderer.draw_text(panel.x + 16.0 * scale, ry, cmd.label(), UI_PX * scale, 400, theme.chrome_fg);
                 let sw = renderer.text_width(cmd.shortcut(), UI_PX * scale, 500);
                 renderer.draw_text(panel.x + panel.w - sw - 16.0 * scale, ry, cmd.shortcut(), UI_PX * scale, 500, theme.accent);
+            }
+        }
+
+        // ---- context menu (topmost) ----
+        if let Some(menu) = self.menu.as_ref() {
+            let panel = self.menu_panel(menu);
+            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
+            let row_h = ui::MENU_ITEM_H * scale;
+            for (i, item) in menu.items.iter().enumerate() {
+                let ry = panel.y + ui::MENU_PAD * scale + i as f32 * row_h;
+                let hovered = menu.hover == Some(i);
+                if hovered && item.enabled {
+                    renderer.fill_rect(DrawRect::new(panel.x + 4.0 * scale, ry, panel.w - 8.0 * scale, row_h), theme.accent.with_alpha(0.25));
+                }
+                let fg = if item.enabled { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.4) };
+                renderer.draw_text(panel.x + 14.0 * scale, ry + 5.0 * scale, item.label, UI_PX * scale, if hovered { 700 } else { 500 }, fg);
+                if !item.shortcut.is_empty() {
+                    let sw = renderer.text_width(item.shortcut, UI_PX * scale, 400);
+                    renderer.draw_text(panel.x + panel.w - sw - 12.0 * scale, ry + 5.0 * scale, item.shortcut, UI_PX * scale, 400, fg.scale_rgb(0.8));
+                }
             }
         }
 
@@ -1655,6 +1946,24 @@ impl App {
         self.needs_redraw = true;
         Ok(())
     }
+}
+
+fn next_enabled(items: &[MenuItem], current: Option<usize>) -> Option<usize> {
+    let n = items.len();
+    if n == 0 {
+        return None;
+    }
+    let start = current.map(|i| (i + 1) % n).unwrap_or(0);
+    (0..n).map(|k| (start + k) % n).find(|i| items[*i].enabled)
+}
+
+fn prev_enabled(items: &[MenuItem], current: Option<usize>) -> Option<usize> {
+    let n = items.len();
+    if n == 0 {
+        return None;
+    }
+    let start = current.map(|i| (i + n - 1) % n).unwrap_or(n - 1);
+    (0..n).map(|k| (start + n - k) % n).find(|i| items[*i].enabled)
 }
 
 fn snapshot_layout(layout: &layout::Layout, indices: &HashMap<PaneId, usize>) -> SavedLayout {
@@ -1852,6 +2161,34 @@ mod tests {
 
     fn ids() -> HashMap<PaneId, usize> {
         HashMap::from([(10, 0), (20, 1), (30, 2)])
+    }
+
+    fn items(enabled: &[bool]) -> Vec<MenuItem> {
+        enabled
+            .iter()
+            .enumerate()
+            .map(|(i, e)| MenuItem { action: MenuAction::Copy, label: "x", shortcut: "", enabled: *e })
+            .collect()
+    }
+
+    #[test]
+    fn menu_navigation_skips_disabled_items_and_wraps() {
+        let it = items(&[true, false, true, true]);
+        assert_eq!(next_enabled(&it, None), Some(0));
+        assert_eq!(next_enabled(&it, Some(0)), Some(2));
+        assert_eq!(next_enabled(&it, Some(3)), Some(0));
+        assert_eq!(prev_enabled(&it, None), Some(3));
+        assert_eq!(prev_enabled(&it, Some(2)), Some(0));
+        assert_eq!(prev_enabled(&it, Some(0)), Some(3));
+        // All disabled / empty lists have no selection.
+        assert_eq!(next_enabled(&items(&[false, false]), None), None);
+        assert_eq!(prev_enabled(&items(&[false, false]), Some(0)), None);
+        assert_eq!(next_enabled(&[], None), None);
+        assert_eq!(prev_enabled(&[], Some(0)), None);
+        // Single enabled item stays put.
+        let one = items(&[false, true, false]);
+        assert_eq!(next_enabled(&one, Some(1)), Some(1));
+        assert_eq!(prev_enabled(&one, Some(1)), Some(1));
     }
 
     #[test]

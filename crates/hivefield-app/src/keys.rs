@@ -30,6 +30,7 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
                     'f' => Some(Command::Find),
                     'g' => Some(Command::Git),
                     'p' => Some(Command::Palette),
+                    ',' | '<' => Some(Command::Settings),
                     'k' => Some(Command::NextTheme),
                     'q' => Some(Command::Quit),
                     '+' | '=' => Some(Command::ZoomIn),
@@ -133,6 +134,9 @@ mod tests {
         assert_eq!(shortcut(&ch("E"), ctrl_shift()), Some(Command::SplitDown));
         assert_eq!(shortcut(&ch("w"), ctrl_shift()), Some(Command::ClosePane));
         assert_eq!(shortcut(&ch("P"), ctrl_shift()), Some(Command::Palette));
+        assert_eq!(shortcut(&ch(","), ctrl_shift()), Some(Command::Settings));
+        // Ctrl+Shift+, produces '<' on a US layout.
+        assert_eq!(shortcut(&ch("<"), ctrl_shift()), Some(Command::Settings));
         assert_eq!(shortcut(&ch("f"), ctrl_shift()), Some(Command::Find));
         assert_eq!(shortcut(&ch("G"), ctrl_shift()), Some(Command::Git));
         assert_eq!(shortcut(&ch("C"), ctrl_shift()), Some(Command::Copy));

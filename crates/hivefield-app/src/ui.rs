@@ -139,6 +139,88 @@ pub fn search_bar(window_w: f32, top: f32) -> Box2 {
     Box2::new(window_w - w - 12.0, top + 8.0, w, 30.0)
 }
 
+/// Context-menu geometry constants (scaled by the UI scale).
+pub const MENU_WIDTH: f32 = 230.0;
+pub const MENU_ITEM_H: f32 = 28.0;
+pub const MENU_PAD: f32 = 6.0;
+
+/// Context menu panel anchored at the pointer, clamped inside the window so
+/// it never opens off-screen.
+pub fn context_menu_panel(anchor_x: f32, anchor_y: f32, item_count: usize, window_w: f32, window_h: f32, scale: f32) -> Box2 {
+    let w = (MENU_WIDTH * scale).min(window_w);
+    let h = ((item_count as f32 * MENU_ITEM_H + 2.0 * MENU_PAD) * scale).min(window_h);
+    let margin = 4.0 * scale;
+    let mut x = anchor_x;
+    let mut y = anchor_y;
+    if x + w + margin > window_w {
+        x = (window_w - w - margin).max(margin);
+    }
+    if y + h + margin > window_h {
+        y = (window_h - h - margin).max(margin);
+    }
+    Box2::new(x.max(margin), y.max(margin), w, h)
+}
+
+/// Item row index under the pointer, if any.
+pub fn context_menu_item_at(panel: Box2, x: f32, y: f32, item_count: usize, scale: f32) -> Option<usize> {
+    if !panel.contains(x, y) {
+        return None;
+    }
+    let pad = MENU_PAD * scale;
+    let row_h = MENU_ITEM_H * scale;
+    if x < panel.x + pad || x > panel.x + panel.w - pad {
+        return None;
+    }
+    let rel = y - (panel.y + pad);
+    if rel < 0.0 {
+        return None;
+    }
+    let idx = (rel / row_h).floor() as usize;
+    (idx < item_count).then_some(idx)
+}
+
+/// Maps a pointer y on a pane's scrollbar to a scrollback offset (0 = live
+/// bottom, `scrollback` = top). Mirrors the thumb geometry drawn by
+/// `hivefield-render`: thumb height scales with rows/total with a 20 px
+/// minimum, and the pointer targets the thumb centre.
+pub fn scroll_offset_at(y: f32, top: f32, height: f32, rows: usize, scrollback: usize) -> usize {
+    if scrollback == 0 || rows == 0 || height <= 0.0 {
+        return 0;
+    }
+    let total = (rows + scrollback) as f32;
+    let thumb_h = (height * rows as f32 / total).max(20.0).min(height);
+    let travel = (height - thumb_h).max(0.0);
+    let frac = if travel > 0.0 { ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0) } else { 1.0 };
+    ((scrollback as f32) * (1.0 - frac)).round().clamp(0.0, scrollback as f32) as usize
+}
+
+/// Geometry of the settings overlay (theme list, font-size buttons, close).
+pub struct SettingsLayout {
+    pub panel: Box2,
+    pub theme_rows: Vec<Box2>,
+    pub font_minus: Box2,
+    pub font_plus: Box2,
+    pub close: Box2,
+}
+
+pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: f32) -> SettingsLayout {
+    let w = (460.0 * scale).min(window_w - 16.0 * scale);
+    let rows_h = theme_count as f32 * 28.0 * scale;
+    let h = 112.0 * scale + rows_h + 84.0 * scale;
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let mut theme_rows = Vec::with_capacity(theme_count);
+    for i in 0..theme_count {
+        theme_rows.push(Box2::new(x + 16.0 * scale, y + (60.0 + i as f32 * 28.0) * scale, w - 32.0 * scale, 26.0 * scale));
+    }
+    let font_y = y + 60.0 * scale + rows_h + 18.0 * scale;
+    let font_minus = Box2::new(x + w - 96.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
+    let font_plus = Box2::new(x + w - 46.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
+    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    SettingsLayout { panel, theme_rows, font_minus, font_plus, close }
+}
+
 /// Keep the selected palette item inside a window of `visible` rows.
 pub fn palette_scroll(selected: usize, count: usize, visible: usize, current_scroll: usize) -> usize {
     if count <= visible {
@@ -252,6 +334,79 @@ mod tests {
         assert_eq!(reveal_line_offset(100, 100), 0);
         assert_eq!(reveal_line_offset(130, 100), 0);
         assert_eq!(reveal_line_offset(5, 0), 0);
+    }
+
+    #[test]
+    fn context_menu_clamps_to_the_window_and_hits_items() {
+        // Opening near the bottom-right flips the panel fully inside.
+        let p = context_menu_panel(1050.0, 690.0, 4, 1100.0, 700.0, 1.0);
+        assert_eq!(p.w, MENU_WIDTH);
+        assert_eq!(p.h, 4.0 * MENU_ITEM_H + 2.0 * MENU_PAD);
+        assert!(p.x + p.w <= 1100.0 - 4.0);
+        assert!(p.y + p.h <= 700.0 - 4.0);
+        // Opening at the top-left keeps the anchor.
+        let p = context_menu_panel(50.0, 60.0, 3, 1100.0, 700.0, 1.0);
+        assert_eq!((p.x, p.y), (50.0, 60.0));
+        // Row hit testing: padding is dead space, rows map in order.
+        assert_eq!(context_menu_item_at(p, 100.0, p.y + 2.0, 3, 1.0), None);
+        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 1.0, 3, 1.0), Some(0));
+        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 2.0 + 5.0, 3, 1.0), Some(2));
+        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 3.0 + 5.0, 3, 1.0), None);
+        assert_eq!(context_menu_item_at(p, 10.0, p.y + 10.0, 3, 1.0), None);
+        // Scaled menus keep proportional rows.
+        let p2 = context_menu_panel(100.0, 100.0, 2, 2000.0, 1400.0, 2.0);
+        assert_eq!(p2.w, MENU_WIDTH * 2.0);
+        assert_eq!(context_menu_item_at(p2, 150.0, p2.y + 12.0 + 28.0 * 2.0 + 10.0, 2, 2.0), Some(1));
+    }
+
+    #[test]
+    fn scrollbar_pointer_maps_to_scrollback_offset() {
+        // 100px tall track, 10 visible rows, 100 scrollback lines.
+        assert_eq!(scroll_offset_at(0.0, 0.0, 100.0, 10, 0), 0);
+        // At the very top the thumb centre is below the pointer -> clamp to top.
+        assert_eq!(scroll_offset_at(0.0, 0.0, 100.0, 10, 100), 100);
+        assert_eq!(scroll_offset_at(100.0, 0.0, 100.0, 10, 100), 0);
+        // Monotonic: dragging down decreases the offset toward live.
+        let mut prev = 101;
+        for y in [0.0, 20.0, 40.0, 60.0, 80.0, 100.0] {
+            let off = scroll_offset_at(y, 0.0, 100.0, 10, 100);
+            assert!(off <= prev, "offset grew while dragging down at y={y}");
+            prev = off;
+        }
+        // Offset respects the track's vertical origin: the midpoint of the
+        // track is halfway through the scrollback, the bottom is live.
+        assert_eq!(scroll_offset_at(250.0, 200.0, 100.0, 10, 100), 50);
+        assert_eq!(scroll_offset_at(400.0, 200.0, 100.0, 10, 100), 0);
+        assert_eq!(scroll_offset_at(200.0, 200.0, 100.0, 10, 100), 100);
+        // Degenerate geometry never panics.
+        assert_eq!(scroll_offset_at(10.0, 0.0, 0.0, 10, 100), 0);
+        assert_eq!(scroll_offset_at(10.0, 0.0, 10.0, 0, 100), 0);
+        assert_eq!(scroll_offset_at(10.0, 0.0, 15.0, 5, 10), 0, "track shorter than minimum thumb");
+    }
+
+    #[test]
+    fn settings_layout_places_rows_buttons_and_close_inside_panel() {
+        let l = settings_layout(1100.0, 700.0, 4, 1.0);
+        assert_eq!(l.panel.w, 460.0);
+        assert_eq!(l.theme_rows.len(), 4);
+        for (i, row) in l.theme_rows.iter().enumerate() {
+            assert!(row.x > l.panel.x && row.x + row.w < l.panel.x + l.panel.w);
+            assert!(row.y >= l.panel.y);
+            if i > 0 {
+                assert!(row.y > l.theme_rows[i - 1].y);
+            }
+        }
+        assert!(l.font_minus.x < l.font_plus.x);
+        assert!(l_font_inside(&l));
+        assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w && l.close.y >= l.panel.y);
+        // Small windows keep the panel on-screen.
+        let small = settings_layout(300.0, 200.0, 4, 1.0);
+        assert!(small.panel.w <= 300.0 && small.panel.x >= 0.0 && small.panel.y >= 0.0);
+    }
+
+    fn l_font_inside(l: &SettingsLayout) -> bool {
+        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y + b.h <= l.panel.y + l.panel.h;
+        inside(l.font_minus) && inside(l.font_plus)
     }
 
     #[test]

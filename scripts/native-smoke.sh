@@ -104,6 +104,14 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+g; sleep 0.8
     snap git.png
     xdotool key Escape; sleep 0.2
+    xdotool mousemove 300 300 click 3; sleep 0.5
+    snap menu.png
+    xdotool key Escape; sleep 0.2
+    xdotool key ctrl+shift+comma; sleep 0.5
+    # Click the third theme row (Nord) in the settings panel.
+    xdotool mousemove 550 325 click 1; sleep 0.4
+    snap settings.png
+    xdotool key Escape; sleep 0.2
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -143,9 +151,17 @@ if cmp -s "$out/theme.png" "$out/git.png"; then
     echo "native-smoke: FAIL — git changes panel did not change the screen" >&2
     exit 1
 fi
+if cmp -s "$out/git.png" "$out/menu.png"; then
+    echo "native-smoke: FAIL — context menu did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/menu.png" "$out/settings.png"; then
+    echo "native-smoke: FAIL — settings overlay did not change the screen" >&2
+    exit 1
+fi
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
 grep -q "restored workspace: 2 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
 grep -q "Split" "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: saved workspace has no split" >&2; exit 1; }
-grep -q '"theme": "Hive Light"' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: theme choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
+grep -q '"theme": "Nord"' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: theme choice from the settings panel was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 
 echo "native-smoke: OK (screenshots in $out)"

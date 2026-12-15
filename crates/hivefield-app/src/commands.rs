@@ -13,6 +13,7 @@ pub enum Command {
     Find,
     Git,
     Palette,
+    Settings,
     NextTheme,
     ZoomIn,
     ZoomOut,
@@ -36,6 +37,7 @@ impl Command {
         Command::Find,
         Command::Git,
         Command::Palette,
+        Command::Settings,
         Command::NextTheme,
         Command::ZoomIn,
         Command::ZoomOut,
@@ -59,6 +61,7 @@ impl Command {
             Command::Find => "Find in terminal",
             Command::Git => "Git changes",
             Command::Palette => "Command palette",
+            Command::Settings => "Settings",
             Command::NextTheme => "Next theme",
             Command::ZoomIn => "Zoom in",
             Command::ZoomOut => "Zoom out",
@@ -83,6 +86,7 @@ impl Command {
             Command::Find => "Ctrl+Shift+F",
             Command::Git => "Ctrl+Shift+G",
             Command::Palette => "Ctrl+Shift+P",
+            Command::Settings => "Ctrl+Shift+,",
             Command::NextTheme => "Ctrl+Shift+K",
             Command::ZoomIn => "Ctrl+Shift+=",
             Command::ZoomOut => "Ctrl+Shift+-",
@@ -128,7 +132,7 @@ mod tests {
             assert!(!c.shortcut().is_empty());
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 19);
+        assert_eq!(Command::ALL.len(), 20);
     }
 
     #[test]
@@ -143,6 +147,7 @@ mod tests {
         assert_eq!(palette_items("split right"), vec![Command::SplitRight]);
         assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
         assert_eq!(palette_items("git"), vec![Command::Git]);
+        assert_eq!(palette_items("settings"), vec![Command::Settings]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());
