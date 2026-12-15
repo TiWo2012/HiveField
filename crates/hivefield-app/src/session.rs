@@ -12,12 +12,20 @@ use crate::gitinfo::GitSummary;
 use crate::layout::PaneId;
 
 /// Events delivered from PTY reader threads to the UI loop.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum UserEvent {
     Output { pane: PaneId, data: Vec<u8> },
     Exit { pane: PaneId, code: Option<i32> },
     /// Result of a background `git status` query for a pane's directory.
     Git { pane: PaneId, dir: std::path::PathBuf, summary: Option<GitSummary> },
+    /// A control-API request forwarded from an HTTP connection thread; the UI
+    /// thread answers on `reply`.
+    ApiRequest {
+        #[allow(dead_code)]
+        id: u64,
+        request: crate::control_api::ApiRequest,
+        reply: Sender<crate::control_api::ApiResponse>,
+    },
 }
 
 /// Where PTY threads deliver events (the winit proxy in the app, a channel in

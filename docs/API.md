@@ -272,3 +272,26 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
   The token requirement blocks cross-site requests even before that.
 - Treat `POST /v1/sessions/:id/input` as typing into the user's shell. Prefer
   creating a fresh pane for destructive work and close it when done.
+
+## Native app control API (`hivefield`)
+
+The native Vulkan app (`crates/hivefield-app`) has its own smaller loopback
+API on an **ephemeral port**, separate from the Tauri app's fixed-port `/v1`
+API above. See [NATIVE_VULKAN.md](NATIVE_VULKAN.md#control-api) for details.
+
+```sh
+hivefield --api-info            # {"url":"http://127.0.0.1:<port>","token":"<hex>","pid":<pid>} or {}
+URL=$(hivefield --api-info | jq -r .url)
+TOKEN=$(hivefield --api-info | jq -r .token)
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/status" | jq
+```
+
+- Discovery: `<config>/dev.hivefield.terminal/native-api.json` (mode `0600`,
+  random per-launch token, removed on graceful exit).
+- Auth: `Authorization: Bearer <token>` on every `/api/*` route; `Host` must be
+  loopback. `GET /` serves the embedded native dashboard (public), which can
+  also be opened as `http://127.0.0.1:<port>/?token=<token>`.
+- Routes: `GET /api/status`, `GET /api/panes`, `GET /api/tabs`,
+  `POST /api/tabs`, `POST /api/panes/split`, `POST /api/panes/close`,
+  `POST /api/input`, `GET /api/settings`, `PATCH /api/settings`.
+  Unknown route → 404 JSON, bad JSON / missing fields → 400, bad token → 401.

@@ -33,6 +33,7 @@ cargo run -p hivefield-app -- --software-vulkan
 saw. Other options: `--cwd <DIR>`, `--shell <PROGRAM>`, `--theme <NAME>`,
 `--font <FAMILY>`, `--font-size <PX>`, `--no-restore`, `--validation` (Khronos
 validation layers when installed; also `HF_VK_VALIDATION=1` in debug builds),
+`--api-info` (print the running app's control API `{ url, token, pid }` JSON),
 `--version`, `--help`.
 
 Theme, zoom and font choice persist in
@@ -40,6 +41,49 @@ Theme, zoom and font choice persist in
 layout and each pane's working directory are saved per launch directory
 (`native-workspace-<hash>.json`) whenever the layout changes and on exit, and
 restored on the next launch from that directory (disable with `--no-restore`).
+
+## Control API
+
+The native app starts a loopback-only HTTP/1.1 server on `127.0.0.1` with an
+ephemeral port as part of app init and stops it on graceful exit. On startup it
+writes `<config dir>/dev.hivefield.terminal/native-api.json`:
+
+```json
+{ "url": "http://127.0.0.1:<port>", "token": "<64 hex chars>", "pid": 1234 }
+```
+
+The token is random per launch (from `/dev/urandom`). `hivefield --api-info`
+prints this file's JSON (or `{}` with a note on stderr when the app is not
+running). The file is removed on graceful exit.
+
+Every `/api/*` request needs `Authorization: Bearer <token>` (wrong or missing
+token → `401`, non-loopback `Host` → `403`). `/` and `/web/app.css`,
+`/web/app.js` are public and serve the embedded web dashboard; opening
+`http://127.0.0.1:<port>/?token=<token>` connects it automatically, or paste
+the token printed by `--api-info` into the page. The dashboard shows status,
+panes and tabs, lets you send input / quick keys, open tabs, split and close
+panes, and edit theme/zoom/font size.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/status` | `{ version, backend, device, software, theme, zoom, font_size, active_workspace, tabs, panes, broadcast, launch_dir }` (`tabs`/`panes` are counts) |
+| GET | `/api/panes` | `[{ id, title, tab, cwd, cols, rows, active, exited, activity, state }]` |
+| GET | `/api/tabs` | `[{ index, title, active, panes }]` |
+| POST | `/api/tabs` | Open a new tab |
+| POST | `/api/panes/split` | `{ "axis": "horizontal" \| "vertical" }` — split the active pane |
+| POST | `/api/panes/close` | `{ "pane"?: id }` — close that pane (or the active pane) |
+| POST | `/api/input` | `{ "pane"?: id, "data": "..." }` — write text to that pane's PTY, or the active pane / every live pane under broadcast |
+| GET | `/api/settings` | `{ theme, zoom, font_size, font_family }` |
+| PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` — applied live and persisted |
+
+Errors are JSON `{ "ok": false, "error": "..." }`: unknown route → `404`,
+wrong method → `405`, malformed JSON / missing or invalid fields → `400`.
+Requests are parsed on connection threads and bridged to the UI thread through
+the winit event-loop proxy (`UserEvent::ApiRequest { id, request, reply }`);
+the app builds snapshots or mutates state in `user_event` and sends the
+response back over the reply channel. `--api-info` and the server live in
+`crates/hivefield-app/src/control_api.rs`; the dashboard assets are embedded
+from `crates/hivefield-app/web/`.
 
 ## Architecture
 
@@ -135,7 +179,7 @@ Test coverage today (≈210 tests):
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-app` | control-API HTTP request parsing, loopback Host guard, bearer auth, routing/status codes, snapshot JSON builders, real localhost HTTP round-trip against a recording handler, API-info file write/remove and token generation; split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -171,6 +215,8 @@ Test coverage today (≈210 tests):
 | Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works (no worktree isolation yet) |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
+| Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`), bearer-token auth, `native-api.json` + `--api-info` | works |
+| Embedded web dashboard at `/`: token gate / `?token=`, status, panes, tabs, input + quick keys, new tab, splits, close pane, live theme/zoom/font settings | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
 | OSC title/clipboard/prompt marks/cwd events, Kitty graphics display | core + rendering work; cwd/prompt marks not yet used by UI chrome |
