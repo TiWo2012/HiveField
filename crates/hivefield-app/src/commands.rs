@@ -29,6 +29,7 @@ pub enum Command {
     Sidebar,
     SpecialKeys,
     Diagnostics,
+    PersistentSessions,
     Workspace(u8),
     Help,
     Quit,
@@ -63,6 +64,7 @@ impl Command {
         Command::Sidebar,
         Command::SpecialKeys,
         Command::Diagnostics,
+        Command::PersistentSessions,
         Command::Workspace(1),
         Command::Workspace(2),
         Command::Workspace(3),
@@ -106,6 +108,7 @@ impl Command {
             Command::Sidebar => "Toggle sidebar",
             Command::SpecialKeys => "Toggle special-keys bar",
             Command::Diagnostics => "Copy diagnostics",
+            Command::PersistentSessions => "Toggle persistent tmux sessions",
             Command::Workspace(n) => match n {
                 1 => "Workspace 1",
                 2 => "Workspace 2",
@@ -151,7 +154,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics => "",
+            Command::Diagnostics | Command::PersistentSessions => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -200,12 +203,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if *c != Command::Diagnostics {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 39);
+        assert_eq!(Command::ALL.len(), 40);
     }
 
     #[test]

@@ -22,12 +22,14 @@ use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 use crate::agents::{self, Agent};
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
+use crate::envs::{self, EnvProfile};
 use crate::files::{self, FileEntry};
 use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::snippets::{self, Snippet};
+use crate::tmux;
 use crate::todo;
 use crate::ui::{self, Box2, TabHit};
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
@@ -56,6 +58,23 @@ struct PaneState {
     has_activity: bool,
     /// Absolute buffer lines where OSC 133 prompt marks (`133;A`) arrived.
     prompt_marks: Vec<usize>,
+    /// tmux session backing this pane (persistent sessions); killed on close.
+    tmux_session: Option<String>,
+    /// Docker container backing this pane (execution environments).
+    container: Option<String>,
+}
+
+/// Kill a pane's PTY and its external backing resources (tmux session,
+/// container). Used on pane-removal paths; quitting the app keeps tmux
+/// sessions alive so they can be re-attached next launch.
+fn terminate_pane(p: &mut PaneState) {
+    p.session.kill();
+    if let Some(name) = p.tmux_session.take() {
+        tmux::kill_session(&name);
+    }
+    if let Some(name) = p.container.take() {
+        envs::cleanup_container(&name);
+    }
 }
 
 struct SearchUi {
@@ -72,6 +91,7 @@ enum PaletteEntry {
     Command { cmd: Command, label: &'static str, shortcut: &'static str },
     Snippet { index: usize, label: String },
     Agent { index: usize, axis: Option<Axis>, label: String },
+    Env { index: usize, axis: Option<Axis>, label: String },
 }
 
 impl PaletteEntry {
@@ -80,6 +100,7 @@ impl PaletteEntry {
             PaletteEntry::Command { label, .. } => label,
             PaletteEntry::Snippet { label, .. } => label,
             PaletteEntry::Agent { label, .. } => label,
+            PaletteEntry::Env { label, .. } => label,
         }
     }
     fn shortcut(&self) -> &str {
@@ -87,6 +108,7 @@ impl PaletteEntry {
             PaletteEntry::Command { shortcut, .. } => shortcut,
             PaletteEntry::Snippet { .. } => "",
             PaletteEntry::Agent { .. } => "",
+            PaletteEntry::Env { .. } => "",
         }
     }
 }
@@ -215,6 +237,10 @@ pub struct App {
     last_tab_click: Option<(Instant, usize)>,
     snippets: Vec<Snippet>,
     agents: Vec<Agent>,
+    envs: Vec<EnvProfile>,
+    persistent: bool,
+    tmux_available: Option<bool>,
+    tmux_warned: bool,
     sidebar_open: bool,
     sidebar_scroll: usize,
     font_families: Vec<String>,
@@ -248,6 +274,8 @@ impl App {
         let zoom = persisted.zoom;
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
+        let envs = config_dir.as_deref().map(envs::load_profiles).unwrap_or_default();
+        let persistent = config_dir.as_deref().map(tmux::load_settings).unwrap_or_default().persistent;
         Self {
             options,
             proxy,
@@ -311,6 +339,10 @@ impl App {
             last_tab_click: None,
             snippets,
             agents,
+            envs,
+            persistent,
+            tmux_available: None,
+            tmux_warned: false,
             sidebar_open: false,
             sidebar_scroll: 0,
             font_families: Vec::new(),
@@ -432,6 +464,19 @@ impl App {
         args: Vec<String>,
         title: String,
     ) -> Result<PaneId, String> {
+        self.spawn_pane_ex(cols, rows, cwd_override, program, args, title, None)
+    }
+
+    fn spawn_pane_ex(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        cwd_override: Option<PathBuf>,
+        program: Option<String>,
+        args: Vec<String>,
+        title: String,
+        env_profile: Option<&EnvProfile>,
+    ) -> Result<PaneId, String> {
         let id = self.next_pane;
         let cwd = cwd_override.or_else(|| Some(self.launch_dir.clone())).or_else(|| std::env::current_dir().ok());
         let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd.clone());
@@ -446,6 +491,36 @@ impl App {
                 }
             }
         }
+        let mut container: Option<String> = None;
+        let mut launch_program = opts.program.clone();
+        let mut launch_args = opts.args.clone();
+        if let Some(profile) = env_profile {
+            let cmd = envs::build_command(profile, cwd.as_deref(), id as u64)?;
+            for (k, v) in &cmd.env {
+                opts.env.push((k.clone(), v.clone()));
+            }
+            container = cmd.container;
+            launch_program = cmd.program;
+            launch_args = cmd.args;
+        }
+        let mut tmux_session: Option<String> = None;
+        if self.persistent {
+            let available = *self.tmux_available.get_or_insert_with(tmux::available);
+            if available {
+                let base_cwd = cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+                let name = tmux::session_name(&base_cwd, self.active_workspace, id as usize);
+                let (program, args) = tmux::new_session_command(&name, cwd.as_deref(), Some((&launch_program, &launch_args)));
+                launch_program = program;
+                launch_args = args;
+                tmux_session = Some(name);
+            } else if !self.tmux_warned {
+                self.tmux_warned = true;
+                log::warn!("persistent sessions requested but tmux is not installed; using plain PTYs");
+                self.toast = Some(("Persistent tmux sessions unavailable: tmux not found".to_string(), Instant::now()));
+            }
+        }
+        opts.program = launch_program;
+        opts.args = launch_args;
         let session = spawn_session(id, &opts, self.proxy.clone())?;
         let mut term = Term::new(cols, rows);
         term.set_scrollback_limit(hivefield_term::SCROLLBACK_LIMIT);
@@ -466,9 +541,21 @@ impl App {
                 had_output: false,
                 has_activity: false,
                 prompt_marks: Vec::new(),
+                tmux_session,
+                container,
             },
         );
         Ok(id)
+    }
+
+    fn set_persistent(&mut self, on: bool) {
+        self.persistent = on;
+        self.tmux_warned = false;
+        if let Some(dir) = self.config_dir.as_ref() {
+            if let Err(e) = tmux::save_settings(dir, &tmux::SessionSettings { persistent: on }) {
+                log::warn!("could not save session settings: {e}");
+            }
+        }
     }
 
     fn new_tab(&mut self) {
@@ -501,7 +588,7 @@ impl App {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if !tab.split_active(id, axis) {
                         if let Some(mut p) = self.panes.remove(&id) {
-                            p.session.kill();
+                            terminate_pane(&mut p);
                         }
                     }
                 }
@@ -518,7 +605,7 @@ impl App {
         let id = tab.active;
         let tab_stays = tab.remove_pane(id);
         if let Some(mut p) = self.panes.remove(&id) {
-            p.session.kill();
+            terminate_pane(&mut p);
         }
         if !tab_stays {
             self.tabs.remove(self.active_tab);
@@ -540,7 +627,7 @@ impl App {
         let tab = self.tabs.remove(index);
         for id in tab.layout.panes() {
             if let Some(mut p) = self.panes.remove(&id) {
-                p.session.kill();
+                terminate_pane(&mut p);
             }
         }
         if self.tabs.is_empty() {
@@ -559,10 +646,25 @@ impl App {
 
     fn restart_pane(&mut self, pane: PaneId) {
         let Some((cols, rows)) = self.panes.get(&pane).map(|p| (p.cols, p.rows)) else { return };
-        let cwd = self.options.cwd.clone().or_else(|| std::env::current_dir().ok());
-        let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd);
+        let cwd = self.panes
+            .get(&pane)
+            .and_then(|p| p.cwd.clone())
+            .or_else(|| self.options.cwd.clone())
+            .or_else(|| std::env::current_dir().ok());
+        let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd.clone());
         if let Some(shell) = &self.options.shell {
             opts.program = shell.clone();
+        }
+        let mut tmux_session = self.panes.get(&pane).and_then(|p| p.tmux_session.clone());
+        if self.persistent && self.tmux_available.unwrap_or_else(tmux::available) {
+            let base_cwd = cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+            let name = tmux_session
+                .clone()
+                .unwrap_or_else(|| tmux::session_name(&base_cwd, self.active_workspace, pane as usize));
+            let (program, args) = tmux::new_session_command(&name, cwd.as_deref(), Some((&opts.program, &opts.args)));
+            opts.program = program;
+            opts.args = args;
+            tmux_session = Some(name);
         }
         match spawn_session(pane, &opts, self.proxy.clone()) {
             Ok(session) => {
@@ -576,6 +678,8 @@ impl App {
                     p.had_output = false;
                     p.has_activity = false;
                     p.prompt_marks.clear();
+                    p.tmux_session = tmux_session;
+                    p.container = None;
                 }
                 self.needs_redraw = true;
             }
@@ -678,7 +782,7 @@ impl App {
             let Some(live) = live else {
                 for id in ids {
                     if let Some(mut p) = self.panes.remove(&id) {
-                        p.session.kill();
+                        terminate_pane(&mut p);
                     }
                 }
                 continue;
@@ -1250,7 +1354,7 @@ impl App {
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                             if !tab.split_active(id, axis) {
                                 if let Some(mut p) = self.panes.remove(&id) {
-                                    p.session.kill();
+                                    terminate_pane(&mut p);
                                 }
                             }
                         }
@@ -1260,6 +1364,61 @@ impl App {
                     Err(e) => {
                         log::warn!("could not start {}: {e}", agent.id);
                         self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
+                    }
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    fn launch_env(&mut self, index: usize, axis: Option<Axis>) {
+        let Some(profile) = self.envs.get(index).cloned() else { return };
+        let cwd = self
+            .active_pane_id()
+            .and_then(|p| self.pane_cwd(p))
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| self.launch_dir.clone());
+        let title = profile.name.clone();
+        match axis {
+            None => {
+                let (cols, rows) = self.default_grid();
+                match self.spawn_pane_ex(cols, rows, Some(cwd), None, Vec::new(), title, Some(&profile)) {
+                    Ok(id) => {
+                        self.tabs.push(Tab::new(id));
+                        self.active_tab = self.tabs.len() - 1;
+                        self.focus_changed();
+                        self.save_workspace();
+                    }
+                    Err(e) => {
+                        log::warn!("could not start environment {}: {e}", profile.name);
+                        self.toast = Some((format!("Could not start environment {}: {e}", profile.name), Instant::now()));
+                    }
+                }
+            }
+            Some(axis) => {
+                let Some(tab) = self.tabs.get(self.active_tab) else { return };
+                let area = self.content_rect();
+                let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
+                let new_rect = match axis {
+                    Axis::Horizontal => layout::Rect::new(rect.x + rect.w * 0.5, rect.y, rect.w * 0.5, rect.h),
+                    Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
+                };
+                let (cols, rows) = self.grid_for_rect(new_rect);
+                match self.spawn_pane_ex(cols, rows, Some(cwd), None, Vec::new(), title, Some(&profile)) {
+                    Ok(id) => {
+                        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                            if !tab.split_active(id, axis) {
+                                if let Some(mut p) = self.panes.remove(&id) {
+                                    terminate_pane(&mut p);
+                                }
+                            }
+                        }
+                        self.focus_changed();
+                        self.save_workspace();
+                    }
+                    Err(e) => {
+                        log::warn!("could not start environment {}: {e}", profile.name);
+                        self.toast = Some((format!("Could not start environment {}: {e}", profile.name), Instant::now()));
                     }
                 }
             }
@@ -1533,7 +1692,7 @@ impl App {
             self.help_open = false;
             self.settings_open = false;
             self.menu = None;
-            let items = palette_entries("", &self.snippets, &self.agents);
+            let items = palette_entries_with_envs("", &self.snippets, &self.agents, &self.envs);
             self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items });
         }
         self.needs_redraw = true;
@@ -1544,7 +1703,7 @@ impl App {
             Some(p) => p.query.clone(),
             None => return,
         };
-        let items = palette_entries(&query, &self.snippets, &self.agents);
+        let items = palette_entries_with_envs(&query, &self.snippets, &self.agents, &self.envs);
         if let Some(p) = self.palette.as_mut() {
             p.items = items;
             p.selected = 0;
@@ -1604,6 +1763,7 @@ impl App {
                     Some(PaletteEntry::Command { cmd, .. }) => self.run_command(cmd, event_loop),
                     Some(PaletteEntry::Snippet { index, .. }) => self.insert_snippet(index),
                     Some(PaletteEntry::Agent { index, axis, .. }) => self.launch_agent(index, axis),
+                    Some(PaletteEntry::Env { index, axis, .. }) => self.launch_env(index, axis),
                     None => {}
                 }
             }
@@ -1755,6 +1915,15 @@ impl App {
             Command::SpecialKeys => {
                 self.special_keys_open = !self.special_keys_open;
                 self.needs_redraw = true;
+            }
+            Command::PersistentSessions => {
+                let on = !self.persistent;
+                self.set_persistent(on);
+                let state = if on { "on" } else { "off" };
+                self.toast = Some((
+                    format!("Persistent tmux sessions {state} (takes effect for new panes)"),
+                    Instant::now(),
+                ));
             }
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
@@ -3182,7 +3351,17 @@ fn build_diagnostics(backend: &[(String, String)], extra: &[(&str, String)]) -> 
 
 /// Command palette entries for a query: matching commands first, then
 /// matching snippets (`snippet <name>` terms).
+#[allow(dead_code)]
 fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent]) -> Vec<PaletteEntry> {
+    palette_entries_with_envs(query, snippets, agents, &[])
+}
+
+fn palette_entries_with_envs(
+    query: &str,
+    snippets: &[Snippet],
+    agents: &[Agent],
+    envs: &[EnvProfile],
+) -> Vec<PaletteEntry> {
     let mut out: Vec<PaletteEntry> = commands::palette_items(query)
         .into_iter()
         .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: cmd.shortcut() })
@@ -3200,6 +3379,21 @@ fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent]) -> Vec<P
             let (new_tab, split_right) = agents::palette_labels(agent);
             out.push(PaletteEntry::Agent { index, axis: None, label: new_tab });
             out.push(PaletteEntry::Agent { index, axis: Some(Axis::Horizontal), label: split_right });
+        }
+    }
+    for (index, profile) in envs.iter().enumerate() {
+        let hay = format!("env {} {}", profile.name, profile.kind).to_lowercase();
+        if terms.iter().all(|t| hay.contains(t)) {
+            out.push(PaletteEntry::Env {
+                index,
+                axis: None,
+                label: format!("Env: {} (new tab)", profile.name),
+            });
+            out.push(PaletteEntry::Env {
+                index,
+                axis: Some(Axis::Horizontal),
+                label: format!("Env: {} (split right)", profile.name),
+            });
         }
     }
     out
@@ -3529,6 +3723,29 @@ mod tests {
         let all_agents = palette_entries("agent", &[], &agents);
         assert_eq!(all_agents.len(), agents.len() * 2);
         assert!(palette_entries("agent no-such", &[], &agents).is_empty());
+    }
+
+    #[test]
+    fn palette_entries_include_env_profiles_for_new_tab_and_split() {
+        let envs = vec![
+            EnvProfile { name: "dev container".into(), kind: "docker".into(), ..Default::default() },
+            EnvProfile { name: "prod".into(), kind: "ssh".into(), host: "example.com".into(), ..Default::default() },
+        ];
+        let dev = palette_entries_with_envs("env dev", &[], &[], &envs);
+        assert_eq!(dev.len(), 2);
+        assert_eq!(dev[0].label(), "Env: dev container (new tab)");
+        assert_eq!(dev[0].shortcut(), "");
+        assert!(matches!(dev[0], PaletteEntry::Env { index: 0, axis: None, .. }));
+        assert_eq!(dev[1].label(), "Env: dev container (split right)");
+        assert!(matches!(dev[1], PaletteEntry::Env { index: 0, axis: Some(Axis::Horizontal), .. }));
+        let prod = palette_entries_with_envs("env prod", &[], &[], &envs);
+        assert_eq!(prod.len(), 2);
+        assert!(prod.iter().all(|e| e.label().starts_with("Env: prod")));
+        let all = palette_entries_with_envs("env", &[], &[], &envs);
+        assert_eq!(all.len(), 4);
+        assert!(palette_entries_with_envs("env", &[], &[], &[]).is_empty());
+        // The persistent-sessions toggle is discoverable in the palette.
+        assert!(palette_entries("persistent", &[], &[]).iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::PersistentSessions, .. })));
     }
 
     #[test]

@@ -169,6 +169,8 @@ Test coverage today (≈210 tests):
 | Prompt snippets: `snippets.json` in the config dir (`[{"name","text"}]`), offered in the palette as `Snippet: <name>` (filter `snippet <words>`); inserting writes the text to the active pane or all panes while broadcasting | works |
 | OSC 133 prompt marks: collected per pane (`133;A`), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
 | Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works (no worktree isolation yet) |
+| Persistent tmux sessions: `native-sessions.json` `{"persistent": true}` runs shell/agent/env panes through `tmux new-session -A -s hivefield-<dir>-<hash>` (deterministic name from cwd/workspace/pane), re-attaches on restore, kills the session on pane close, palette "Toggle persistent tmux sessions" flips + persists the flag; falls back to plain PTYs with a toast when tmux is missing | works |
+| Execution environments: `native-environments.json` Docker/SSH profiles (image, dockerArgs, root, privileged, hostNetwork, x11, mountCwd; host, user, port, identityFile, remoteDir, sshArgs), palette `env <name>` → "Env: <name> (new tab)/(split right)" launches the default shell through the builder, titled with the profile; Docker force-removes its container on pane close | works (config-file profiles only; no profile editor UI) |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
@@ -187,8 +189,11 @@ In rough priority order:
 2. **Wire the existing backend into the native app** — `src-tauri/src` holds
    the git worktrees/status/graph, workspace persistence, agent profiles,
    environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
-   updater, notifications, plugins. Today the native app only uses its own PTY
-   code in `crates/hivefield-app/src/session.rs`.
+   updater, notifications, plugins. The native app now has its own PTY code
+   (`session.rs`), tmux-backed persistent sessions (`tmux.rs`) and
+   Docker/SSH environment builders (`envs.rs`), configured via
+   `native-sessions.json` / `native-environments.json`; remaining backend
+   pieces are the HTTP API, updater, notifications and plugin host.
 3. **Chrome parity** — worktree isolation for agent sessions, agent
    awareness/output classification, full settings pages, block actions
    (rerun/copy block), transparency. (Git changes, file explorer, todo.txt and
