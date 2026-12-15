@@ -29,6 +29,8 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
                     'v' => Some(Command::Paste),
                     'f' => Some(Command::Find),
                     'g' => Some(Command::Git),
+                    'o' => Some(Command::Files),
+                    'b' => Some(Command::Broadcast),
                     'p' => Some(Command::Palette),
                     ',' | '<' => Some(Command::Settings),
                     'k' => Some(Command::NextTheme),
@@ -139,6 +141,8 @@ mod tests {
         assert_eq!(shortcut(&ch("<"), ctrl_shift()), Some(Command::Settings));
         assert_eq!(shortcut(&ch("f"), ctrl_shift()), Some(Command::Find));
         assert_eq!(shortcut(&ch("G"), ctrl_shift()), Some(Command::Git));
+        assert_eq!(shortcut(&ch("O"), ctrl_shift()), Some(Command::Files));
+        assert_eq!(shortcut(&ch("b"), ctrl_shift()), Some(Command::Broadcast));
         assert_eq!(shortcut(&ch("C"), ctrl_shift()), Some(Command::Copy));
         assert_eq!(shortcut(&ch("v"), ctrl_shift()), Some(Command::Paste));
         assert_eq!(shortcut(&ch("K"), ctrl_shift()), Some(Command::NextTheme));

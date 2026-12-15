@@ -21,6 +21,7 @@ use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
+use crate::files::{self, FileEntry};
 use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
@@ -150,6 +151,14 @@ pub struct App {
     last_git_tick: Instant,
     menu: Option<ContextMenu>,
     settings_open: bool,
+    broadcast: bool,
+    files_open: bool,
+    files_dir: Option<PathBuf>,
+    files_entries: Vec<FileEntry>,
+    files_selected: usize,
+    files_scroll: usize,
+    files_error: Option<String>,
+    last_autoscroll: Instant,
 }
 
 impl App {
@@ -216,6 +225,14 @@ impl App {
             last_git_tick: Instant::now(),
             menu: None,
             settings_open: false,
+            broadcast: false,
+            files_open: false,
+            files_dir: None,
+            files_entries: Vec::new(),
+            files_selected: 0,
+            files_scroll: 0,
+            files_error: None,
+            last_autoscroll: Instant::now(),
         }
     }
 
@@ -741,17 +758,177 @@ impl App {
     }
 
     fn paste_clipboard(&mut self) {
-        let Some(id) = self.active_pane_id() else { return };
         let Some(text) = self.clipboard().and_then(|cb| cb.get_text().ok()) else { return };
-        if let Some(pane) = self.panes.get_mut(&id) {
-            if pane.exited.is_some() {
-                return;
+        let mut wrote = false;
+        for id in self.input_targets() {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                if pane.exited.is_some() {
+                    continue;
+                }
+                let bytes = encode_paste(&text, pane.term.modes().bracketed_paste);
+                pane.session.write(&bytes);
+                pane.scroll_offset = 0;
+                wrote = true;
             }
-            let bytes = encode_paste(&text, pane.term.modes().bracketed_paste);
-            pane.session.write(&bytes);
-            pane.scroll_offset = 0;
+        }
+        if wrote {
             self.needs_redraw = true;
         }
+    }
+
+    /// Panes that receive keyboard input: the active one, or every live pane
+    /// when broadcast is on.
+    fn input_targets(&self) -> Vec<PaneId> {
+        if !self.broadcast {
+            return self.active_pane_id().into_iter().collect();
+        }
+        let mut ids: Vec<PaneId> = self.tabs.iter().flat_map(|t| t.layout.panes()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    // ---- file explorer ----
+
+    fn refresh_files(&mut self) {
+        let Some(dir) = self.files_dir.clone() else {
+            self.files_entries.clear();
+            return;
+        };
+        match files::list_dir(&dir) {
+            Ok(entries) => {
+                self.files_entries = entries;
+                self.files_error = None;
+                self.files_selected = self.files_selected.min(self.files_entries.len().saturating_sub(1));
+            }
+            Err(e) => {
+                self.files_entries.clear();
+                self.files_error = Some(e.to_string());
+            }
+        }
+    }
+
+    fn open_files(&mut self) {
+        let dir = self
+            .active_pane_id()
+            .and_then(|p| self.pane_cwd(p))
+            .filter(|d| d.is_dir())
+            .or_else(|| Some(self.launch_dir.clone()));
+        self.files_dir = dir;
+        self.files_selected = 0;
+        self.files_scroll = 0;
+        self.refresh_files();
+        self.needs_redraw = true;
+    }
+
+    fn files_enter(&mut self, dir: PathBuf, select: Option<String>) {
+        self.files_dir = Some(dir);
+        self.files_selected = 0;
+        self.files_scroll = 0;
+        self.refresh_files();
+        if let Some(name) = select {
+            self.files_selected = self.files_entries.iter().position(|e| e.name == name).unwrap_or(0);
+        }
+        self.needs_redraw = true;
+    }
+
+    fn files_insert_path(&mut self, path: &std::path::Path) {
+        let text = files::shell_quote(&path.to_string_lossy());
+        let Some(id) = self.active_pane_id() else { return };
+        if let Some(pane) = self.panes.get_mut(&id) {
+            if pane.exited.is_none() {
+                pane.session.write(text.as_bytes());
+                pane.scroll_offset = 0;
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    fn files_activate(&mut self, index: usize) {
+        let Some(entry) = self.files_entries.get(index).cloned() else { return };
+        if entry.is_dir {
+            self.files_enter(entry.path, None);
+        } else {
+            self.files_insert_path(&entry.path);
+            self.files_open = false;
+            self.needs_redraw = true;
+        }
+    }
+
+    fn files_move(&mut self, delta: i32) {
+        let len = self.files_entries.len();
+        if len == 0 {
+            return;
+        }
+        self.files_selected = commands::move_selection(self.files_selected, len, delta);
+        self.needs_redraw = true;
+    }
+
+    fn files_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if !self.files_open {
+            return false;
+        }
+        if keys::shortcut(key, mods).is_some() {
+            return false;
+        }
+        match key {
+            WKey::Named(NamedKey::Escape) => {
+                self.files_open = false;
+            }
+            WKey::Named(NamedKey::ArrowUp) | WKey::Named(NamedKey::ArrowLeft) => self.files_move(-1),
+            WKey::Named(NamedKey::ArrowDown) | WKey::Named(NamedKey::ArrowRight) => self.files_move(1),
+            WKey::Named(NamedKey::Enter) => self.files_activate(self.files_selected),
+            WKey::Named(NamedKey::Backspace) => {
+                let current = self.files_entries.get(self.files_selected).map(|e| e.name.clone());
+                if let Some(parent) = self.files_dir.as_deref().and_then(files::parent_dir) {
+                    let select = self.files_dir.as_ref().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).or(current);
+                    self.files_enter(parent, select);
+                }
+            }
+            _ => {}
+        }
+        self.needs_redraw = true;
+        true
+    }
+
+    /// Continue a selection drag that left the pane vertically, scrolling the
+    /// viewport one line per tick and extending the selection to the edge.
+    fn autoscroll_selection(&mut self) {
+        let Some(Drag::Selection(pane)) = self.drag.clone() else { return };
+        let dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
+        if !dragging {
+            return;
+        }
+        let Some(rect) = self.pane_rects.get(&pane).copied() else { return };
+        let (px, py) = self.pointer;
+        let above = py < rect.y;
+        let below = py > rect.y + rect.h;
+        if !above && !below {
+            return;
+        }
+        let now = Instant::now();
+        if now.duration_since(self.last_autoscroll) < Duration::from_millis(45) {
+            return;
+        }
+        self.last_autoscroll = now;
+        let m = self.metrics();
+        let cols = ((rect.w / m.width).floor() as usize).max(1);
+        let col = (((px - rect.x) / m.width).floor() as isize).clamp(0, cols as isize - 1) as usize;
+        let Some(p) = self.panes.get_mut(&pane) else { return };
+        let sb = p.term.scrollback_len();
+        let old = p.scroll_offset.min(sb);
+        let new_off = if above { (old + 1).min(sb) } else { old.saturating_sub(1) };
+        if new_off == old {
+            return;
+        }
+        p.scroll_offset = new_off;
+        let rows = ((rect.h / m.height).floor() as usize).max(1).min(p.term.rows());
+        let row = if above { 0 } else { rows - 1 };
+        let abs_line = sb - new_off + row;
+        if let Some(sel) = p.selection.as_mut() {
+            sel.extend_to(abs_line, col.min(p.term.cols().saturating_sub(1)));
+        }
+        self.needs_redraw = true;
     }
 
     // ---- search ----
@@ -972,6 +1149,17 @@ impl App {
             Command::Copy => self.copy_selection(),
             Command::Paste => self.paste_clipboard(),
             Command::Find => self.open_search(),
+            Command::Files => {
+                self.files_open = !self.files_open;
+                if self.files_open {
+                    self.settings_open = false;
+                    self.menu = None;
+                    self.open_files();
+                }
+            }
+            Command::Broadcast => {
+                self.broadcast = !self.broadcast;
+            }
             Command::Git => {
                 self.git_panel_open = !self.git_panel_open;
                 if self.git_panel_open {
@@ -1156,6 +1344,9 @@ impl App {
                 return;
             }
         }
+        if self.files_open && self.files_key(&key, mods) {
+            return;
+        }
         if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
             self.git_panel_open = false;
             self.needs_redraw = true;
@@ -1191,12 +1382,20 @@ impl App {
             return;
         }
         let Some((k, m)) = keys::to_terminal_key(&key, mods) else { return };
-        if let Some(pane) = self.panes.get_mut(&pane_id) {
+        let mut wrote = false;
+        for id in self.input_targets() {
+            let Some(pane) = self.panes.get_mut(&id) else { continue };
+            if pane.exited.is_some() {
+                continue;
+            }
             if let Some(bytes) = encode_key(k, m, pane.term.modes()) {
                 pane.session.write(&bytes);
                 pane.scroll_offset = 0;
-                self.needs_redraw = true;
+                wrote = true;
             }
+        }
+        if wrote {
+            self.needs_redraw = true;
         }
     }
 
@@ -1204,13 +1403,21 @@ impl App {
         if self.palette.is_some() || self.search.is_some() {
             return;
         }
-        let Some(pane_id) = self.active_pane_id() else { return };
-        if let Some(pane) = self.panes.get_mut(&pane_id) {
-            if pane.exited.is_some() || text.is_empty() {
-                return;
+        if text.is_empty() {
+            return;
+        }
+        let mut wrote = false;
+        for id in self.input_targets() {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                if pane.exited.is_some() {
+                    continue;
+                }
+                pane.session.write(text.as_bytes());
+                pane.scroll_offset = 0;
+                wrote = true;
             }
-            pane.session.write(text.as_bytes());
-            pane.scroll_offset = 0;
+        }
+        if wrote {
             self.needs_redraw = true;
         }
     }
@@ -1282,6 +1489,24 @@ impl App {
                         return;
                     }
                     return;
+                }
+                if self.files_open && left {
+                    let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale);
+                    if panel.contains(x, y) {
+                        let row_h = 22.0 * self.scale;
+                        let list_y = panel.y + 44.0 * self.scale;
+                        let list_h = (panel.h - 52.0 * self.scale).max(0.0);
+                        if let Some(idx) = ui::list_row_at(list_y, list_h, y, self.files_scroll, row_h) {
+                            if idx < self.files_entries.len() {
+                                self.files_selected = idx;
+                                self.files_activate(idx);
+                            }
+                        }
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    self.files_open = false;
+                    self.needs_redraw = true;
                 }
                 if left && self.palette.is_none() && self.help_open {
                     self.help_open = false;
@@ -1614,6 +1839,46 @@ impl App {
             renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.chrome_bg);
         }
 
+        // ---- file explorer ----
+        if self.files_open {
+            let panel = ui::files_panel_box(self.width as f32, self.height as f32, scale);
+            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
+            let dir_text = self
+                .files_dir
+                .as_deref()
+                .map(|d| files::display_path(d, dirs::home_dir().as_deref()))
+                .unwrap_or_default();
+            let title = truncate_ui(&mut renderer, &dir_text, UI_PX * scale, 700, panel.w - 24.0 * scale);
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, UI_PX * scale, 700, theme.chrome_fg);
+            renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 34.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
+            let row_h = 22.0 * scale;
+            let list_y = panel.y + 44.0 * scale;
+            let list_h = (panel.h - 52.0 * scale).max(0.0);
+            let visible = ((list_h / row_h).floor() as usize).max(1);
+            self.files_scroll = ui::palette_scroll(self.files_selected, self.files_entries.len(), visible, self.files_scroll);
+            if let Some(err) = &self.files_error {
+                let msg = format!("Cannot read directory: {err}");
+                let msg = truncate_ui(&mut renderer, &msg, UI_PX * scale, 400, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, list_y, &msg, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
+            } else if self.files_entries.is_empty() {
+                renderer.draw_text(panel.x + 12.0 * scale, list_y, "(empty directory)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            }
+            for (i, entry) in self.files_entries.iter().enumerate().skip(self.files_scroll).take(visible) {
+                let ry = list_y + (i - self.files_scroll) as f32 * row_h;
+                let selected = i == self.files_selected;
+                if selected {
+                    renderer.fill_rect(DrawRect::new(panel.x + 6.0 * scale, ry, panel.w - 12.0 * scale, row_h - 2.0 * scale), theme.accent.with_alpha(0.22));
+                }
+                let label = if entry.is_dir { format!("{}/", entry.name) } else { entry.name.clone() };
+                let fg = if entry.is_dir { theme.accent } else { theme.chrome_fg.scale_rgb(0.9) };
+                let label = truncate_ui(&mut renderer, &label, UI_PX * scale, if entry.is_dir { 700 } else { 400 }, panel.w - 32.0 * scale);
+                renderer.draw_text(panel.x + 14.0 * scale, ry + 4.0 * scale, &label, UI_PX * scale, if entry.is_dir { 700 } else { 400 }, fg);
+            }
+            let hint = "Enter open · Backspace up · Esc close";
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 20.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+        }
+
         // ---- tab bar ----
         let bar = self.tab_bar_box();
         renderer.fill_rect(DrawRect::new(bar.x, bar.y, bar.w, bar.h), theme.chrome_bg);
@@ -1664,9 +1929,12 @@ impl App {
         if info.software {
             left.push_str(" · SOFTWARE");
         }
+        if self.broadcast {
+            left.push_str(" · BROADCAST");
+        }
         let spx = 12.0 * scale;
         let sy = status.y + (status.h - spx * 1.25) / 2.0;
-        renderer.draw_text(10.0 * scale, sy, &left, spx, 500, if info.software { theme.accent } else { theme.chrome_fg.scale_rgb(0.85) });
+        renderer.draw_text(10.0 * scale, sy, &left, spx, 500, if info.software || self.broadcast { theme.accent } else { theme.chrome_fg.scale_rgb(0.85) });
         let right = match active_pane.and_then(|id| self.panes.get(&id).map(|p| (id, p))) {
             Some((_, p)) => {
                 let c = p.term.cursor();
@@ -2121,6 +2389,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         self.tick_git(self.git_panel_open);
+        self.autoscroll_selection();
         let now = Instant::now();
         if now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;
@@ -2133,7 +2402,11 @@ impl ApplicationHandler<UserEvent> for App {
                 w.request_redraw();
             }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.last_blink + BLINK));
+        let mut deadline = self.last_blink + BLINK;
+        if matches!(self.drag, Some(Drag::Selection(_))) {
+            deadline = deadline.min(Instant::now() + Duration::from_millis(30));
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -2167,7 +2440,7 @@ mod tests {
         enabled
             .iter()
             .enumerate()
-            .map(|(i, e)| MenuItem { action: MenuAction::Copy, label: "x", shortcut: "", enabled: *e })
+            .map(|(_i, e)| MenuItem { action: MenuAction::Copy, label: "x", shortcut: "", enabled: *e })
             .collect()
     }
 

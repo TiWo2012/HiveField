@@ -112,6 +112,13 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool mousemove 550 325 click 1; sleep 0.4
     snap settings.png
     xdotool key Escape; sleep 0.2
+    xdotool key ctrl+shift+o; sleep 0.6
+    snap files.png
+    xdotool key Escape; sleep 0.2
+    xdotool key ctrl+shift+b; sleep 0.3
+    xdotool type --delay 30 "echo broadcast-ok"; xdotool key Return; sleep 0.4
+    snap broadcast.png
+    xdotool key ctrl+shift+b; sleep 0.2
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -157,6 +164,14 @@ if cmp -s "$out/git.png" "$out/menu.png"; then
 fi
 if cmp -s "$out/menu.png" "$out/settings.png"; then
     echo "native-smoke: FAIL — settings overlay did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/settings.png" "$out/files.png"; then
+    echo "native-smoke: FAIL — file explorer did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/files.png" "$out/broadcast.png"; then
+    echo "native-smoke: FAIL — broadcast input mode did not change the screen" >&2
     exit 1
 fi
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }

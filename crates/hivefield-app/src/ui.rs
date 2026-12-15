@@ -221,6 +221,23 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     SettingsLayout { panel, theme_rows, font_minus, font_plus, close }
 }
 
+/// Left-hand file explorer panel (between the tab and status bars).
+pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32) -> Box2 {
+    let top = TOP_BAR * scale;
+    let bottom = STATUS_BAR * scale;
+    let w = (window_w * 0.34).clamp(220.0 * scale, 360.0 * scale).min(window_w);
+    Box2::new(6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
+}
+
+/// Row index under `y` within a list starting at `list_y` with `row_h` rows,
+/// offset by `scroll`.
+pub fn list_row_at(list_y: f32, list_h: f32, y: f32, scroll: usize, row_h: f32) -> Option<usize> {
+    if y < list_y || y >= list_y + list_h || row_h <= 0.0 {
+        return None;
+    }
+    Some(scroll + ((y - list_y) / row_h).floor() as usize)
+}
+
 /// Keep the selected palette item inside a window of `visible` rows.
 pub fn palette_scroll(selected: usize, count: usize, visible: usize, current_scroll: usize) -> usize {
     if count <= visible {
@@ -407,6 +424,23 @@ mod tests {
     fn l_font_inside(l: &SettingsLayout) -> bool {
         let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y + b.h <= l.panel.y + l.panel.h;
         inside(l.font_minus) && inside(l.font_plus)
+    }
+
+    #[test]
+    fn files_panel_sits_on_the_left_and_list_rows_map_to_entries() {
+        let p = files_panel_box(1100.0, 700.0, 1.0);
+        assert_eq!(p.x, 6.0);
+        assert_eq!(p.w, 360.0);
+        assert_eq!(p.y, 40.0);
+        assert_eq!(p.y + p.h, 700.0 - 22.0 - 6.0);
+        let p = files_panel_box(500.0, 300.0, 1.0);
+        assert_eq!(p.w, 220.0);
+        assert_eq!(list_row_at(100.0, 200.0, 100.0, 0, 22.0), Some(0));
+        assert_eq!(list_row_at(100.0, 200.0, 121.0, 0, 22.0), Some(0));
+        assert_eq!(list_row_at(100.0, 200.0, 122.0, 3, 22.0), Some(4));
+        assert_eq!(list_row_at(100.0, 200.0, 99.0, 0, 22.0), None);
+        assert_eq!(list_row_at(100.0, 200.0, 300.0, 0, 22.0), None);
+        assert_eq!(list_row_at(100.0, 200.0, 150.0, 0, 0.0), None);
     }
 
     #[test]

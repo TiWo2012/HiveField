@@ -3,6 +3,7 @@
 mod app;
 mod commands;
 mod config;
+mod files;
 mod gitinfo;
 mod keys;
 mod layout;

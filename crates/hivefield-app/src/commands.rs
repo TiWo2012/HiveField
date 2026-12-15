@@ -11,7 +11,9 @@ pub enum Command {
     Copy,
     Paste,
     Find,
+    Files,
     Git,
+    Broadcast,
     Palette,
     Settings,
     NextTheme,
@@ -35,7 +37,9 @@ impl Command {
         Command::Copy,
         Command::Paste,
         Command::Find,
+        Command::Files,
         Command::Git,
+        Command::Broadcast,
         Command::Palette,
         Command::Settings,
         Command::NextTheme,
@@ -59,7 +63,9 @@ impl Command {
             Command::Copy => "Copy selection",
             Command::Paste => "Paste",
             Command::Find => "Find in terminal",
+            Command::Files => "File explorer",
             Command::Git => "Git changes",
+            Command::Broadcast => "Toggle broadcast input",
             Command::Palette => "Command palette",
             Command::Settings => "Settings",
             Command::NextTheme => "Next theme",
@@ -84,7 +90,9 @@ impl Command {
             Command::Copy => "Ctrl+Shift+C",
             Command::Paste => "Ctrl+Shift+V",
             Command::Find => "Ctrl+Shift+F",
+            Command::Files => "Ctrl+Shift+O",
             Command::Git => "Ctrl+Shift+G",
+            Command::Broadcast => "Ctrl+Shift+B",
             Command::Palette => "Ctrl+Shift+P",
             Command::Settings => "Ctrl+Shift+,",
             Command::NextTheme => "Ctrl+Shift+K",
@@ -132,7 +140,7 @@ mod tests {
             assert!(!c.shortcut().is_empty());
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 20);
+        assert_eq!(Command::ALL.len(), 22);
     }
 
     #[test]
@@ -148,6 +156,8 @@ mod tests {
         assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
         assert_eq!(palette_items("git"), vec![Command::Git]);
         assert_eq!(palette_items("settings"), vec![Command::Settings]);
+        assert_eq!(palette_items("file"), vec![Command::Files]);
+        assert_eq!(palette_items("broadcast"), vec![Command::Broadcast]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());
