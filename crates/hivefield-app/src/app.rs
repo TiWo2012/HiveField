@@ -50,6 +50,8 @@ struct PaneState {
     cols: usize,
     rows: usize,
     had_output: bool,
+    /// Output arrived while this pane's tab was in the background.
+    has_activity: bool,
 }
 
 struct SearchUi {
@@ -160,6 +162,10 @@ pub struct App {
     files_scroll: usize,
     files_error: Option<String>,
     last_autoscroll: Instant,
+    special_keys_open: bool,
+    toast: Option<(String, Instant)>,
+    backend_diag: Vec<(String, String)>,
+    copy_on_select: bool,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -242,6 +248,10 @@ impl App {
             files_scroll: 0,
             files_error: None,
             last_autoscroll: Instant::now(),
+            special_keys_open: false,
+            toast: None,
+            backend_diag: Vec::new(),
+            copy_on_select: true,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -255,9 +265,17 @@ impl App {
 
     // ---- geometry ----
 
+    fn extra_bottom(&self) -> f32 {
+        if self.special_keys_open {
+            ui::SPECIAL_BAR * self.scale
+        } else {
+            0.0
+        }
+    }
+
     fn content_rect(&self) -> layout::Rect {
         let top = ui::TOP_BAR * self.scale;
-        let bottom = ui::STATUS_BAR * self.scale;
+        let bottom = (ui::STATUS_BAR + if self.special_keys_open { ui::SPECIAL_BAR } else { 0.0 }) * self.scale;
         layout::Rect::new(0.0, top, self.width as f32, (self.height as f32 - top - bottom).max(0.0))
     }
 
@@ -356,6 +374,7 @@ impl App {
                 cols,
                 rows,
                 had_output: false,
+                has_activity: false,
             },
         );
         Ok(id)
@@ -464,6 +483,7 @@ impl App {
                     p.selection = None;
                     p.title.clear();
                     p.had_output = false;
+                    p.has_activity = false;
                 }
                 self.needs_redraw = true;
             }
@@ -825,6 +845,57 @@ impl App {
         true
     }
 
+    // ---- special keys / diagnostics / drops ----
+
+    fn send_special_key(&mut self, key: SpecialKey) {
+        let mut wrote = false;
+        for id in self.input_targets() {
+            let Some(pane) = self.panes.get_mut(&id) else { continue };
+            if pane.exited.is_some() {
+                continue;
+            }
+            let bytes = special_key_bytes(key, pane.term.modes());
+            if !bytes.is_empty() {
+                pane.session.write(&bytes);
+                pane.scroll_offset = 0;
+                wrote = true;
+            }
+        }
+        if wrote {
+            self.needs_redraw = true;
+        }
+    }
+
+    fn diagnostics_text(&self) -> String {
+        let mut extra: Vec<(&str, String)> = vec![
+            ("app", format!("hivefield {} (native renderer)", env!("CARGO_PKG_VERSION"))),
+            ("renderer", "custom 2D renderer, Vulkan-only backend".to_string()),
+            ("launch_dir", self.launch_dir.display().to_string()),
+            ("shell", self.options.shell.clone().unwrap_or_else(|| "$SHELL".to_string())),
+            ("theme", self.theme.name.clone()),
+            ("zoom", format!("{:.0}%", self.zoom * 100.0)),
+            ("font", format!("{} {:.0}px", self.font_family_label(), self.font_size)),
+            ("tabs", self.tabs.len().to_string()),
+            ("panes", self.panes.len().to_string()),
+            ("broadcast", self.broadcast.to_string()),
+            ("term", std::env::var("TERM").unwrap_or_else(|_| "unset".into())),
+        ];
+        extra.sort_by(|a, b| a.0.cmp(b.0));
+        build_diagnostics(&self.backend_diag, &extra)
+    }
+
+    fn on_dropped_file(&mut self, path: &std::path::Path) {
+        let text = files::shell_quote(&path.to_string_lossy());
+        let Some(id) = self.active_pane_id() else { return };
+        if let Some(pane) = self.panes.get_mut(&id) {
+            if pane.exited.is_none() {
+                pane.session.write(text.as_bytes());
+                pane.scroll_offset = 0;
+                self.needs_redraw = true;
+            }
+        }
+    }
+
     fn focus_changed(&mut self) {
         self.search = None;
         self.drag = None;
@@ -834,6 +905,13 @@ impl App {
     fn select_tab(&mut self, index: usize) {
         if index < self.tabs.len() && index != self.active_tab {
             self.active_tab = index;
+            if let Some(tab) = self.tabs.get(index) {
+                for id in tab.layout.panes() {
+                    if let Some(p) = self.panes.get_mut(&id) {
+                        p.has_activity = false;
+                    }
+                }
+            }
             self.focus_changed();
         }
     }
@@ -861,9 +939,17 @@ impl App {
 
     fn copy_selection(&mut self) {
         let Some(id) = self.active_pane_id() else { return };
-        let Some(pane) = self.panes.get(&id) else { return };
-        let Some(sel) = pane.selection else { return };
-        let text = sel.text(&pane.term);
+        self.copy_pane_selection(id);
+    }
+
+    fn copy_pane_selection(&mut self, pane: PaneId) {
+        let text = match self.panes.get(&pane) {
+            Some(p) => match p.selection {
+                Some(sel) => sel.text(&p.term),
+                None => return,
+            },
+            None => return,
+        };
         if text.is_empty() {
             return;
         }
@@ -1345,6 +1431,22 @@ impl App {
                     }
                 }
             }
+            Command::SpecialKeys => {
+                self.special_keys_open = !self.special_keys_open;
+                self.needs_redraw = true;
+            }
+            Command::Diagnostics => {
+                let blob = self.diagnostics_text();
+                if let Some(cb) = self.clipboard() {
+                    match cb.set_text(blob) {
+                        Ok(()) => self.toast = Some(("Diagnostics copied to clipboard".to_string(), Instant::now())),
+                        Err(e) => self.toast = Some((format!("Could not copy diagnostics: {e}"), Instant::now())),
+                    }
+                } else {
+                    self.toast = Some(("Clipboard unavailable".to_string(), Instant::now()));
+                }
+                self.needs_redraw = true;
+            }
             Command::Help => {
                 self.help_open = !self.help_open;
                 self.needs_redraw = true;
@@ -1360,9 +1462,13 @@ impl App {
     // ---- PTY events ----
 
     fn on_pty_output(&mut self, pane: PaneId, data: &[u8]) {
+        let visible_tab = self.tabs.get(self.active_tab).map(|t| t.layout.contains(pane)).unwrap_or(false);
         let Some(p) = self.panes.get_mut(&pane) else { return };
         p.term.feed(data);
         p.had_output = true;
+        if !visible_tab {
+            p.has_activity = true;
+        }
         let mut bell = false;
         let responses = p.term.take_responses();
         if !responses.is_empty() {
@@ -1631,7 +1737,7 @@ impl App {
                     return;
                 }
                 if self.todo_open && left {
-                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale);
+                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
                     if panel.contains(x, y) {
                         let row_h = 24.0 * self.scale;
                         let list_y = panel.y + 44.0 * self.scale;
@@ -1650,7 +1756,7 @@ impl App {
                     return;
                 }
                 if self.files_open && left {
-                    let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale);
+                    let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
                     if panel.contains(x, y) {
                         let row_h = 22.0 * self.scale;
                         let list_y = panel.y + 44.0 * self.scale;
@@ -1704,11 +1810,23 @@ impl App {
                     }
                     return;
                 }
+                let bars_extra = self.extra_bottom();
+                let special_area = ui::Box2::new(0.0, self.height as f32 - (ui::STATUS_BAR * self.scale + bars_extra), self.width as f32, bars_extra);
+                if self.special_keys_open && left && special_area.h > 0.0 && special_area.contains(x, y) {
+                    let tw: Vec<f32> = SPECIAL_KEYS.iter().map(|(label, _)| self.measure_ui(label, 12.0 * self.scale, 500)).collect();
+                    let rects = ui::special_keys_layout(special_area, &tw, self.scale);
+                    if let Some(idx) = ui::special_key_at(special_area, &rects, x, y) {
+                        if let Some((_, key)) = SPECIAL_KEYS.get(idx) {
+                            self.send_special_key(*key);
+                        }
+                    }
+                    return;
+                }
                 if y < self.content_rect().y || y > self.content_rect().y + self.content_rect().h {
                     return;
                 }
                 if self.git_panel_open {
-                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale);
+                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
                     if !panel.contains(x, y) {
                         self.git_panel_open = false;
                     }
@@ -1736,6 +1854,10 @@ impl App {
                     }
                 }
                 let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
+                if mb == MouseButton::Middle && mouse_mode == hivefield_term::MouseMode::None {
+                    self.paste_clipboard();
+                    return;
+                }
                 if !left {
                     if mb == MouseButton::Right && mouse_mode == hivefield_term::MouseMode::None {
                         self.open_context_menu(pane, x, y);
@@ -1812,8 +1934,12 @@ impl App {
                     return;
                 }
                 if let Some(Drag::Selection(pane)) = self.drag.take() {
+                    let was_dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
                     if let Some(p) = self.panes.get_mut(&pane) {
                         p.select_dragging = false;
+                    }
+                    if was_dragging && self.copy_on_select {
+                        self.copy_pane_selection(pane);
                     }
                     let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
                     if mouse_mode != hivefield_term::MouseMode::None {
@@ -2000,7 +2126,7 @@ impl App {
 
         // ---- file explorer ----
         if self.files_open {
-            let panel = ui::files_panel_box(self.width as f32, self.height as f32, scale);
+            let panel = ui::files_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
             renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
             let dir_text = self
@@ -2061,6 +2187,15 @@ impl App {
             let x_label = "×";
             let xw = renderer.text_width(x_label, UI_PX * scale, 500);
             renderer.draw_text(close.x + (close.w - xw) / 2.0, close.y + (close.h - UI_PX * scale * 1.25) / 2.0, x_label, UI_PX * scale, 500, close_fg);
+            let has_activity = !active
+                && self
+                    .tabs
+                    .get(i)
+                    .map(|t| t.layout.panes().iter().any(|id| self.panes.get(id).map(|p| p.has_activity).unwrap_or(false)))
+                    .unwrap_or(false);
+            if has_activity {
+                renderer.draw_text(close.x - 12.0 * scale, ty, "●", UI_PX * scale * 0.8, 700, theme.accent);
+            }
         }
         let plus_fg = theme.chrome_fg.scale_rgb(0.85);
         let plus_label = "+";
@@ -2080,8 +2215,31 @@ impl App {
             renderer.draw_text(bar.w - theme_w - 12.0 * scale, bar.y + (bar.h - UI_PX * scale * 1.25) / 2.0, &theme_label, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
         }
 
+        // ---- special-keys bar ----
+        let status = Box2::new(
+            0.0,
+            self.height as f32 - (ui::STATUS_BAR * scale + self.extra_bottom()),
+            self.width as f32,
+            ui::STATUS_BAR * scale,
+        );
+        if self.special_keys_open {
+            let area = Box2::new(0.0, status.y - ui::SPECIAL_BAR * scale, self.width as f32, ui::SPECIAL_BAR * scale);
+            renderer.fill_rect(DrawRect::new(area.x, area.y, area.w, area.h), theme.chrome_bg);
+            renderer.fill_rect(DrawRect::new(area.x, area.y, area.w, 1.0 * scale), theme.border);
+            let tw: Vec<f32> = SPECIAL_KEYS.iter().map(|(label, _)| renderer.text_width(label, 12.0 * scale, 500)).collect();
+            let rects = ui::special_keys_layout(area, &tw, scale);
+            for (i, (label, _)) in SPECIAL_KEYS.iter().enumerate() {
+                let Some(r) = rects.get(i) else { continue };
+                if r.x + r.w > area.x + area.w {
+                    continue;
+                }
+                renderer.fill_rect(DrawRect::new(r.x, r.y, r.w, r.h), theme.border);
+                let lw = renderer.text_width(label, 12.0 * scale, 500);
+                renderer.draw_text(r.x + (r.w - lw) / 2.0, r.y + (r.h - 12.0 * scale * 1.25) / 2.0, label, 12.0 * scale, 500, theme.chrome_fg);
+            }
+        }
+
         // ---- status bar ----
-        let status = Box2::new(0.0, self.height as f32 - ui::STATUS_BAR * scale, self.width as f32, ui::STATUS_BAR * scale);
         renderer.fill_rect(DrawRect::new(status.x, status.y, status.w, status.h), theme.chrome_bg);
         let info = renderer.rhi().device_info();
         let mut left = format!("VULKAN · {}", info.name);
@@ -2114,10 +2272,15 @@ impl App {
                 used += gw;
             }
         }
-        if let Some(url) = self.hover_link.clone() {
+        let hint: Option<String> = match (&self.toast, &self.hover_link) {
+            (Some((text, at)), _) if at.elapsed() < Duration::from_secs(3) => Some(text.clone()),
+            (_, Some(url)) => Some(format!("Ctrl+click to open {url}")),
+            _ => None,
+        };
+        if let Some(hint) = hint {
             let avail = status.w - right_w - used - 40.0 * scale;
             if avail > 80.0 * scale {
-                let hint = truncate_ui(&mut renderer, &format!("Ctrl+click to open {url}"), spx, 500, avail);
+                let hint = truncate_ui(&mut renderer, &hint, spx, 500, avail);
                 renderer.draw_text(used + 20.0 * scale, sy, &hint, spx, 500, theme.accent);
             }
         }
@@ -2196,7 +2359,7 @@ impl App {
 
         // ---- git changes panel ----
         if self.git_panel_open {
-            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale);
+            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
             renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
             let summary = active_pane.and_then(|id| self.git.get(&id)).and_then(|(_, s)| s.clone());
@@ -2286,7 +2449,7 @@ impl App {
 
         // ---- todo.txt panel ----
         if self.todo_open {
-            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale);
+            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
             renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
             let dir_text = self
@@ -2415,6 +2578,7 @@ impl App {
         let info = renderer.rhi().device_info().clone();
         log::info!("renderer: vulkan device {} (software={})", info.name, info.software);
         self.font_families = renderer.monospace_families();
+        self.backend_diag = renderer.rhi().diagnostics();
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.surface = Some(surface);
@@ -2427,6 +2591,79 @@ impl App {
         self.needs_redraw = true;
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpecialKey {
+    Esc,
+    Tab,
+    CtrlC,
+    CtrlD,
+    CtrlL,
+    CtrlZ,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Text(&'static str),
+}
+
+const SPECIAL_KEYS: &[(&str, SpecialKey)] = &[
+    ("Esc", SpecialKey::Esc),
+    ("Tab", SpecialKey::Tab),
+    ("Ctrl+C", SpecialKey::CtrlC),
+    ("Ctrl+D", SpecialKey::CtrlD),
+    ("Ctrl+L", SpecialKey::CtrlL),
+    ("Ctrl+Z", SpecialKey::CtrlZ),
+    ("↑", SpecialKey::Up),
+    ("↓", SpecialKey::Down),
+    ("←", SpecialKey::Left),
+    ("→", SpecialKey::Right),
+    ("Home", SpecialKey::Home),
+    ("End", SpecialKey::End),
+    ("PgUp", SpecialKey::PageUp),
+    ("PgDn", SpecialKey::PageDown),
+    ("|", SpecialKey::Text("|")),
+    ("~", SpecialKey::Text("~")),
+    ("/", SpecialKey::Text("/")),
+    ("-", SpecialKey::Text("-")),
+];
+
+fn special_key_bytes(key: SpecialKey, modes: &hivefield_term::Modes) -> Vec<u8> {
+    let arrow = |k: Key| encode_key(k, Mods::NONE, modes).unwrap_or_default();
+    match key {
+        SpecialKey::Esc => vec![0x1b],
+        SpecialKey::Tab => vec![b'\t'],
+        SpecialKey::CtrlC => vec![0x03],
+        SpecialKey::CtrlD => vec![0x04],
+        SpecialKey::CtrlL => vec![0x0c],
+        SpecialKey::CtrlZ => vec![0x1a],
+        SpecialKey::Up => arrow(Key::Up),
+        SpecialKey::Down => arrow(Key::Down),
+        SpecialKey::Left => arrow(Key::Left),
+        SpecialKey::Right => arrow(Key::Right),
+        SpecialKey::Home => arrow(Key::Home),
+        SpecialKey::End => arrow(Key::End),
+        SpecialKey::PageUp => arrow(Key::PageUp),
+        SpecialKey::PageDown => arrow(Key::PageDown),
+        SpecialKey::Text(s) => s.as_bytes().to_vec(),
+    }
+}
+
+/// Join key/value diagnostics into a stable `key: value` blob (keys sorted).
+fn build_diagnostics(backend: &[(String, String)], extra: &[(&str, String)]) -> String {
+    let mut rows: Vec<(String, String)> = backend.to_vec();
+    rows.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::new();
+    for (k, v) in rows {
+        out.push_str(&format!("{k}: {v}\n"));
+    }
+    out
 }
 
 fn next_enabled(items: &[MenuItem], current: Option<usize>) -> Option<usize> {
@@ -2571,6 +2808,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => self.on_ime_commit(&text),
+            WindowEvent::DroppedFile(path) => self.on_dropped_file(&path),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x as f32, position.y as f32),
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse_input(state, button, event_loop),
             WindowEvent::MouseWheel { delta, .. } => self.on_mouse_wheel(delta),
@@ -2675,6 +2913,40 @@ mod tests {
         let one = items(&[false, true, false]);
         assert_eq!(next_enabled(&one, Some(1)), Some(1));
         assert_eq!(prev_enabled(&one, Some(1)), Some(1));
+    }
+
+    #[test]
+    fn special_keys_map_to_expected_terminal_bytes() {
+        let mut modes = hivefield_term::Modes::default();
+        assert_eq!(special_key_bytes(SpecialKey::Esc, &modes), vec![0x1b]);
+        assert_eq!(special_key_bytes(SpecialKey::Tab, &modes), vec![b'\t']);
+        assert_eq!(special_key_bytes(SpecialKey::CtrlC, &modes), vec![0x03]);
+        assert_eq!(special_key_bytes(SpecialKey::CtrlD, &modes), vec![0x04]);
+        assert_eq!(special_key_bytes(SpecialKey::CtrlL, &modes), vec![0x0c]);
+        assert_eq!(special_key_bytes(SpecialKey::CtrlZ, &modes), vec![0x1a]);
+        assert_eq!(special_key_bytes(SpecialKey::Up, &modes), b"\x1b[A");
+        assert_eq!(special_key_bytes(SpecialKey::End, &modes), b"\x1b[F");
+        assert_eq!(special_key_bytes(SpecialKey::PageDown, &modes), b"\x1b[6~");
+        assert_eq!(special_key_bytes(SpecialKey::Text("|"), &modes), b"|");
+        // Application cursor mode is honoured for arrows.
+        modes.app_cursor = true;
+        assert_eq!(special_key_bytes(SpecialKey::Up, &modes), b"\x1bOA");
+        assert_eq!(special_key_bytes(SpecialKey::Down, &modes), b"\x1bOB");
+        // Labels and table stay in sync and have no duplicate labels.
+        let mut labels: Vec<&str> = SPECIAL_KEYS.iter().map(|(l, _)| *l).collect();
+        assert!(labels.contains(&"Esc") && labels.contains(&"Ctrl+C") && labels.contains(&"PgDn"));
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), SPECIAL_KEYS.len());
+    }
+
+    #[test]
+    fn diagnostics_blob_is_sorted_key_value_lines() {
+        let backend = vec![("device".to_string(), "GPU".to_string()), ("backend".to_string(), "vulkan".to_string())];
+        let extra: Vec<(&str, String)> = vec![("zoom", "100%".to_string()), ("app", "hivefield".to_string())];
+        let blob = build_diagnostics(&backend, &extra);
+        assert_eq!(blob, "app: hivefield\nbackend: vulkan\ndevice: GPU\nzoom: 100%\n");
+        assert_eq!(build_diagnostics(&[], &[]), "");
     }
 
     #[test]

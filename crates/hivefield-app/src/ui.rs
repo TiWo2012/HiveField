@@ -2,6 +2,7 @@
 
 pub const TOP_BAR: f32 = 34.0;
 pub const STATUS_BAR: f32 = 22.0;
+pub const SPECIAL_BAR: f32 = 30.0;
 pub const TAB_MIN_W: f32 = 110.0;
 pub const TAB_MAX_W: f32 = 220.0;
 pub const TAB_GAP: f32 = 4.0;
@@ -123,10 +124,11 @@ pub fn palette_row_at(list: Box2, y: f32, scroll: usize, item_h: f32) -> Option<
     Some(scroll + ((y - list.y) / item_h).floor() as usize)
 }
 
-/// Right-hand overlay listing git changes (between the tab and status bars).
-pub fn git_panel_box(window_w: f32, window_h: f32, scale: f32) -> Box2 {
+/// Right-hand overlay listing git changes / todo.txt (between the tab and
+/// bottom bars). `extra_bottom` is the special-keys bar height when open.
+pub fn git_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
     let top = TOP_BAR * scale;
-    let bottom = STATUS_BAR * scale;
+    let bottom = STATUS_BAR * scale + extra_bottom;
     let w = (window_w * 0.42).clamp(240.0 * scale, 420.0 * scale).min(window_w);
     let y = top + 6.0 * scale;
     let h = (window_h - top - bottom - 12.0 * scale).max(0.0);
@@ -227,12 +229,42 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     SettingsLayout { panel, theme_rows, font_minus, font_plus, font_family_minus, font_family_plus, close }
 }
 
-/// Left-hand file explorer panel (between the tab and status bars).
-pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32) -> Box2 {
+/// Left-hand file explorer panel (between the tab and bottom bars).
+/// `extra_bottom` is the height of the special-keys bar when it is open.
+pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
     let top = TOP_BAR * scale;
-    let bottom = STATUS_BAR * scale;
+    let bottom = STATUS_BAR * scale + extra_bottom;
     let w = (window_w * 0.34).clamp(220.0 * scale, 360.0 * scale).min(window_w);
     Box2::new(6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
+}
+
+/// Lay out special-key buttons left to right from their measured label
+/// widths. Buttons that don't fit are placed off-panel (and never hit).
+pub fn special_keys_layout(area: Box2, text_widths: &[f32], scale: f32) -> Vec<Box2> {
+    let gap = 4.0 * scale;
+    let padding = 18.0 * scale;
+    let h = (area.h - 6.0 * scale).max(0.0);
+    let y = area.y + 3.0 * scale;
+    let mut x = area.x + 6.0 * scale;
+    let mut out = Vec::with_capacity(text_widths.len());
+    for w in text_widths {
+        let bw = w + padding;
+        if x + bw > area.x + area.w - 4.0 * scale {
+            out.push(Box2::new(area.x + area.w + 100.0, y, bw, h));
+            continue;
+        }
+        out.push(Box2::new(x, y, bw, h));
+        x += bw + gap;
+    }
+    out
+}
+
+/// Index of the special-key button under `(x, y)`.
+pub fn special_key_at(area: Box2, rects: &[Box2], x: f32, y: f32) -> Option<usize> {
+    if !area.contains(x, y) {
+        return None;
+    }
+    rects.iter().position(|r| r.contains(x, y) && r.x >= area.x && r.x + r.w <= area.x + area.w)
 }
 
 /// Row index under `y` within a list starting at `list_y` with `row_h` rows,
@@ -435,14 +467,44 @@ mod tests {
     }
 
     #[test]
+    fn special_keys_layout_places_buttons_left_to_right_and_hits_them() {
+        let area = Box2::new(0.0, 648.0, 600.0, SPECIAL_BAR);
+        let widths = vec![20.0, 24.0, 40.0, 40.0, 20.0, 20.0];
+        let rects = special_keys_layout(area, &widths, 1.0);
+        assert_eq!(rects.len(), widths.len());
+        assert_eq!(rects[0].x, 6.0);
+        assert_eq!(rects[0].w, 38.0);
+        assert_eq!(rects[1].x, 6.0 + 38.0 + 4.0);
+        for r in &rects {
+            assert_eq!(r.y, area.y + 3.0);
+            assert_eq!(r.h, SPECIAL_BAR - 6.0);
+        }
+        // Hit testing the centre of button 2 and the gap between buttons.
+        let b2 = rects[2];
+        assert_eq!(special_key_at(area, &rects, b2.x + 5.0, b2.y + 5.0), Some(2));
+        assert_eq!(special_key_at(area, &rects, rects[0].x + rects[0].w + 1.0, b2.y + 5.0), None);
+        assert_eq!(special_key_at(area, &rects, b2.x + 5.0, area.y - 1.0), None);
+        // Overflowing buttons are pushed outside the area and never hit.
+        let many = vec![80.0; 12];
+        let rects = special_keys_layout(area, &many, 1.0);
+        assert_eq!(rects.len(), 12);
+        let last = rects[11];
+        assert!(last.x > area.x + area.w);
+        assert_eq!(special_key_at(area, &rects, last.x + 5.0, last.y + 5.0), None);
+    }
+
+    #[test]
     fn files_panel_sits_on_the_left_and_list_rows_map_to_entries() {
-        let p = files_panel_box(1100.0, 700.0, 1.0);
+        let p = files_panel_box(1100.0, 700.0, 1.0, 0.0);
         assert_eq!(p.x, 6.0);
         assert_eq!(p.w, 360.0);
         assert_eq!(p.y, 40.0);
         assert_eq!(p.y + p.h, 700.0 - 22.0 - 6.0);
-        let p = files_panel_box(500.0, 300.0, 1.0);
+        let p = files_panel_box(500.0, 300.0, 1.0, 0.0);
         assert_eq!(p.w, 220.0);
+        // With the special-keys bar open the panel ends above both bars.
+        let with_bar = files_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR);
+        assert_eq!(with_bar.y + with_bar.h, 700.0 - 22.0 - SPECIAL_BAR - 6.0);
         assert_eq!(list_row_at(100.0, 200.0, 100.0, 0, 22.0), Some(0));
         assert_eq!(list_row_at(100.0, 200.0, 121.0, 0, 22.0), Some(0));
         assert_eq!(list_row_at(100.0, 200.0, 122.0, 3, 22.0), Some(4));
@@ -453,17 +515,18 @@ mod tests {
 
     #[test]
     fn git_panel_sits_on_the_right_between_the_bars() {
-        let p = git_panel_box(1100.0, 700.0, 1.0);
+        let p = git_panel_box(1100.0, 700.0, 1.0, 0.0);
         assert_eq!(p.w, 420.0);
         assert_eq!(p.x + p.w, 1100.0 - 6.0);
         assert_eq!(p.y, 40.0);
         assert_eq!(p.y + p.h, 700.0 - 22.0 - 6.0);
         // Narrow windows clamp to a usable fraction without leaving the window.
-        let p = git_panel_box(400.0, 300.0, 1.0);
+        let p = git_panel_box(400.0, 300.0, 1.0, 0.0);
         assert_eq!(p.w, 240.0);
+        assert_eq!(git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).y + git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).h, 700.0 - 22.0 - SPECIAL_BAR - 6.0);
         assert!(p.x >= 0.0 && p.x + p.w <= 400.0);
         // HiDPI scaling scales the panel.
-        let p2 = git_panel_box(2200.0, 1400.0, 2.0);
+        let p2 = git_panel_box(2200.0, 1400.0, 2.0, 0.0);
         assert_eq!(p2.w, 840.0);
     }
 

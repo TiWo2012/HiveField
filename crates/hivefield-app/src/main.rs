@@ -171,27 +171,54 @@ fn doctor(options: &Options) -> ExitCode {
     }
 }
 
-struct StderrLogger;
+struct AppLogger {
+    file: Option<std::sync::Mutex<std::fs::File>>,
+    stderr: bool,
+}
 
-impl log::Log for StderrLogger {
+impl log::Log for AppLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::Level::Info
     }
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[{}] {}", record.level(), record.args());
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!("[{}] {}\n", record.level(), record.args());
+        if self.stderr {
+            eprint!("{line}");
+        }
+        if let Some(file) = &self.file {
+            use std::io::Write;
+            if let Ok(mut f) = file.lock() {
+                let _ = f.write_all(line.as_bytes());
+            }
         }
     }
-    fn flush(&self) {}
+    fn flush(&self) {
+        if let Some(file) = &self.file {
+            if let Ok(mut f) = file.lock() {
+                use std::io::Write;
+                let _ = f.flush();
+            }
+        }
+    }
 }
 
-static LOGGER: StderrLogger = StderrLogger;
-
 fn init_logging() {
-    if std::env::var_os("HIVEFIELD_LOG").is_some() || cfg!(debug_assertions) {
-        let _ = log::set_logger(&LOGGER);
-        log::set_max_level(log::LevelFilter::Info);
-    }
+    let stderr = cfg!(debug_assertions) || std::env::var_os("HIVEFIELD_LOG").is_some();
+    // Append to <config>/dev.hivefield.terminal/logs/hivefield.log. Failures
+    // to open the log file are ignored: logging must never block startup.
+    let file = config::config_dir()
+        .and_then(|dir| {
+            let logs = dir.join("logs");
+            std::fs::create_dir_all(&logs).ok()?;
+            std::fs::OpenOptions::new().create(true).append(true).open(logs.join("hivefield.log")).ok()
+        })
+        .map(std::sync::Mutex::new);
+    let logger = Box::leak(Box::new(AppLogger { file, stderr }));
+    let _ = log::set_logger(logger);
+    log::set_max_level(log::LevelFilter::Info);
 }
 
 fn main() -> ExitCode {

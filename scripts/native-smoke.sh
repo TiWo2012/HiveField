@@ -111,8 +111,11 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+comma; sleep 0.5
     # Click the third theme row (Nord), then the font-family next button.
-    xdotool mousemove 550 335 click 1; sleep 0.4
-    xdotool mousemove 749 442 click 1; sleep 0.4
+    # Coordinates assume 10 themes on an 1100x700 window at scale 1:
+    # panel height = 176 + 10*28 = 456, top = 122, rows start at +60,
+    # font-family row = top + 60 + 280 + 18 + 34, buttons near the right edge.
+    xdotool mousemove 550 251 click 1; sleep 0.4
+    xdotool mousemove 749 526 click 1; sleep 0.4
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+o; sleep 0.6
@@ -127,6 +130,13 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key space; sleep 0.5
     snap todo_toggled.png
     xdotool key Escape; sleep 0.2
+    xdotool key ctrl+shift+s; sleep 0.4
+    snap special.png
+    xdotool key ctrl+shift+s; sleep 0.2
+    xdotool key ctrl+shift+p; sleep 0.4
+    xdotool type --delay 25 "diagnostics"; sleep 0.4
+    xdotool key Return; sleep 0.5
+    snap diagnostics.png
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -190,6 +200,16 @@ if cmp -s "$out/todo.png" "$out/todo_toggled.png"; then
     echo "native-smoke: FAIL — toggling a todo item did not change the screen" >&2
     exit 1
 fi
+if cmp -s "$out/todo_toggled.png" "$out/special.png"; then
+    echo "native-smoke: FAIL — special-keys bar did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/special.png" "$out/diagnostics.png"; then
+    echo "native-smoke: FAIL — copy-diagnostics command did not change the screen" >&2
+    exit 1
+fi
+[ -f "$out/config/dev.hivefield.terminal/logs/hivefield.log" ] || { echo "native-smoke: log file was not created" >&2; exit 1; }
+grep -q "Vulkan ready" "$out/config/dev.hivefield.terminal/logs/hivefield.log" || { echo "native-smoke: log file has no startup entries" >&2; cat "$out/config/dev.hivefield.terminal/logs/hivefield.log" >&2; exit 1; }
 grep -q '^x 20' "$out/project/todo.txt" || { echo "native-smoke: todo.txt was not updated" >&2; cat "$out/project/todo.txt" >&2; exit 1; }
 grep -q '"font_family": "' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: font family choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }

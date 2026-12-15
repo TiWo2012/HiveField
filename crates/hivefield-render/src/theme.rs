@@ -214,13 +214,132 @@ impl Theme {
         )
     }
 
+    pub fn dracula() -> Self {
+        Self::build(
+            "Dracula",
+            "#282a36",
+            "#f8f8f2",
+            "#f8f8f2",
+            "#44475acc",
+            [
+                "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
+                "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d0a9f5", "#ff92df", "#a4ffff", "#ffffff",
+            ],
+            "#21222c",
+            "#f8f8f2",
+            "#bd93f9",
+            "#44475a",
+        )
+    }
+
+    pub fn monokai() -> Self {
+        Self::build(
+            "Monokai",
+            "#272822",
+            "#f8f8f2",
+            "#f8f8f0",
+            "#49483ecc",
+            [
+                "#272822", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f8f8f2",
+                "#75715e", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f9f8f5",
+            ],
+            "#1e1f1c",
+            "#f8f8f2",
+            "#a6e22e",
+            "#3e3d32",
+        )
+    }
+
+    pub fn one_dark() -> Self {
+        Self::build(
+            "One Dark",
+            "#282c34",
+            "#abb2bf",
+            "#528bff",
+            "#3e4451cc",
+            [
+                "#282c34", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf",
+                "#5c6370", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#ffffff",
+            ],
+            "#21252b",
+            "#abb2bf",
+            "#61afef",
+            "#3e4451",
+        )
+    }
+
+    pub fn tokyo_night() -> Self {
+        Self::build(
+            "Tokyo Night",
+            "#1a1b26",
+            "#c0caf5",
+            "#c0caf5",
+            "#33467ccc",
+            [
+                "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+                "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+            ],
+            "#16161e",
+            "#c0caf5",
+            "#7aa2f7",
+            "#292e42",
+        )
+    }
+
+    pub fn high_contrast_dark() -> Self {
+        Self::build(
+            "High Contrast Dark",
+            "#000000",
+            "#ffffff",
+            "#ffffff",
+            "#ffff0080",
+            [
+                "#000000", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
+                "#808080", "#ff8080", "#80ff80", "#ffff80", "#8080ff", "#ff80ff", "#80ffff", "#ffffff",
+            ],
+            "#000000",
+            "#ffffff",
+            "#ffff00",
+            "#808080",
+        )
+    }
+
+    pub fn high_contrast_light() -> Self {
+        Self::build(
+            "High Contrast Light",
+            "#ffffff",
+            "#000000",
+            "#000000",
+            "#0000ff66",
+            [
+                "#000000", "#c00000", "#008000", "#808000", "#0000c0", "#800080", "#008080", "#000000",
+                "#404040", "#ff0000", "#00a000", "#a0a000", "#0000ff", "#a000a0", "#00a0a0", "#000000",
+            ],
+            "#ffffff",
+            "#000000",
+            "#0000c0",
+            "#000000",
+        )
+    }
+
     /// All built-in themes in display order.
     pub fn all() -> Vec<Theme> {
-        vec![Self::dark(), Self::light(), Self::nord(), Self::gruvbox()]
+        vec![
+            Self::dark(),
+            Self::light(),
+            Self::nord(),
+            Self::gruvbox(),
+            Self::dracula(),
+            Self::monokai(),
+            Self::one_dark(),
+            Self::tokyo_night(),
+            Self::high_contrast_dark(),
+            Self::high_contrast_light(),
+        ]
     }
 
     pub fn by_name(name: &str) -> Option<Theme> {
-        Self::all().into_iter().find(|t| t.name == name)
+        Self::all().into_iter().find(|t| t.name.eq_ignore_ascii_case(name))
     }
 
     pub fn next(&self) -> Theme {
@@ -282,6 +401,24 @@ mod tests {
     }
 
     #[test]
+    fn built_in_themes_have_unique_names_and_valid_colours() {
+        let all = Theme::all();
+        assert!(all.len() >= 10);
+        let mut names = std::collections::HashSet::new();
+        for t in &all {
+            assert!(names.insert(t.name.clone()), "duplicate theme {}", t.name);
+            for c in [t.fg, t.bg, t.cursor, t.selection, t.chrome_bg, t.chrome_fg, t.accent, t.border].into_iter().chain(t.palette.iter().copied()) {
+                assert!(c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite(), "{} has non-finite colour", t.name);
+                assert!((0.0..=1.0).contains(&c.r) && (0.0..=1.0).contains(&c.g) && (0.0..=1.0).contains(&c.b), "{} colour out of range", t.name);
+            }
+        }
+        // High contrast themes really are black/white extremes.
+        let hc = Theme::high_contrast_dark();
+        assert_eq!(hc.bg, Rgba::new(0.0, 0.0, 0.0, 1.0));
+        assert_eq!(hc.fg, Rgba::new(1.0, 1.0, 1.0, 1.0));
+    }
+
+    #[test]
     fn themes_cycle_and_lookup() {
         let all = Theme::all();
         assert!(all.len() >= 4);
@@ -291,6 +428,8 @@ mod tests {
         let last = all.last().unwrap();
         assert_eq!(last.next().name, first.name);
         assert_eq!(Theme::by_name("Nord").unwrap().name, "Nord");
+        assert_eq!(Theme::by_name("dracula").unwrap().name, "Dracula");
+        assert_eq!(Theme::by_name("High Contrast Light").unwrap().name, "High Contrast Light");
         assert!(Theme::by_name("nope").is_none());
     }
 

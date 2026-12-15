@@ -95,6 +95,8 @@ colour and mode (textured, glyph mask, solid).
   XCB connection with `libxcb` and uses `VK_KHR_xcb_surface` with the same XID.
 - Offscreen surfaces render to an RGBA8 image and read back via a staging
   buffer; this is what the pixel tests use (no display required).
+- Logs go to `<config>/dev.hivefield.terminal/logs/hivefield.log`; debug builds
+  and `HIVEFIELD_LOG=1` also log to stderr.
 - `--doctor` reports backend, device, API version, vendor/device ids, whether
   the device is software, whether software was allowed, the enabled instance
   extensions, queue family and portability-subset status.
@@ -125,7 +127,7 @@ checks that the screenshots actually changed and the app stayed alive. Set
 `HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
 `--software-vulkan` is refused); leave it unset to use the machine's GPU.
 
-Test coverage today (≈185 tests):
+Test coverage today (≈190 tests):
 
 | Crate | What is covered |
 |---|---|
@@ -157,6 +159,11 @@ Test coverage today (≈185 tests):
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
 | Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
 | Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
+| 10 built-in themes (Hive Dark/Light, Nord, Gruvbox, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light) | works |
+| Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
+| Copy-on-select, middle-click paste, drag-and-drop files insert shell-quoted paths, background-tab activity dot | works |
+| Copy diagnostics (palette) → clipboard blob with backend/device/app/theme/font/layout info, toast confirmation | works |
+| Log file at `<config>/dev.hivefield.terminal/logs/hivefield.log` (plus stderr in debug builds) | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -177,8 +184,8 @@ In rough priority order:
    updater, notifications, plugins. Today the native app only uses its own PTY
    code in `crates/hivefield-app/src/session.rs`.
 3. **Chrome parity** — left sidebar (workspaces, sessions, agent status),
-   full settings pages, snippets, special-keys bar, block navigation
-   (OSC 133), transparency. (Git changes, file explorer, todo.txt and
+   full settings pages, snippets, block navigation (OSC 133), workspace
+   slots (Ctrl+1..0), transparency. (Git changes, file explorer, todo.txt and
    broadcast are now native; the git panel is read-only and refreshes from
    `git status` every couple of seconds; the settings overlay covers themes,
    font size, font family and zoom.)
