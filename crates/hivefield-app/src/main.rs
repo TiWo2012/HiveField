@@ -1,5 +1,6 @@
 //! hivefield — native, Vulkan-rendered terminal.
 
+mod agents;
 mod app;
 mod commands;
 mod config;

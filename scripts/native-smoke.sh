@@ -30,6 +30,7 @@ mkdir -p "$out/project"
 printf 'first smoke task\nx 2026-01-01 already done task\n' > "$out/project/todo.txt"
 mkdir -p "$out/config/dev.hivefield.terminal"
 printf '[{"name":"hello snippet","text":"echo from-snippet"}]\n' > "$out/config/dev.hivefield.terminal/snippets.json"
+printf '[{"id":"smoke","label":"Smoke Agent","command":"sh","args":["-c","echo agent-launched"]}]\n' > "$out/config/dev.hivefield.terminal/native-agents.json"
 
 args=()
 unset WAYLAND_DISPLAY || true
@@ -144,6 +145,10 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key Return; sleep 0.4
     xdotool key Return; sleep 0.5
     snap snippet.png
+    xdotool key ctrl+shift+p; sleep 0.4
+    xdotool type --delay 25 "agent smoke"; sleep 0.4
+    xdotool key Return; sleep 0.8
+    snap agent.png
     # Workspace slots: Ctrl+2 opens a fresh slot, Ctrl+1 returns; rename the
     # active tab with Ctrl+Shift+R.
     xdotool key ctrl+2; sleep 0.8
@@ -229,7 +234,11 @@ if cmp -s "$out/diagnostics.png" "$out/snippet.png"; then
     echo "native-smoke: FAIL — snippet insertion did not change the screen" >&2
     exit 1
 fi
-if cmp -s "$out/snippet.png" "$out/ws2.png"; then
+if cmp -s "$out/snippet.png" "$out/agent.png"; then
+    echo "native-smoke: FAIL — launching an agent did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/agent.png" "$out/ws2.png"; then
     echo "native-smoke: FAIL — switching workspace did not change the screen" >&2
     exit 1
 fi
@@ -241,14 +250,14 @@ if cmp -s "$out/ws1.png" "$out/rename.png"; then
     echo "native-smoke: FAIL — renaming a tab did not change the screen" >&2
     exit 1
 fi
-grep -q '"name": "shell-renamed"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: renamed tab was not saved" >&2; cat "$out"/config/dev.hivefield.terminal/native-workspace-*.json >&2; exit 1; }
+grep -q '"name": "Smoke Agent-renamed"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: renamed tab was not saved" >&2; cat "$out"/config/dev.hivefield.terminal/native-workspace-*.json >&2; exit 1; }
 grep -q '"workspaces"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: workspace slots were not saved" >&2; exit 1; }
 [ -f "$out/config/dev.hivefield.terminal/logs/hivefield.log" ] || { echo "native-smoke: log file was not created" >&2; exit 1; }
 grep -q "Vulkan ready" "$out/config/dev.hivefield.terminal/logs/hivefield.log" || { echo "native-smoke: log file has no startup entries" >&2; cat "$out/config/dev.hivefield.terminal/logs/hivefield.log" >&2; exit 1; }
 grep -q '^x 20' "$out/project/todo.txt" || { echo "native-smoke: todo.txt was not updated" >&2; cat "$out/project/todo.txt" >&2; exit 1; }
 grep -q '"font_family": "' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: font family choice was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 grep -q "Vulkan ready" "$out/app.log" || { echo "native-smoke: missing Vulkan ready log" >&2; cat "$out/app.log" >&2; exit 1; }
-grep -q "restored workspace: 2 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
+grep -q "restored workspace: 3 tab" "$out/app2.log" || { echo "native-smoke: workspace was not restored on relaunch" >&2; cat "$out/app2.log" >&2; exit 1; }
 grep -q "Split" "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: saved workspace has no split" >&2; exit 1; }
 grep -q '"theme": "Nord"' "$out/config/dev.hivefield.terminal/native-settings.json" || { echo "native-smoke: theme choice from the settings panel was not persisted" >&2; cat "$out"/config/dev.hivefield.terminal/native-settings.json >&2; exit 1; }
 

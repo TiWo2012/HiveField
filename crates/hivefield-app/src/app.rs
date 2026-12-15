@@ -19,6 +19,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
+use crate::agents::{self, Agent};
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
 use crate::files::{self, FileEntry};
@@ -70,6 +71,7 @@ struct SearchUi {
 enum PaletteEntry {
     Command { cmd: Command, label: &'static str, shortcut: &'static str },
     Snippet { index: usize, label: String },
+    Agent { index: usize, axis: Option<Axis>, label: String },
 }
 
 impl PaletteEntry {
@@ -77,12 +79,14 @@ impl PaletteEntry {
         match self {
             PaletteEntry::Command { label, .. } => label,
             PaletteEntry::Snippet { label, .. } => label,
+            PaletteEntry::Agent { label, .. } => label,
         }
     }
     fn shortcut(&self) -> &str {
         match self {
             PaletteEntry::Command { shortcut, .. } => shortcut,
             PaletteEntry::Snippet { .. } => "",
+            PaletteEntry::Agent { .. } => "",
         }
     }
 }
@@ -200,6 +204,7 @@ pub struct App {
     rename: Option<RenameUi>,
     last_tab_click: Option<(Instant, usize)>,
     snippets: Vec<Snippet>,
+    agents: Vec<Agent>,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -230,6 +235,7 @@ impl App {
         let font_family = options.font.clone().or_else(|| persisted.font_family.clone()).filter(|f| !f.trim().is_empty());
         let zoom = persisted.zoom;
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
+        let agents = agents::load_agents(config_dir.as_deref());
         Self {
             options,
             proxy,
@@ -292,6 +298,7 @@ impl App {
             rename: None,
             last_tab_click: None,
             snippets,
+            agents,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -390,11 +397,31 @@ impl App {
     // ---- panes / tabs ----
 
     fn spawn_pane(&mut self, cols: usize, rows: usize, cwd_override: Option<PathBuf>) -> Result<PaneId, String> {
+        self.spawn_pane_with(cols, rows, cwd_override, None, Vec::new(), String::new())
+    }
+
+    fn spawn_pane_with(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        cwd_override: Option<PathBuf>,
+        program: Option<String>,
+        args: Vec<String>,
+        title: String,
+    ) -> Result<PaneId, String> {
         let id = self.next_pane;
         let cwd = cwd_override.or_else(|| Some(self.launch_dir.clone())).or_else(|| std::env::current_dir().ok());
         let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd.clone());
-        if let Some(shell) = &self.options.shell {
-            opts.program = shell.clone();
+        match program {
+            Some(p) => {
+                opts.program = p;
+                opts.args = args;
+            }
+            None => {
+                if let Some(shell) = &self.options.shell {
+                    opts.program = shell.clone();
+                }
+            }
         }
         let session = spawn_session(id, &opts, self.proxy.clone())?;
         let mut term = Term::new(cols, rows);
@@ -406,7 +433,7 @@ impl App {
                 term,
                 session,
                 cwd,
-                title: String::new(),
+                title,
                 scroll_offset: 0,
                 selection: None,
                 select_dragging: false,
@@ -1110,6 +1137,69 @@ impl App {
         }
     }
 
+    fn launch_agent(&mut self, index: usize, axis: Option<Axis>) {
+        let Some(agent) = self.agents.get(index).cloned() else { return };
+        let editor = std::env::var("EDITOR").ok().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| {
+            if cfg!(windows) {
+                "notepad".to_string()
+            } else {
+                "vi".to_string()
+            }
+        });
+        let (program, args) = agents::resolve_program(&agent, &editor);
+        let cwd = self
+            .active_pane_id()
+            .and_then(|p| self.pane_cwd(p))
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| self.launch_dir.clone());
+        let title = agent.label.clone();
+        match axis {
+            None => {
+                let (cols, rows) = self.default_grid();
+                match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
+                    Ok(id) => {
+                        self.tabs.push(Tab::new(id));
+                        self.active_tab = self.tabs.len() - 1;
+                        self.focus_changed();
+                        self.save_workspace();
+                    }
+                    Err(e) => {
+                        log::warn!("could not start {}: {e}", agent.id);
+                        self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
+                    }
+                }
+            }
+            Some(axis) => {
+                let Some(tab) = self.tabs.get(self.active_tab) else { return };
+                let area = self.content_rect();
+                let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
+                let new_rect = match axis {
+                    Axis::Horizontal => layout::Rect::new(rect.x + rect.w * 0.5, rect.y, rect.w * 0.5, rect.h),
+                    Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
+                };
+                let (cols, rows) = self.grid_for_rect(new_rect);
+                match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
+                    Ok(id) => {
+                        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                            if !tab.split_active(id, axis) {
+                                if let Some(mut p) = self.panes.remove(&id) {
+                                    p.session.kill();
+                                }
+                            }
+                        }
+                        self.focus_changed();
+                        self.save_workspace();
+                    }
+                    Err(e) => {
+                        log::warn!("could not start {}: {e}", agent.id);
+                        self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
+                    }
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+
     fn open_files(&mut self) {
         let dir = self
             .active_pane_id()
@@ -1376,7 +1466,7 @@ impl App {
             self.help_open = false;
             self.settings_open = false;
             self.menu = None;
-            let items = palette_entries("", &self.snippets);
+            let items = palette_entries("", &self.snippets, &self.agents);
             self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items });
         }
         self.needs_redraw = true;
@@ -1387,7 +1477,7 @@ impl App {
             Some(p) => p.query.clone(),
             None => return,
         };
-        let items = palette_entries(&query, &self.snippets);
+        let items = palette_entries(&query, &self.snippets, &self.agents);
         if let Some(p) = self.palette.as_mut() {
             p.items = items;
             p.selected = 0;
@@ -1446,6 +1536,7 @@ impl App {
                 match entry {
                     Some(PaletteEntry::Command { cmd, .. }) => self.run_command(cmd, event_loop),
                     Some(PaletteEntry::Snippet { index, .. }) => self.insert_snippet(index),
+                    Some(PaletteEntry::Agent { index, axis, .. }) => self.launch_agent(index, axis),
                     None => {}
                 }
             }
@@ -2283,7 +2374,15 @@ impl App {
 
     fn start_rename(&mut self, tab_index: usize) {
         let Some(tab) = self.tabs.get(tab_index) else { return };
-        let initial = tab.name.clone().unwrap_or_else(|| self.tab_title(tab));
+        // Start from the tab name, or the automatic title without the
+        // "(exited)" status suffix so renaming an exited pane doesn't bake
+        // the suffix into the custom name.
+        let initial = tab.name.clone().unwrap_or_else(|| {
+            self.panes
+                .get(&tab.active)
+                .map(|p| if p.title.is_empty() { "shell".to_string() } else { p.title.clone() })
+                .unwrap_or_else(|| "shell".to_string())
+        });
         self.rename = Some(RenameUi { tab: tab_index, text: initial });
         self.needs_redraw = true;
     }
@@ -2955,7 +3054,7 @@ fn build_diagnostics(backend: &[(String, String)], extra: &[(&str, String)]) -> 
 
 /// Command palette entries for a query: matching commands first, then
 /// matching snippets (`snippet <name>` terms).
-fn palette_entries(query: &str, snippets: &[Snippet]) -> Vec<PaletteEntry> {
+fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent]) -> Vec<PaletteEntry> {
     let mut out: Vec<PaletteEntry> = commands::palette_items(query)
         .into_iter()
         .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: cmd.shortcut() })
@@ -2965,6 +3064,14 @@ fn palette_entries(query: &str, snippets: &[Snippet]) -> Vec<PaletteEntry> {
         let hay = format!("snippet {}", snippet.name).to_lowercase();
         if terms.iter().all(|t| hay.contains(t)) {
             out.push(PaletteEntry::Snippet { index, label: format!("Snippet: {}", snippet.name) });
+        }
+    }
+    for (index, agent) in agents.iter().enumerate() {
+        let hay = format!("agent {} {}", agent.id, agent.label).to_lowercase();
+        if terms.iter().all(|t| hay.contains(t)) {
+            let (new_tab, split_right) = agents::palette_labels(agent);
+            out.push(PaletteEntry::Agent { index, axis: None, label: new_tab });
+            out.push(PaletteEntry::Agent { index, axis: Some(Axis::Horizontal), label: split_right });
         }
     }
     out
@@ -3269,20 +3376,31 @@ mod tests {
             Snippet { name: "git status".into(), text: "git status -sb".into() },
             Snippet { name: "list files".into(), text: "ls -la".into() },
         ];
-        let all = palette_entries("", &snippets);
+        let all = palette_entries("", &snippets, &[]);
         assert_eq!(all.len(), commands::Command::ALL.len() + 2);
         assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
         assert_eq!(all.last().unwrap().label(), "Snippet: list files");
         assert_eq!(all.last().unwrap().shortcut(), "");
-        let git = palette_entries("git", &snippets);
+        let git = palette_entries("git", &snippets, &[]);
         assert!(git.iter().any(|e| e.label() == "Snippet: git status"));
         assert!(!git.iter().any(|e| e.label() == "Snippet: list files"));
         assert!(git.iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::Git, .. })));
-        let snip = palette_entries("snippet list", &snippets);
+        let snip = palette_entries("snippet list", &snippets, &[]);
         assert_eq!(snip, vec![PaletteEntry::Snippet { index: 1, label: "Snippet: list files".into() }]);
-        assert!(palette_entries("snippet nothing", &snippets).is_empty());
+        assert!(palette_entries("snippet nothing", &snippets, &[]).is_empty());
         // No snippets configured: behaves like the command list alone.
-        assert_eq!(palette_entries("split", &[]).len(), 2);
+        assert_eq!(palette_entries("split", &[], &[]).len(), 2);
+        // Agents add a New-tab and a Split-right entry each.
+        let agents = agents::builtin_agents();
+        let agent_entries = palette_entries("agent codex", &snippets, &agents);
+        assert_eq!(agent_entries.len(), 2);
+        assert_eq!(agent_entries[0].label(), "New tab: Codex");
+        assert!(matches!(agent_entries[0], PaletteEntry::Agent { axis: None, .. }));
+        assert_eq!(agent_entries[1].label(), "Split right: Codex");
+        assert!(matches!(agent_entries[1], PaletteEntry::Agent { axis: Some(Axis::Horizontal), .. }));
+        let all_agents = palette_entries("agent", &[], &agents);
+        assert_eq!(all_agents.len(), agents.len() * 2);
+        assert!(palette_entries("agent no-such", &[], &agents).is_empty());
     }
 
     #[test]
