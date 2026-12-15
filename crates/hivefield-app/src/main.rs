@@ -13,11 +13,13 @@ mod gitinfo;
 mod keys;
 mod layout;
 mod notify;
+mod nplugins;
 mod session;
 mod snippets;
 mod tmux;
 mod todo;
 mod ui;
+mod updater;
 mod workspace_store;
 mod worktree;
 
@@ -48,6 +50,23 @@ pub enum Cli {
     Run(Options),
     Doctor(Options),
     ApiInfo,
+    /// `--check-updates`: query GitHub releases and report; exit code 0 when
+    /// up to date, 10 when an update is available, 2 on error.
+    CheckUpdates {
+        allow_prerelease: bool,
+    },
+    /// `--download-update`: check and stage the new binary under
+    /// `<config>/dev.hivefield.terminal/updates/<version>/` (exit 0 up to
+    /// date or staged, 2 on error).
+    DownloadUpdate {
+        allow_prerelease: bool,
+    },
+    /// `--apply-update <staged> <target>`: copy a staged binary over the
+    /// target path via rename.
+    ApplyUpdate {
+        staged: PathBuf,
+        target: PathBuf,
+    },
     Version,
     Help,
     Error(String),
@@ -57,6 +76,10 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     let mut options = Options::default();
     let mut doctor = false;
     let mut api_info = false;
+    let mut check_updates = false;
+    let mut download_update = false;
+    let mut allow_prerelease = false;
+    let mut apply_update: Option<(PathBuf, PathBuf)> = None;
     let mut version = false;
     let mut help = false;
     let mut iter = args.into_iter();
@@ -66,6 +89,17 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--software-vulkan" | "--software" => options.software = true,
             "--doctor" | "doctor" => doctor = true,
             "--api-info" => api_info = true,
+            "--check-updates" => check_updates = true,
+            "--download-update" => download_update = true,
+            "--prerelease" => allow_prerelease = true,
+            "--apply-update" => {
+                let staged = iter.next();
+                let target = iter.next();
+                match (staged, target) {
+                    (Some(staged), Some(target)) => apply_update = Some((PathBuf::from(staged), PathBuf::from(target))),
+                    _ => return Cli::Error("--apply-update needs <staged> <target> arguments".into()),
+                }
+            }
             "--version" | "-V" => version = true,
             "--help" | "-h" => help = true,
             "--validation" => options.validation = true,
@@ -119,6 +153,15 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     if version {
         return Cli::Version;
     }
+    if let Some((staged, target)) = apply_update {
+        return Cli::ApplyUpdate { staged, target };
+    }
+    if check_updates {
+        return Cli::CheckUpdates { allow_prerelease };
+    }
+    if download_update {
+        return Cli::DownloadUpdate { allow_prerelease };
+    }
     if doctor {
         return Cli::Doctor(options);
     }
@@ -137,6 +180,13 @@ fn help_text() -> String {
          \x20                          Software rendering is never chosen implicitly.\n\
          \x20   --doctor                 Print Vulkan device diagnostics and exit.\n\
          \x20   --api-info               Print the running app's control API url/token/pid JSON and exit.\n\
+         \x20   --check-updates          Check GitHub releases for a newer version. Exit 0 up to\n\
+         \x20                          date, 10 update available, 2 error. --prerelease includes\n\
+         \x20                          prereleases.\n\
+         \x20   --download-update        Check, download, verify and stage a newer binary under\n\
+         \x20                          <config>/dev.hivefield.terminal/updates/<version>/.\n\
+         \x20   --apply-update <staged> <target>\n\
+         \x20                          Copy a staged binary over <target> (atomic rename).\n\
          \x20   --cwd <DIR>              Starting directory for new shells.\n\
          \x20   --shell <PROGRAM>        Shell program to run (default: $SHELL).\n\
          \x20   --theme <NAME>           Start with a built-in theme (e.g. \"Hive Dark\").\n\
@@ -163,6 +213,85 @@ fn help_text() -> String {
          \x20   F1                       Keyboard shortcuts\n",
         version = env!("CARGO_PKG_VERSION")
     )
+}
+
+/// Exit code for `--check-updates`: 0 when up to date, 10 when an update is
+/// available (errors use 2, matching CLI usage errors).
+pub const UPDATE_AVAILABLE_EXIT: u8 = 10;
+
+fn check_updates(allow_prerelease: bool) -> ExitCode {
+    let current = updater::current_version();
+    match updater::check_for_update(updater::REPO, &current, allow_prerelease) {
+        Ok(Some(info)) => {
+            println!("Update available: v{} (current v{})", info.version, current);
+            println!("  asset: {}", info.asset.name);
+            if let Some(name) = &info.name {
+                println!("  release: {name}");
+            }
+            if let Some(notes) = &info.notes {
+                let first_lines: Vec<&str> = notes.lines().take(8).collect();
+                if !first_lines.is_empty() {
+                    println!("  notes:");
+                    for line in first_lines {
+                        println!("    {line}");
+                    }
+                }
+            }
+            println!("Run `hivefield --download-update` to stage it, then `hivefield --apply-update <staged> <target>` to install.");
+            ExitCode::from(UPDATE_AVAILABLE_EXIT)
+        }
+        Ok(None) => {
+            println!("Up to date (v{current})");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Update check failed: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn download_update(allow_prerelease: bool) -> ExitCode {
+    let current = updater::current_version();
+    let info = match updater::check_for_update(updater::REPO, &current, allow_prerelease) {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            println!("Up to date (v{current})");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("Update check failed: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(config_dir) = config::config_dir() else {
+        eprintln!("Update failed: could not resolve the config directory");
+        return ExitCode::from(2);
+    };
+    match updater::download_and_stage(&info, &config_dir, None) {
+        Ok(staged) => {
+            println!("Staged update v{} at {}", info.version, staged.display());
+            println!("Install it with: hivefield --apply-update {} <target-binary>", staged.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Update failed: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn apply_update(staged: &std::path::Path, target: &std::path::Path) -> ExitCode {
+    match updater::apply_update(staged, target) {
+        Ok(()) => {
+            println!("Installed {} -> {}", staged.display(), target.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("Apply update failed: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn doctor(options: &Options) -> ExitCode {
@@ -285,6 +414,9 @@ fn main() -> ExitCode {
         }
         Cli::Doctor(options) => doctor(&options),
         Cli::ApiInfo => print_api_info(),
+        Cli::CheckUpdates { allow_prerelease } => check_updates(allow_prerelease),
+        Cli::DownloadUpdate { allow_prerelease } => download_update(allow_prerelease),
+        Cli::ApplyUpdate { staged, target } => apply_update(&staged, &target),
         Cli::Run(options) => match app::run(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -397,6 +529,22 @@ mod tests {
         assert!(h.contains("never chosen implicitly"));
         assert!(h.contains("Ctrl+Shift+P"));
         assert!(h.contains("--doctor"));
+        assert!(h.contains("--api-info"));
         assert!(h.contains("--transparent"));
+        assert!(h.contains("--check-updates"));
+        assert!(h.contains("--apply-update"));
+    }
+
+    #[test]
+    fn update_cli_flags_parse() {
+        assert_eq!(parse(&["hivefield", "--check-updates"]), Cli::CheckUpdates { allow_prerelease: false });
+        assert_eq!(parse(&["hivefield", "--check-updates", "--prerelease"]), Cli::CheckUpdates { allow_prerelease: true });
+        assert_eq!(parse(&["hivefield", "--download-update"]), Cli::DownloadUpdate { allow_prerelease: false });
+        assert_eq!(
+            parse(&["hivefield", "--apply-update", "/tmp/staged/hivefield", "/usr/local/bin/hivefield"]),
+            Cli::ApplyUpdate { staged: PathBuf::from("/tmp/staged/hivefield"), target: PathBuf::from("/usr/local/bin/hivefield") }
+        );
+        assert!(matches!(parse(&["hivefield", "--apply-update"]), Cli::Error(m) if m.contains("--apply-update")));
+        assert!(matches!(parse(&["hivefield", "--apply-update", "only-one"]), Cli::Error(m) if m.contains("--apply-update")));
     }
 }

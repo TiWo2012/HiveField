@@ -26,6 +26,9 @@ pub enum UserEvent {
         request: crate::control_api::ApiRequest,
         reply: Sender<crate::control_api::ApiResponse>,
     },
+    /// Result of a background GitHub release check. `manual` is true for the
+    /// palette command (always report) and false for the silent startup check.
+    UpdateCheck { result: Result<Option<crate::updater::UpdateInfo>, String>, manual: bool },
 }
 
 /// Where PTY threads deliver events (the winit proxy in the app, a channel in
