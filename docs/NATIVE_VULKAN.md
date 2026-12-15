@@ -41,6 +41,27 @@ layout and each pane's working directory are saved per launch directory
 (`native-workspace-<hash>.json`) whenever the layout changes and on exit, and
 restored on the next launch from that directory (disable with `--no-restore`).
 
+Background notifications are configured in
+`<config dir>/dev.hivefield.terminal/native-notifications.json`:
+
+```json
+{ "desktop": true, "ntfy": { "server": "https://ntfy.sh", "topic": "" } }
+```
+
+`desktop` shells out to `notify-send` (Linux), `osascript` (macOS) or
+PowerShell (Windows) on a worker thread; ntfy is off until `topic` is set, then
+posts the message body to `<server>/<topic>` on a worker thread. Missing or
+corrupt files fall back to these defaults.
+
+Coding agents launched with worktree isolation (every built-in except Editor,
+and custom agents unless `"worktree": false`) get a throwaway detached git
+worktree at `<config dir>/dev.hivefield.terminal/worktrees/<repo>-<pane>`
+(temp dir when no config dir is available), spawned in that directory. Closing
+the pane removes it with `git worktree remove --force`; uncommitted changes in
+the worktree are discarded and that is reported in a toast/log line. Outside a
+git repository (or when git fails) the agent starts in the original cwd and a
+toast explains why.
+
 ## Architecture
 
 ```
@@ -135,7 +156,7 @@ Test coverage today (≈210 tests):
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; agent-awareness state machine/classification and notification config/decision logic; worktree path derivation and real-repository worktree create/remove; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -168,8 +189,9 @@ Test coverage today (≈210 tests):
 | Tab rename: Ctrl+Shift+R or double-click a tab, type + Enter (empty name restores the automatic shell/OSC title); names persist | works |
 | Prompt snippets: `snippets.json` in the config dir (`[{"name","text"}]`), offered in the palette as `Snippet: <name>` (filter `snippet <words>`); inserting writes the text to the active pane or all panes while broadcasting | works |
 | OSC 133 prompt marks: collected per pane (`133;A`), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
-| Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works (no worktree isolation yet) |
-| Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
+| Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works; `worktree: true` agents get a throwaway git worktree (removed with `--force` on pane close, discarding changes with a toast) and fall back to the cwd with a toast outside git |
+| Agent awareness: per-pane output classification (`starting`/`working`/`waiting`/`idle`/`exited`) with timestamps, sidebar state word, and background notifications (desktop `notify-send`/`osascript`/PowerShell + ntfy via `native-notifications.json`) | works |
+| Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, colored state word, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -189,12 +211,13 @@ In rough priority order:
    environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
    updater, notifications, plugins. Today the native app only uses its own PTY
    code in `crates/hivefield-app/src/session.rs`.
-3. **Chrome parity** — worktree isolation for agent sessions, agent
-   awareness/output classification, full settings pages, block actions
-   (rerun/copy block), transparency. (Git changes, file explorer, todo.txt and
-   broadcast are now native; the git panel is read-only and refreshes from
-   `git status` every couple of seconds; the settings overlay covers themes,
-   font size, font family and zoom.)
+3. **Chrome parity** — full settings pages (notification config is edited by
+   hand in `native-notifications.json` for now), block actions (rerun/copy
+   block), transparency, per-tab agent state in tab tooltips. (Git changes,
+   file explorer, todo.txt, broadcast, agent awareness + notifications and
+   worktree isolation are now native; the git panel is read-only and refreshes
+   from `git status` every couple of seconds; the settings overlay covers
+   themes, font size, font family and zoom.)
 4. **Terminal details** — reflow on resize (currently overlap-preserving, not
    reflowing), ligatures, command-block UI (jump-to-prompt works from OSC 133
    marks; rerun/copy-block actions are not built yet), transparency.

@@ -2,17 +2,20 @@
 
 mod agents;
 mod app;
+mod awareness;
 mod commands;
 mod config;
 mod files;
 mod gitinfo;
 mod keys;
 mod layout;
+mod notify;
 mod session;
 mod snippets;
 mod todo;
 mod ui;
 mod workspace_store;
+mod worktree;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
