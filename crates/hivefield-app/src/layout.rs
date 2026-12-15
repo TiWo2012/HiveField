@@ -84,6 +84,26 @@ impl Layout {
         }
     }
 
+    /// Merge `other` into this tree by splitting the leaf `target` along
+    /// `axis`, with `other` placed after the target. Used when dragging a tab
+    /// into a pane to turn it into a split.
+    pub fn merge_split(&mut self, target: PaneId, other: Layout, axis: Axis, ratio: f32) -> bool {
+        match self {
+            Layout::Leaf(p) if *p == target => {
+                let old = Layout::Leaf(*p);
+                *self = Layout::Split {
+                    axis,
+                    ratio: ratio.clamp(0.1, 0.9),
+                    first: Box::new(old),
+                    second: Box::new(other),
+                };
+                true
+            }
+            Layout::Leaf(_) => false,
+            Layout::Split { first, second, .. } => first.merge_split(target, other.clone(), axis, ratio) || second.merge_split(target, other, axis, ratio),
+        }
+    }
+
     /// Remove a leaf, collapsing its parent split. Returns `None` when the
     /// tree becomes empty (the removed leaf was the last pane).
     pub fn remove(mut self, target: PaneId) -> Option<Layout> {
@@ -475,5 +495,37 @@ mod tests {
         assert_eq!(rects.len(), 2);
         l.drag_divider(tiny, &[], 0.0, 0.0);
         let _ = l.dividers(Rect::new(0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn merge_split_turns_a_dragged_tab_layout_into_a_split() {
+        // Target tree has panes 1 and 2 side by side.
+        let mut target = Layout::leaf(1);
+        target.split(1, 2, Axis::Horizontal);
+        // Dragged tab contains panes 3 (top) and 4 (bottom).
+        let mut dragged = Layout::leaf(3);
+        dragged.split(3, 4, Axis::Vertical);
+        // Merge into pane 2 vertically (dragged layout goes below pane 2).
+        assert!(target.merge_split(2, dragged.clone(), Axis::Vertical, 0.5));
+        let rects = target.rects(AREA);
+        assert_eq!(rects.len(), 4);
+        assert_eq!(rects[0].0, 1);
+        assert_eq!(rects[1].0, 2);
+        assert_eq!(rects[2].0, 3);
+        assert_eq!(rects[3].0, 4);
+        // Pane 2 and the dragged layout share the right half vertically.
+        let right_x = rects[1].1.x;
+        assert_eq!(rects[2].1.x, right_x);
+        assert_eq!(rects[3].1.x, right_x);
+        assert!((rects[2].1.w - rects[1].1.w).abs() < 0.01);
+        // Unknown targets leave the tree untouched, ratio is clamped.
+        assert!(!target.clone().merge_split(99, Layout::leaf(9), Axis::Horizontal, 0.5));
+        let mut single = Layout::leaf(1);
+        assert!(single.merge_split(1, Layout::leaf(2), Axis::Horizontal, 5.0));
+        match &single {
+            Layout::Split { ratio, .. } => assert_eq!(*ratio, 0.9),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(single.panes(), vec![1, 2]);
     }
 }

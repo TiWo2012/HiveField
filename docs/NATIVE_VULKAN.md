@@ -256,6 +256,8 @@ Test coverage today (≈220 tests):
 | Agent awareness & notifications: per-pane output classification (`starting`/`working`/`waiting`/`idle`/`exited`) shown in the sidebar; background transitions fire desktop notifications (`notify-send`/`osascript`/PowerShell) and optional ntfy push from `native-notifications.json`; agent sessions with `worktree` get a throwaway git worktree removed on close | works |
 | `Ctrl+Shift+N` opens a new native window (spawns a second `hivefield` process in the active pane's directory); `--demo` launches in a prepared sample project with README and todo.txt | works |
 | Right-click context menu also offers Copy last command output / Rerun last command when an OSC 133 block is available; thin separators are drawn under each visible OSC 133 command-end mark in the grid | works |
+| Drag a tab from the tab bar into a pane half to merge it as a split (indicator overlay while dragging, axis from the nearer content half) | works |
+| Command-block hover highlight: hovering a line inside an OSC 133 block tints the whole block in the grid | works |
 | Splash welcome screen on a fresh launch (no restored workspace): app name/version, directory, shortcut hints; any key or click dismisses it | works |
 | Palette "Set ntfy server…" edits the ntfy server inline; "Reload configuration files" re-reads snippets, agents, environments, notifications, plugins, tmux settings and refreshes open panels without restarting | works |
 | Environment editor forms: palette "Add Docker environment…" / "Add SSH environment…" prompts for the profile fields and appends to `native-environments.json`; "remove env <name>" removes a profile | works (advanced flags still edited in the JSON file) |

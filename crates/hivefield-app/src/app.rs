@@ -161,6 +161,12 @@ struct CellHit {
     abs_line: usize,
 }
 
+struct TabDrag {
+    from: usize,
+    target: usize,
+    pointer: (f32, f32),
+}
+
 struct RenameUi {
     tab: usize,
     text: String,
@@ -277,6 +283,10 @@ pub struct App {
     ntfy_prompt: Option<(bool, String)>, // (editing server?, text)
     splash: bool,
     form: Option<FormUi>,
+    left_down: bool,
+    tab_press: Option<(usize, usize, (f32, f32))>,
+    tab_drag: Option<TabDrag>,
+    hover_block: Option<(PaneId, usize, usize)>,
     active_workspace: usize,
     stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
     rename: Option<RenameUi>,
@@ -410,6 +420,10 @@ impl App {
             ntfy_prompt: None,
             splash: true,
             form: None,
+            left_down: false,
+            tab_press: None,
+            tab_drag: None,
+            hover_block: None,
             active_workspace: 0,
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
@@ -1590,7 +1604,65 @@ impl App {
         self.focus_changed();
     }
 
+    /// Finish a tab drag: if released over the terminal content, merge the
+    /// dragged tab's layout into the active tab as a split (horizontal for
+    /// left/right halves, vertical for top/bottom halves).
+    fn drop_tab_drag(&mut self, drag: TabDrag, x: f32, y: f32) {
+        let area = self.content_rect();
+        let inside = x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h;
+        if !inside || drag.from >= self.tabs.len() || drag.target >= self.tabs.len() || drag.from == drag.target || self.tabs.len() <= 1 {
+            self.needs_redraw = true;
+            return;
+        }
+        // Axis: which half of the content rectangle is closer to the pointer?
+        let dx = ((x - (area.x + area.w / 2.0)) / (area.w / 2.0).max(1.0)).abs();
+        let dy = ((y - (area.y + area.h / 2.0)) / (area.h / 2.0).max(1.0)).abs();
+        let axis = if dx >= dy { Axis::Horizontal } else { Axis::Vertical };
+
+        let moved_tab = self.tabs.remove(drag.from);
+        let target_tab = if drag.from < drag.target { drag.target - 1 } else { drag.target };
+        let merged = match self.tabs.get_mut(target_tab) {
+            Some(tab) => {
+                let active = tab.active;
+                tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5)
+            }
+            None => false,
+        };
+        if !merged {
+            // Should not happen; put the tab back so nothing is lost.
+            self.tabs.insert(drag.from, moved_tab);
+            self.needs_redraw = true;
+            return;
+        }
+        self.active_tab = target_tab;
+        self.focus_changed();
+        self.save_workspace();
+        self.toast = Some(("Tab merged as a split".to_string(), Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    fn update_hover_block(&mut self) {
+        let hover = if self.drag.is_none() && !self.left_down && self.palette.is_none() && !self.help_open && !self.settings_open {
+            let (x, y) = self.pointer;
+            self.pane_at(x, y).and_then(|pane| {
+                let hit = self.cell_at(pane, x, y)?;
+                let p = self.panes.get(&pane)?;
+                let block = blocks::block_at(&p.block_marks, &p.term, hit.abs_line)?;
+                Some((pane, block.command_line, block.end_line))
+            })
+        } else {
+            None
+        };
+        if hover != self.hover_block {
+            self.hover_block = hover;
+            self.needs_redraw = true;
+        }
+    }
+
     fn focus_changed(&mut self) {
+        self.hover_block = None;
+        self.tab_drag = None;
+        self.tab_press = None;
         self.search = None;
         self.drag = None;
         self.needs_redraw = true;
@@ -2916,6 +2988,7 @@ impl App {
         let left = mb == MouseButton::Left;
         match state {
             ElementState::Pressed => {
+                self.left_down = left;
                 if self.splash {
                     self.splash = false;
                     self.needs_redraw = true;
@@ -3078,10 +3151,26 @@ impl App {
                         if left {
                             let now = Instant::now();
                             let double = matches!(self.last_tab_click, Some((t, j)) if j == i && now.duration_since(t) <= DOUBLE_CLICK);
+                            let prev_active = self.active_tab;
                             self.last_tab_click = Some((now, i));
                             self.select_tab(i);
                             if double {
                                 self.start_rename(i);
+                            } else if self.tabs.len() > 1 {
+                                // Dragging a tab into the content area splits it
+                                // into another tab: the previously active one, or
+                                // the nearest other tab when dragging the active
+                                // tab itself.
+                                let target = if prev_active != i {
+                                    prev_active
+                                } else if i == 0 {
+                                    1
+                                } else {
+                                    0
+                                };
+                                if target < self.tabs.len() && target != i {
+                                    self.tab_press = Some((i, target, (x, y)));
+                                }
                             }
                             return;
                         }
@@ -3221,6 +3310,14 @@ impl App {
                 self.needs_redraw = true;
             }
             ElementState::Released => {
+                self.left_down = false;
+                self.tab_press = None;
+                if left {
+                    if let Some(drag) = self.tab_drag.take() {
+                        self.drop_tab_drag(drag, x, y);
+                        return;
+                    }
+                }
                 if !left {
                     let Some(pane) = self.pane_at(x, y) else { return };
                     if let Some(hit) = self.cell_at(pane, x, y) {
@@ -3258,6 +3355,19 @@ impl App {
 
     fn on_cursor_moved(&mut self, x: f32, y: f32) {
         self.pointer = (x, y);
+        if self.left_down {
+            if let Some((from, target, start)) = self.tab_press {
+                let moved = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
+                if self.tab_drag.is_none() && moved > 8.0 * self.scale {
+                    self.tab_drag = Some(TabDrag { from, target, pointer: (x, y) });
+                }
+            }
+        }
+        if let Some(drag) = self.tab_drag.as_mut() {
+            drag.pointer = (x, y);
+            self.needs_redraw = true;
+            return;
+        }
         match self.drag.clone() {
             Some(Drag::Divider(path)) => {
                 let area = self.content_rect();
@@ -3301,6 +3411,7 @@ impl App {
             }
         }
         self.refresh_hover_link();
+        self.update_hover_block();
     }
 
     fn on_mouse_wheel(&mut self, delta: MouseScrollDelta) {
@@ -3521,6 +3632,18 @@ impl App {
             for row in blocks::separator_rows(&p.block_marks, sb, p.scroll_offset.min(sb), vis_rows) {
                 let y = rect.y + (row as f32 + 1.0) * pane_metrics.height - 1.0 * scale;
                 renderer.fill_rect(DrawRect::new(rect.x, y, (rect.w - 6.0).max(0.0), 1.0 * scale), theme.accent.with_alpha(0.28));
+            }
+            if let Some((hover_pane, start_line, end_line)) = self.hover_block {
+                if hover_pane == *id {
+                    let top_abs = sb - p.scroll_offset.min(sb);
+                    let first = start_line.max(top_abs);
+                    let last = end_line.min(top_abs + vis_rows.saturating_sub(1));
+                    if first <= last {
+                        let y = rect.y + (first - top_abs) as f32 * pane_metrics.height;
+                        let h = (last - first + 1) as f32 * pane_metrics.height;
+                        renderer.fill_rect(DrawRect::new(rect.x, y, (rect.w - 6.0).max(0.0), h), theme.accent.with_alpha(0.07));
+                    }
+                }
             }
         }
         for (rect, _) in &dividers {
@@ -4039,6 +4162,32 @@ impl App {
             };
             let label = truncate_ui(&mut renderer, &label, 14.0 * scale, 500, w - 20.0 * scale);
             renderer.draw_text(x + 10.0 * scale, y + 8.0 * scale, &label, 14.0 * scale, 500, theme.chrome_fg);
+        }
+
+        // ---- tab drag indicator ----
+        if let Some(drag) = self.tab_drag.as_ref() {
+            let area = self.content_rect();
+            let (px, py) = drag.pointer;
+            if px >= area.x && px <= area.x + area.w && py >= area.y && py <= area.y + area.h && drag.from != drag.target && self.tabs.len() > 1 {
+                let dx = ((px - (area.x + area.w / 2.0)) / (area.w / 2.0).max(1.0)).abs();
+                let dy = ((py - (area.y + area.h / 2.0)) / (area.h / 2.0).max(1.0)).abs();
+                let preview = if dx >= dy {
+                    let half = area.w / 2.0;
+                    DrawRect::new(if px < area.x + half { area.x } else { area.x + half }, area.y, half, area.h)
+                } else {
+                    let half = area.h / 2.0;
+                    DrawRect::new(area.x, if py < area.y + half { area.y } else { area.y + half }, area.w, half)
+                };
+                renderer.fill_rect(preview, theme.accent.with_alpha(0.16));
+                renderer.stroke_rect(preview, theme.accent, 2.0 * scale);
+            }
+            let title = self.tab_title(&self.tabs[drag.from.min(self.tabs.len() - 1)]);
+            let label = truncate_ui(&mut renderer, &format!("Drag to a pane half to split: {title}"), 13.0 * scale, 600, self.width as f32 - 80.0 * scale);
+            let lw = renderer.text_width(&label, 13.0 * scale, 600);
+            let bx = ((self.width as f32 - lw) / 2.0).max(8.0);
+            let by = ui::TOP_BAR * scale + 12.0 * scale;
+            renderer.fill_rect(DrawRect::new(bx - 12.0 * scale, by - 6.0 * scale, lw + 24.0 * scale, 28.0 * scale), theme.chrome_bg);
+            renderer.draw_text(bx, by, &label, 13.0 * scale, 600, theme.accent);
         }
 
         // ---- form overlay (environment / git prompts) ----
