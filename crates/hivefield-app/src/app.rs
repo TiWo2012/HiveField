@@ -4458,31 +4458,31 @@ mod tests {
             Snippet { name: "git status".into(), text: "git status -sb".into() },
             Snippet { name: "list files".into(), text: "ls -la".into() },
         ];
-        let all = palette_entries_all("", &snippets, &[], &[]);
+        let all = palette_entries_all("", &snippets, &[], &[], &[]);
         assert_eq!(all.len(), commands::Command::ALL.len() + 2);
         assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
         assert_eq!(all.last().unwrap().label(), "Snippet: list files");
         assert_eq!(all.last().unwrap().shortcut(), "");
-        let git = palette_entries_all("git", &snippets, &[], &[]);
+        let git = palette_entries_all("git", &snippets, &[], &[], &[]);
         assert!(git.iter().any(|e| e.label() == "Snippet: git status"));
         assert!(!git.iter().any(|e| e.label() == "Snippet: list files"));
         assert!(git.iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::Git, .. })));
-        let snip = palette_entries_all("snippet list", &snippets, &[], &[]);
+        let snip = palette_entries_all("snippet list", &snippets, &[], &[], &[]);
         assert_eq!(snip, vec![PaletteEntry::Snippet { index: 1, label: "Snippet: list files".into() }]);
-        assert!(palette_entries_all("snippet nothing", &snippets, &[], &[]).is_empty());
+        assert!(palette_entries_all("snippet nothing", &snippets, &[], &[], &[]).is_empty());
         // No snippets configured: behaves like the command list alone.
-        assert_eq!(palette_entries_all("split", &[], &[], &[]).len(), 2);
+        assert_eq!(palette_entries_all("split", &[], &[], &[], &[]).len(), 2);
         // Agents add a New-tab and a Split-right entry each.
         let agents = agents::builtin_agents();
-        let agent_entries = palette_entries_all("agent codex", &snippets, &agents, &[]);
+        let agent_entries = palette_entries_all("agent codex", &snippets, &agents, &[], &[]);
         assert_eq!(agent_entries.len(), 2);
         assert_eq!(agent_entries[0].label(), "New tab: Codex");
         assert!(matches!(agent_entries[0], PaletteEntry::Agent { axis: None, .. }));
         assert_eq!(agent_entries[1].label(), "Split right: Codex");
         assert!(matches!(agent_entries[1], PaletteEntry::Agent { axis: Some(Axis::Horizontal), .. }));
-        let all_agents = palette_entries_all("agent", &[], &agents, &[]);
+        let all_agents = palette_entries_all("agent", &[], &agents, &[], &[]);
         assert_eq!(all_agents.len(), agents.len() * 2);
-        assert!(palette_entries_all("agent no-such", &[], &agents, &[]).is_empty());
+        assert!(palette_entries_all("agent no-such", &[], &agents, &[], &[]).is_empty());
     }
 
     #[test]
@@ -4509,24 +4509,24 @@ mod tests {
                 command: "echo pane".into(),
             },
         ];
-        let all = palette_entries_all("", &snippets, &[], &plugins);
+        let all = palette_entries_all("", &snippets, &[], &[], &plugins);
         // Commands first, then snippet, then plugins in order.
         assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
         assert_eq!(all[all.len() - 3].label(), "Snippet: git status");
         assert_eq!(all[all.len() - 2].label(), "Plugin: Hello: Greet");
         assert_eq!(all[all.len() - 1].label(), "Plugin: Split Tools: Pane info");
         assert_eq!(all[all.len() - 1].shortcut(), "");
-        let hello = palette_entries_all("plugin hello", &snippets, &[], &plugins);
+        let hello = palette_entries_all("plugin hello", &snippets, &[], &[], &plugins);
         assert_eq!(hello, vec![PaletteEntry::Plugin { index: 0, label: "Plugin: Hello: Greet".into() }]);
-        let greet = palette_entries_all("greet", &snippets, &[], &plugins);
+        let greet = palette_entries_all("greet", &snippets, &[], &[], &plugins);
         assert_eq!(greet.len(), 1);
         // A plugin whose name contains "split" is appended after the built-in
         // split commands, so the default selection still runs Split right.
-        let split = palette_entries_all("split", &snippets, &[], &plugins);
+        let split = palette_entries_all("split", &snippets, &[], &[], &plugins);
         assert!(matches!(split[0], PaletteEntry::Command { cmd: Command::SplitRight, .. }));
         assert!(matches!(split[1], PaletteEntry::Command { cmd: Command::SplitDown, .. }));
         assert!(matches!(split.last().unwrap(), PaletteEntry::Plugin { .. }));
-        assert!(palette_entries_all("plugin zzz", &snippets, &[], &plugins).is_empty());
+        assert!(palette_entries_all("plugin zzz", &snippets, &[], &[], &plugins).is_empty());
     }
 
     #[test]
@@ -4549,7 +4549,7 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert!(palette_entries_with_envs("env", &[], &[], &[]).is_empty());
         // The persistent-sessions toggle is discoverable in the palette.
-        assert!(palette_entries_all("persistent", &[], &[]).iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::PersistentSessions, .. })));
+        assert!(palette_entries_all("persistent", &[], &[], &[], &[]).iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::PersistentSessions, .. })));
     }
 
     #[test]
