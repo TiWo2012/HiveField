@@ -99,6 +99,7 @@ pub fn save_notifications(config_dir: &Path, config: &NotificationConfig) -> std
     std::fs::rename(&tmp, &path)
 }
 
+#[allow(dead_code)]
 pub fn parse_notifications(text: &str) -> NotificationConfig {
     match serde_json::from_str::<NotificationConfig>(text) {
         Ok(c) => c.sanitized(),

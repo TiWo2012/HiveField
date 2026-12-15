@@ -36,6 +36,8 @@ pub enum Command {
     PersistentSessions,
     CheckUpdates,
     SetNtfyTopic,
+    SetNtfyServer,
+    ReloadConfig,
     Workspace(u8),
     Help,
     Quit,
@@ -77,6 +79,8 @@ impl Command {
         Command::PersistentSessions,
         Command::CheckUpdates,
         Command::SetNtfyTopic,
+        Command::SetNtfyServer,
+        Command::ReloadConfig,
         Command::Workspace(1),
         Command::Workspace(2),
         Command::Workspace(3),
@@ -127,6 +131,8 @@ impl Command {
             Command::PersistentSessions => "Toggle persistent tmux sessions",
             Command::CheckUpdates => "Check for updates",
             Command::SetNtfyTopic => "Set ntfy topic…",
+            Command::SetNtfyServer => "Set ntfy server…",
+            Command::ReloadConfig => "Reload configuration files",
             Command::Workspace(n) => match n {
                 1 => "Workspace 1",
                 2 => "Workspace 2",
@@ -173,7 +179,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic => "",
+            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -222,12 +228,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 46);
+        assert_eq!(Command::ALL.len(), 48);
     }
 
     #[test]
@@ -243,7 +249,7 @@ mod tests {
         assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
         assert_eq!(palette_items("git"), vec![Command::Git]);
         assert_eq!(palette_items("settings"), vec![Command::Settings]);
-        assert_eq!(palette_items("file"), vec![Command::Files]);
+        assert_eq!(palette_items("file"), vec![Command::Files, Command::ReloadConfig]);
         assert_eq!(palette_items("broadcast"), vec![Command::Broadcast]);
         assert_eq!(palette_items("todo"), vec![Command::Todo]);
         assert_eq!(palette_items("special"), vec![Command::SpecialKeys]);
@@ -256,6 +262,8 @@ mod tests {
         assert_eq!(palette_items("workspace").len(), 10);
         assert_eq!(palette_items("prompt"), vec![Command::PrevPrompt, Command::NextPrompt]);
         assert_eq!(palette_items("sidebar"), vec![Command::Sidebar]);
+        assert_eq!(palette_items("ntfy"), vec![Command::SetNtfyTopic, Command::SetNtfyServer]);
+        assert_eq!(palette_items("reload"), vec![Command::ReloadConfig]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);

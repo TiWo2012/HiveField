@@ -185,6 +185,28 @@ pub fn block_at(marks: &[BlockMark], term: &Term, abs_line: usize) -> Option<Com
     block_at_with(marks, &get, abs_line)
 }
 
+/// Viewport rows (0-based within the visible grid) that should show a
+/// command-block separator: the bottom edge of each OSC 133 `D` (command end)
+/// mark visible in the current viewport. Sorted and de-duplicated.
+pub fn separator_rows(marks: &[BlockMark], scrollback: usize, offset: usize, rows: usize) -> Vec<usize> {
+    let offset = offset.min(scrollback);
+    let top = scrollback - offset;
+    let mut out: Vec<usize> = marks
+        .iter()
+        .filter(|m| m.kind == 'D')
+        .filter_map(|m| {
+            if m.line >= top && m.line < top + rows {
+                Some(m.line - top)
+            } else {
+                None
+            }
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +310,29 @@ mod tests {
         assert_eq!(block.command, "true");
         assert_eq!(block.output, "");
         assert_eq!(block.exit_code, Some(0));
+    }
+
+    #[test]
+    fn separator_rows_maps_visible_command_end_marks_to_viewport_rows() {
+        let mut marks = Vec::new();
+        record_mark(&mut marks, 'D', 10, 0, Some(0));
+        record_mark(&mut marks, 'A', 11, 0, None);
+        record_mark(&mut marks, 'D', 12, 0, Some(0));
+        record_mark(&mut marks, 'D', 30, 0, Some(0));
+        record_mark(&mut marks, 'D', 19, 0, Some(0));
+        // Scrollback 20, live bottom, 10 visible rows: lines 20..30 visible, so
+        // the mark at line 30 sits just below the viewport.
+        assert_eq!(separator_rows(&marks, 20, 0, 10), Vec::<usize>::new());
+        // One extra row brings the mark at line 30 into view (bottom row).
+        assert_eq!(separator_rows(&marks, 20, 0, 12), vec![10]);
+        // Scrolled up 15 lines: top = 5, rows 5..15 -> marks at 10 and 12.
+        assert_eq!(separator_rows(&marks, 20, 15, 10), vec![5, 7]);
+        // Scrolled to the top: top = 0, rows 0..14 include marks at 10 and 12.
+        assert_eq!(separator_rows(&marks, 20, 20, 14), vec![10, 12]);
+        // Offset larger than scrollback clamps.
+        assert_eq!(separator_rows(&marks, 20, 99, 14), vec![10, 12]);
+        // Marks outside the viewport are ignored; no marks -> empty.
+        assert!(separator_rows(&marks, 20, 0, 3).is_empty());
+        assert!(separator_rows(&[], 20, 0, 10).is_empty());
     }
 }

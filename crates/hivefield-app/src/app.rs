@@ -257,7 +257,8 @@ pub struct App {
     backend_diag: Vec<(String, String)>,
     copy_on_select: bool,
     ligatures: bool,
-    ntfy_prompt: Option<String>,
+    ntfy_prompt: Option<(bool, String)>, // (editing server?, text)
+    splash: bool,
     active_workspace: usize,
     stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
     rename: Option<RenameUi>,
@@ -389,6 +390,7 @@ impl App {
             copy_on_select,
             ligatures,
             ntfy_prompt: None,
+            splash: true,
             active_workspace: 0,
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
@@ -1126,28 +1128,39 @@ impl App {
                 self.ntfy_prompt = None;
             }
             WKey::Named(NamedKey::Enter) if !ctrl_or_alt => {
-                let topic = self.ntfy_prompt.take().unwrap_or_default().trim().to_string();
-                self.notifications.ntfy.topic = topic.clone();
+                let (server_edit, value) = self.ntfy_prompt.take().unwrap_or((false, String::new()));
+                let value = value.trim().to_string();
+                let msg = if server_edit {
+                    let server = if value.is_empty() { notify::DEFAULT_NTFY_SERVER.to_string() } else { value.clone() };
+                    self.notifications.ntfy.server = server.clone();
+                    format!("ntfy server set: {server}")
+                } else {
+                    self.notifications.ntfy.topic = value.clone();
+                    if value.is_empty() {
+                        "ntfy disabled (empty topic)".to_string()
+                    } else {
+                        format!("ntfy topic set: {value}")
+                    }
+                };
                 if let Some(dir) = &self.config_dir {
                     if let Err(e) = notify::save_notifications(dir, &self.notifications) {
                         log::warn!("could not save notification settings: {e}");
                     }
                 }
-                let msg = if topic.is_empty() { "ntfy disabled (empty topic)".to_string() } else { format!("ntfy topic set: {topic}") };
                 self.toast = Some((msg, Instant::now()));
             }
             WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
-                if let Some(text) = self.ntfy_prompt.as_mut() {
+                if let Some((_, text)) = self.ntfy_prompt.as_mut() {
                     text.pop();
                 }
             }
             WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
-                if let Some(text) = self.ntfy_prompt.as_mut() {
+                if let Some((_, text)) = self.ntfy_prompt.as_mut() {
                     text.push(' ');
                 }
             }
             WKey::Character(c) if !ctrl_or_alt => {
-                if let Some(text) = self.ntfy_prompt.as_mut() {
+                if let Some((_, text)) = self.ntfy_prompt.as_mut() {
                     text.push_str(c);
                 }
             }
@@ -1155,6 +1168,33 @@ impl App {
         }
         self.needs_redraw = true;
         true
+    }
+
+    fn reload_config(&mut self) {
+        let Some(dir) = self.config_dir.clone() else { return };
+        self.snippets = snippets::load_snippets(&dir);
+        self.agents = agents::load_agents(Some(&dir));
+        self.envs = envs::load_profiles(&dir);
+        self.notifications = notify::load_notifications(&dir);
+        self.plugin_commands = nplugins::load_plugins(Some(&dir));
+        self.persistent = tmux::load_settings(&dir).persistent;
+        if self.files_open {
+            self.refresh_files();
+        }
+        if self.todo_open {
+            self.refresh_todo();
+        }
+        self.toast = Some((
+            format!(
+                "Reloaded config: {} snippets, {} agents, {} environments, {} plugins",
+                self.snippets.len(),
+                self.agents.len(),
+                self.envs.len(),
+                self.plugin_commands.len()
+            ),
+            Instant::now(),
+        ));
+        self.needs_redraw = true;
     }
 
     fn set_cursor_blink(&mut self, value: bool) {
@@ -2358,9 +2398,14 @@ impl App {
                 self.toast = Some(("Checking for updates…".to_string(), Instant::now()));
             }
             Command::SetNtfyTopic => {
-                self.ntfy_prompt = Some(self.notifications.ntfy.topic.clone());
+                self.ntfy_prompt = Some((false, self.notifications.ntfy.topic.clone()));
                 self.needs_redraw = true;
             }
+            Command::SetNtfyServer => {
+                self.ntfy_prompt = Some((true, self.notifications.ntfy.server.clone()));
+                self.needs_redraw = true;
+            }
+            Command::ReloadConfig => self.reload_config(),
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
                 if let Some(cb) = self.clipboard() {
@@ -2478,6 +2523,11 @@ impl App {
         }
         let mods = self.modifiers;
         let key = event.logical_key.clone();
+        if self.splash {
+            self.splash = false;
+            self.needs_redraw = true;
+            return;
+        }
         if self.ntfy_prompt.is_some() && self.ntfy_prompt_key(&key, mods) {
             return;
         }
@@ -2642,6 +2692,11 @@ impl App {
         let left = mb == MouseButton::Left;
         match state {
             ElementState::Pressed => {
+                if self.splash {
+                    self.splash = false;
+                    self.needs_redraw = true;
+                    return;
+                }
                 if let Some(menu) = self.menu.take() {
                     let panel = self.menu_panel(&menu);
                     self.needs_redraw = true;
@@ -3022,6 +3077,11 @@ impl App {
     }
 
     fn on_mouse_wheel(&mut self, delta: MouseScrollDelta) {
+        if self.splash {
+            self.splash = false;
+            self.needs_redraw = true;
+            return;
+        }
         let lines = match delta {
             MouseScrollDelta::LineDelta(_, y) => y,
             MouseScrollDelta::PixelDelta(p) => p.y as f32 / 24.0,
@@ -3228,7 +3288,13 @@ impl App {
                 theme: Some(&draw_theme),
             };
             let draw_rect = DrawRect::new(rect.x, rect.y, rect.w, rect.h);
-            renderer.draw_terminal(&p.term, draw_rect, &style, &view);
+            let pane_metrics = renderer.draw_terminal(&p.term, draw_rect, &style, &view);
+            let vis_rows = ((rect.h / pane_metrics.height).floor() as usize).max(1).min(p.term.rows());
+            let sb = p.term.scrollback_len();
+            for row in blocks::separator_rows(&p.block_marks, sb, p.scroll_offset.min(sb), vis_rows) {
+                let y = rect.y + (row as f32 + 1.0) * pane_metrics.height - 1.0 * scale;
+                renderer.fill_rect(DrawRect::new(rect.x, y, (rect.w - 6.0).max(0.0), 1.0 * scale), theme.accent.with_alpha(0.28));
+            }
         }
         for (rect, _) in &dividers {
             renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.chrome_bg);
@@ -3732,16 +3798,48 @@ impl App {
         }
 
         // ---- ntfy topic prompt ----
-        if let Some(text) = self.ntfy_prompt.as_ref() {
+        if let Some((server_edit, text)) = self.ntfy_prompt.as_ref() {
             let w = (460.0 * scale).min(self.width as f32 - 20.0 * scale);
             let h = 36.0 * scale;
             let x = ((self.width as f32 - w) / 2.0).floor();
             let y = ui::TOP_BAR * scale + 10.0 * scale;
             renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
-            let label = format!("ntfy topic (server {}): {}", self.notifications.ntfy.server, text);
+            let label = if *server_edit {
+                format!("ntfy server: {text}")
+            } else {
+                format!("ntfy topic (server {}): {}", self.notifications.ntfy.server, text)
+            };
             let label = truncate_ui(&mut renderer, &label, 14.0 * scale, 500, w - 20.0 * scale);
             renderer.draw_text(x + 10.0 * scale, y + 8.0 * scale, &label, 14.0 * scale, 500, theme.chrome_fg);
+        }
+
+        // ---- splash overlay ----
+        if self.splash {
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.55));
+            let w = (520.0 * scale).min(self.width as f32 - 20.0 * scale);
+            let h = (300.0 * scale).min(self.height as f32 - 20.0 * scale);
+            let x = ((self.width as f32 - w) / 2.0).floor();
+            let y = ((self.height as f32 - h) / 2.0).floor();
+            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
+            renderer.draw_text(x + 24.0 * scale, y + 18.0 * scale, "hiveField", 28.0 * scale, 700, theme.accent);
+            let sub = format!("Native Vulkan terminal  ·  v{}", env!("CARGO_PKG_VERSION"));
+            renderer.draw_text(x + 24.0 * scale, y + 58.0 * scale, &sub, 13.0 * scale, 500, theme.chrome_fg.scale_rgb(0.8));
+            let cwd = files::display_path(&self.launch_dir, dirs::home_dir().as_deref());
+            let cwd = truncate_ui(&mut renderer, &cwd, UI_PX * scale, 500, w - 48.0 * scale);
+            renderer.draw_text(x + 24.0 * scale, y + 82.0 * scale, &cwd, UI_PX * scale, 500, theme.chrome_fg);
+            renderer.fill_rect(DrawRect::new(x + 20.0 * scale, y + 106.0 * scale, w - 40.0 * scale, 1.0 * scale), theme.border);
+            let lines = [
+                "Ctrl+Shift+P   Command palette",
+                "Ctrl+Shift+T   New tab        Ctrl+Shift+N   New window",
+                "Ctrl+Shift+D   Split right    Ctrl+Shift+O   File explorer",
+                "Ctrl+Shift+U   Todo.txt       F1             Keyboard shortcuts",
+            ];
+            for (i, line) in lines.iter().enumerate() {
+                renderer.draw_text(x + 24.0 * scale, y + (122.0 + i as f32 * 22.0) * scale, line, 12.0 * scale, 400, theme.chrome_fg.scale_rgb(0.75));
+            }
+            renderer.draw_text(x + 24.0 * scale, y + h - 34.0 * scale, "Press any key or click to begin", 13.0 * scale, 700, theme.accent);
         }
 
         // ---- context menu (topmost) ----
@@ -3831,7 +3929,9 @@ impl App {
         self.width = size.width;
         self.height = size.height;
         self.scale = scale;
-        if self.options.no_restore || !self.restore_workspace() {
+        if !self.options.no_restore && self.restore_workspace() {
+            self.splash = false;
+        } else {
             self.new_tab();
         }
         self.start_control_api();
