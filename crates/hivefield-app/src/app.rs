@@ -110,6 +110,16 @@ struct RenameUi {
     text: String,
 }
 
+struct SidebarRow {
+    tab: usize,
+    pane: PaneId,
+    title: String,
+    detail: String,
+    active: bool,
+    activity: bool,
+    exited: bool,
+}
+
 #[derive(Clone)]
 enum Drag {
     Divider(Vec<bool>),
@@ -205,6 +215,8 @@ pub struct App {
     last_tab_click: Option<(Instant, usize)>,
     snippets: Vec<Snippet>,
     agents: Vec<Agent>,
+    sidebar_open: bool,
+    sidebar_scroll: usize,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -299,6 +311,8 @@ impl App {
             last_tab_click: None,
             snippets,
             agents,
+            sidebar_open: false,
+            sidebar_scroll: 0,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -320,10 +334,19 @@ impl App {
         }
     }
 
+    fn sidebar_inset(&self) -> f32 {
+        if self.sidebar_open {
+            ui::SIDEBAR_W * self.scale
+        } else {
+            0.0
+        }
+    }
+
     fn content_rect(&self) -> layout::Rect {
         let top = ui::TOP_BAR * self.scale;
         let bottom = (ui::STATUS_BAR + if self.special_keys_open { ui::SPECIAL_BAR } else { 0.0 }) * self.scale;
-        layout::Rect::new(0.0, top, self.width as f32, (self.height as f32 - top - bottom).max(0.0))
+        let inset = self.sidebar_inset();
+        layout::Rect::new(inset, top, (self.width as f32 - inset).max(0.0), (self.height as f32 - top - bottom).max(0.0))
     }
 
     fn tab_bar_box(&self) -> Box2 {
@@ -1022,6 +1045,50 @@ impl App {
         }
     }
 
+    fn sidebar_rows(&self) -> Vec<SidebarRow> {
+        let mut rows = Vec::new();
+        for (ti, tab) in self.tabs.iter().enumerate() {
+            for pane_id in tab.layout.panes() {
+                let Some(p) = self.panes.get(&pane_id) else { continue };
+                let title = match &tab.name {
+                    Some(name) => name.clone(),
+                    None => {
+                        if p.title.is_empty() {
+                            "shell".to_string()
+                        } else {
+                            p.title.clone()
+                        }
+                    }
+                };
+                rows.push(SidebarRow {
+                    tab: ti,
+                    pane: pane_id,
+                    title,
+                    detail: format!("tab {}", ti + 1),
+                    active: ti == self.active_tab && pane_id == tab.active,
+                    activity: p.has_activity,
+                    exited: p.exited.is_some(),
+                });
+            }
+        }
+        rows
+    }
+
+    fn click_sidebar(&mut self, y: f32, list: Box2) {
+        let rows = self.sidebar_rows();
+        let row_h = ui::SIDEBAR_ROW_H * self.scale;
+        let Some(idx) = ui::list_row_at(list.y, list.h, y, self.sidebar_scroll, row_h) else { return };
+        let Some(row) = rows.get(idx) else { return };
+        if let Some(tab) = self.tabs.get_mut(row.tab) {
+            tab.active = row.pane;
+        }
+        self.active_tab = row.tab;
+        if let Some(p) = self.panes.get_mut(&row.pane) {
+            p.has_activity = false;
+        }
+        self.focus_changed();
+    }
+
     fn focus_changed(&mut self) {
         self.search = None;
         self.drag = None;
@@ -1680,6 +1747,11 @@ impl App {
             }
             Command::PrevPrompt => self.jump_prompt(false),
             Command::NextPrompt => self.jump_prompt(true),
+            Command::Sidebar => {
+                self.sidebar_open = !self.sidebar_open;
+                self.sidebar_scroll = 0;
+                self.needs_redraw = true;
+            }
             Command::SpecialKeys => {
                 self.special_keys_open = !self.special_keys_open;
                 self.needs_redraw = true;
@@ -2019,7 +2091,7 @@ impl App {
                     return;
                 }
                 if self.files_open && left {
-                    let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+                    let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom(), self.sidebar_inset());
                     if panel.contains(x, y) {
                         let row_h = 22.0 * self.scale;
                         let list_y = panel.y + 44.0 * self.scale;
@@ -2090,6 +2162,14 @@ impl App {
                         }
                     }
                     return;
+                }
+                if self.sidebar_open && left {
+                    let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
+                    if sb.contains(x, y) {
+                        let list = ui::sidebar_list_box(sb, self.scale);
+                        self.click_sidebar(y, list);
+                        return;
+                    }
                 }
                 if y < self.content_rect().y || y > self.content_rect().y + self.content_rect().h {
                     return;
@@ -2488,9 +2568,57 @@ impl App {
             renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.chrome_bg);
         }
 
+        // ---- sessions sidebar ----
+        if self.sidebar_open {
+            let sb = ui::sidebar_box(self.height as f32, scale, self.extra_bottom());
+            renderer.fill_rect(DrawRect::new(sb.x, sb.y, sb.w, sb.h), theme.chrome_bg);
+            renderer.fill_rect(DrawRect::new(sb.x + sb.w - 1.0 * scale, sb.y, 1.0 * scale, sb.h), theme.border);
+            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 10.0 * scale, "Sessions", 14.0 * scale, 700, theme.chrome_fg);
+            let ws = format!("Workspace {}/{}", self.active_workspace + 1, WORKSPACE_SLOTS);
+            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 30.0 * scale, &ws, 12.0 * scale, 600, theme.accent);
+            let cwd = files::display_path(&self.launch_dir, dirs::home_dir().as_deref());
+            let cwd = truncate_ui(&mut renderer, &cwd, 11.5 * scale, 400, sb.w - 24.0 * scale);
+            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 47.0 * scale, &cwd, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            renderer.fill_rect(DrawRect::new(sb.x + 8.0 * scale, sb.y + (ui::SIDEBAR_HEADER - 8.0) * scale, sb.w - 16.0 * scale, 1.0 * scale), theme.border);
+            let list = ui::sidebar_list_box(sb, scale);
+            let rows = self.sidebar_rows();
+            let row_h = ui::SIDEBAR_ROW_H * scale;
+            let visible = ((list.h / row_h).floor() as usize).max(1);
+            self.sidebar_scroll = self.sidebar_scroll.min(rows.len().saturating_sub(visible));
+            if rows.is_empty() {
+                renderer.draw_text(list.x + 8.0 * scale, list.y + 6.0 * scale, "(no sessions)", 12.0 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            }
+            for (i, row) in rows.iter().enumerate().skip(self.sidebar_scroll).take(visible) {
+                let ry = list.y + (i - self.sidebar_scroll) as f32 * row_h;
+                if row.active {
+                    renderer.fill_rect(DrawRect::new(list.x, ry, list.w, row_h - 2.0 * scale), theme.accent.with_alpha(0.22));
+                }
+                let prefix = if row.active { "▸ " } else { "  " };
+                let title = format!("{prefix}{}", row.title);
+                let fg = if row.exited { theme.chrome_fg.scale_rgb(0.55) } else { theme.chrome_fg };
+                let title = truncate_ui(&mut renderer, &title, 12.5 * scale, if row.active { 700 } else { 500 }, list.w - 64.0 * scale);
+                renderer.draw_text(list.x + 8.0 * scale, ry + 6.0 * scale, &title, 12.5 * scale, if row.active { 700 } else { 500 }, fg);
+                if row.activity {
+                    renderer.draw_text(list.x + list.w - 20.0 * scale, ry + 6.0 * scale, "●", 10.0 * scale, 700, theme.accent);
+                }
+                let detail_w = renderer.text_width(&row.detail, 10.5 * scale, 400);
+                renderer.draw_text(list.x + list.w - detail_w - 22.0 * scale - if row.activity { 8.0 * scale } else { 0.0 }, ry + 8.0 * scale, &row.detail, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+            }
+            let hints = [
+                "Ctrl+Shift+P  commands",
+                "Ctrl+Shift+T  new tab",
+                "Ctrl+Shift+D  split right",
+                "Ctrl+Shift+F  find",
+                "Ctrl+Shift+L  hide sidebar",
+            ];
+            for (i, hint) in hints.iter().enumerate() {
+                renderer.draw_text(sb.x + 12.0 * scale, sb.y + sb.h - 94.0 * scale + i as f32 * 16.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+            }
+        }
+
         // ---- file explorer ----
         if self.files_open {
-            let panel = ui::files_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
+            let panel = ui::files_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom(), self.sidebar_inset());
             renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
             let dir_text = self

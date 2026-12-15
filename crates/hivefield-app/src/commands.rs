@@ -26,6 +26,7 @@ pub enum Command {
     ScrollBottom,
     PrevPrompt,
     NextPrompt,
+    Sidebar,
     SpecialKeys,
     Diagnostics,
     Workspace(u8),
@@ -59,6 +60,7 @@ impl Command {
         Command::ScrollBottom,
         Command::PrevPrompt,
         Command::NextPrompt,
+        Command::Sidebar,
         Command::SpecialKeys,
         Command::Diagnostics,
         Command::Workspace(1),
@@ -101,6 +103,7 @@ impl Command {
             Command::ScrollBottom => "Scroll to bottom",
             Command::PrevPrompt => "Previous prompt",
             Command::NextPrompt => "Next prompt",
+            Command::Sidebar => "Toggle sidebar",
             Command::SpecialKeys => "Toggle special-keys bar",
             Command::Diagnostics => "Copy diagnostics",
             Command::Workspace(n) => match n {
@@ -146,6 +149,7 @@ impl Command {
             Command::ScrollBottom => "Ctrl+Shift+End",
             Command::PrevPrompt => "Ctrl+Shift+Up",
             Command::NextPrompt => "Ctrl+Shift+Down",
+            Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
             Command::Diagnostics => "",
             Command::Workspace(n) => match n {
@@ -201,7 +205,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 38);
+        assert_eq!(Command::ALL.len(), 39);
     }
 
     #[test]
@@ -227,6 +231,7 @@ mod tests {
         assert_eq!(palette_items("ctrl+0"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("workspace").len(), 10);
         assert_eq!(palette_items("prompt"), vec![Command::PrevPrompt, Command::NextPrompt]);
+        assert_eq!(palette_items("sidebar"), vec![Command::Sidebar]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());

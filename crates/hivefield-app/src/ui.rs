@@ -3,6 +3,10 @@
 pub const TOP_BAR: f32 = 34.0;
 pub const STATUS_BAR: f32 = 22.0;
 pub const SPECIAL_BAR: f32 = 30.0;
+pub const SIDEBAR_W: f32 = 236.0;
+pub const SIDEBAR_ROW_H: f32 = 30.0;
+pub const SIDEBAR_HEADER: f32 = 68.0;
+pub const SIDEBAR_FOOTER: f32 = 104.0;
 pub const TAB_MIN_W: f32 = 110.0;
 pub const TAB_MAX_W: f32 = 220.0;
 pub const TAB_GAP: f32 = 4.0;
@@ -229,13 +233,29 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     SettingsLayout { panel, theme_rows, font_minus, font_plus, font_family_minus, font_family_plus, close }
 }
 
-/// Left-hand file explorer panel (between the tab and bottom bars).
-/// `extra_bottom` is the height of the special-keys bar when it is open.
-pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
+/// Left-hand sessions sidebar (below the tab bar, above the bottom bars).
+pub fn sidebar_box(window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
     let top = TOP_BAR * scale;
     let bottom = STATUS_BAR * scale + extra_bottom;
-    let w = (window_w * 0.34).clamp(220.0 * scale, 360.0 * scale).min(window_w);
-    Box2::new(6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
+    Box2::new(0.0, top, SIDEBAR_W * scale, (window_h - top - bottom).max(0.0))
+}
+
+/// Geometry of the scrollable session list inside the sidebar.
+pub fn sidebar_list_box(sidebar: Box2, scale: f32) -> Box2 {
+    let y = sidebar.y + SIDEBAR_HEADER * scale;
+    let h = (sidebar.h - (SIDEBAR_HEADER + SIDEBAR_FOOTER) * scale).max(0.0);
+    Box2::new(sidebar.x + 4.0 * scale, y, (sidebar.w - 8.0 * scale).max(0.0), h)
+}
+
+/// Left-hand file explorer panel (between the tab and bottom bars).
+/// `extra_bottom` is the height of the special-keys bar when it is open;
+/// `left_inset` is the width of the sessions sidebar when it is open.
+pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32, left_inset: f32) -> Box2 {
+    let top = TOP_BAR * scale;
+    let bottom = STATUS_BAR * scale + extra_bottom;
+    let available = (window_w - left_inset).max(0.0);
+    let w = (window_w * 0.34).clamp(220.0 * scale, 360.0 * scale).min(available);
+    Box2::new(left_inset + 6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
 }
 
 /// Lay out special-key buttons left to right from their measured label
@@ -467,6 +487,27 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_geometry_splits_header_list_and_footer() {
+        let sidebar = sidebar_box(700.0, 1.0, 0.0);
+        assert_eq!(sidebar, Box2::new(0.0, TOP_BAR, SIDEBAR_W, 700.0 - TOP_BAR - STATUS_BAR));
+        let list = sidebar_list_box(sidebar, 1.0);
+        assert_eq!(list.x, 4.0);
+        assert_eq!(list.y, TOP_BAR + SIDEBAR_HEADER);
+        assert_eq!(list.y + list.h, sidebar.y + sidebar.h - SIDEBAR_FOOTER);
+        // With the special-keys bar open the sidebar ends above both bars.
+        let with_bar = sidebar_box(700.0, 1.0, SPECIAL_BAR);
+        assert_eq!(with_bar.y + with_bar.h, 700.0 - STATUS_BAR - SPECIAL_BAR);
+        // Rows inside the list map to session indices with scrolling.
+        assert_eq!(list_row_at(list.y, list.h, list.y + 2.0, 0, SIDEBAR_ROW_H), Some(0));
+        assert_eq!(list_row_at(list.y, list.h, list.y + SIDEBAR_ROW_H + 1.0, 2, SIDEBAR_ROW_H), Some(3));
+        assert_eq!(list_row_at(list.y, list.h, list.y - 1.0, 0, SIDEBAR_ROW_H), None);
+        // Tiny windows collapse the list instead of underflowing.
+        let tiny = sidebar_box(50.0, 1.0, 0.0);
+        let list = sidebar_list_box(tiny, 1.0);
+        assert!(list.h >= 0.0);
+    }
+
+    #[test]
     fn special_keys_layout_places_buttons_left_to_right_and_hits_them() {
         let area = Box2::new(0.0, 648.0, 600.0, SPECIAL_BAR);
         let widths = vec![20.0, 24.0, 40.0, 40.0, 20.0, 20.0];
@@ -495,16 +536,21 @@ mod tests {
 
     #[test]
     fn files_panel_sits_on_the_left_and_list_rows_map_to_entries() {
-        let p = files_panel_box(1100.0, 700.0, 1.0, 0.0);
+        let p = files_panel_box(1100.0, 700.0, 1.0, 0.0, 0.0);
         assert_eq!(p.x, 6.0);
         assert_eq!(p.w, 360.0);
         assert_eq!(p.y, 40.0);
         assert_eq!(p.y + p.h, 700.0 - 22.0 - 6.0);
-        let p = files_panel_box(500.0, 300.0, 1.0, 0.0);
+        let p = files_panel_box(500.0, 300.0, 1.0, 0.0, 0.0);
         assert_eq!(p.w, 220.0);
         // With the special-keys bar open the panel ends above both bars.
-        let with_bar = files_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR);
+        let with_bar = files_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR, 0.0);
         assert_eq!(with_bar.y + with_bar.h, 700.0 - 22.0 - SPECIAL_BAR - 6.0);
+        // With the sidebar open the explorer shifts right by its width.
+        let inset = SIDEBAR_W;
+        let with_sidebar = files_panel_box(1100.0, 700.0, 1.0, 0.0, inset);
+        assert_eq!(with_sidebar.x, inset + 6.0);
+        assert!(with_sidebar.x + with_sidebar.w <= 1100.0);
         assert_eq!(list_row_at(100.0, 200.0, 100.0, 0, 22.0), Some(0));
         assert_eq!(list_row_at(100.0, 200.0, 121.0, 0, 22.0), Some(0));
         assert_eq!(list_row_at(100.0, 200.0, 122.0, 3, 22.0), Some(4));

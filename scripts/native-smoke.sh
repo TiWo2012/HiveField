@@ -159,6 +159,12 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+r; sleep 0.4
     xdotool type --delay 30 -- "-renamed"; sleep 0.3; xdotool key Return; sleep 0.4
     snap rename.png
+    xdotool key ctrl+shift+l; sleep 0.5
+    snap sidebar.png
+    # Click the first session row (split tab) to focus it.
+    xdotool mousemove 60 117 click 1; sleep 0.5
+    snap sidebar_focus.png
+    xdotool key ctrl+shift+l; sleep 0.3
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -248,6 +254,14 @@ if cmp -s "$out/ws2.png" "$out/ws1.png"; then
 fi
 if cmp -s "$out/ws1.png" "$out/rename.png"; then
     echo "native-smoke: FAIL — renaming a tab did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/rename.png" "$out/sidebar.png"; then
+    echo "native-smoke: FAIL — sidebar did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/sidebar.png" "$out/sidebar_focus.png"; then
+    echo "native-smoke: FAIL — clicking a sidebar session did not change the screen" >&2
     exit 1
 fi
 grep -q '"name": "Smoke Agent-renamed"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: renamed tab was not saved" >&2; cat "$out"/config/dev.hivefield.terminal/native-workspace-*.json >&2; exit 1; }
