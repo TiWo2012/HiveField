@@ -133,8 +133,8 @@ Test coverage today (≈210 tests):
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
-| `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
-| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
+| `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize reflow (shrink/grow round-trips, scrollback expansion/collapse, hard newlines, cursor logical position, wide-glyph boundaries, alt-screen overlap, no-op same size), selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
+| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature run shaping/caching with ligature font, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes, ligature pixel changes, translucent theme backgrounds blending over underlying content) |
 | `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
@@ -142,6 +142,9 @@ Test coverage today (≈210 tests):
 | Area | State |
 |---|---|
 | Shell in a PTY, colours, truecolor, cursor, wide chars, combining marks | works |
+| Reflow on resize (soft-wrap tracking, cursor logical position, wide-glyph integrity, bounded scrollback; alt screen keeps overlap) | works |
+| Font ligatures (opt-in shaped runs cached per text/style; `Renderer::set_ligatures` or `TerminalStyle::ligatures`) | works |
+| Translucent theme backgrounds (alpha-blended over content below; glyphs/selection stay opaque) | works |
 | Tabs, split panes, draggable dividers, focus, close pane, tab cycling | works |
 | Scrollback (10k lines), wheel scrolling, Ctrl+Shift+Home/End, scrollbar | works |
 | Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste) | works |
@@ -191,13 +194,14 @@ In rough priority order:
    code in `crates/hivefield-app/src/session.rs`.
 3. **Chrome parity** — worktree isolation for agent sessions, agent
    awareness/output classification, full settings pages, block actions
-   (rerun/copy block), transparency. (Git changes, file explorer, todo.txt and
-   broadcast are now native; the git panel is read-only and refreshes from
-   `git status` every couple of seconds; the settings overlay covers themes,
-   font size, font family and zoom.)
-4. **Terminal details** — reflow on resize (currently overlap-preserving, not
-   reflowing), ligatures, command-block UI (jump-to-prompt works from OSC 133
-   marks; rerun/copy-block actions are not built yet), transparency.
+   (rerun/copy block), a UI setting for translucent windows/themes. (Git
+   changes, file explorer, todo.txt and broadcast are now native; the git panel
+   is read-only and refreshes from `git status` every couple of seconds; the
+   settings overlay covers themes, font size, font family and zoom.)
+4. **Terminal details** — command-block UI (jump-to-prompt works from OSC 133
+   marks; rerun/copy-block actions are not built yet), ligature toggle in the
+   settings UI (renderer support is opt-in), theme alpha controls. Reflow on
+   resize, ligature shaping and translucent background blending are done.
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.

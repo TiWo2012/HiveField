@@ -360,6 +360,7 @@ impl App {
             bold_weight: 700,
             italic: false,
             family: self.font_family.clone(),
+            ligatures: false,
         }
     }
 
