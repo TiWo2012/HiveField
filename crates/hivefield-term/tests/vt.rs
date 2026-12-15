@@ -384,8 +384,8 @@ fn osc52_and_osc133_and_osc7_events() {
     t.feed(b"\x1b]7;file://host/tmp\x07");
     let events = t.take_events();
     assert!(events.contains(&TermEvent::ClipboardStore("hi".into())), "{events:?}");
-    assert!(events.contains(&TermEvent::PromptMark { kind: 'A', exit_code: None }), "{events:?}");
-    assert!(events.contains(&TermEvent::PromptMark { kind: 'D', exit_code: Some(3) }), "{events:?}");
+    assert!(events.contains(&TermEvent::PromptMark { kind: 'A', line: 0, col: 0, exit_code: None }), "{events:?}");
+    assert!(events.contains(&TermEvent::PromptMark { kind: 'D', line: 0, col: 0, exit_code: Some(3) }), "{events:?}");
     assert!(events.contains(&TermEvent::WorkingDirectory("file://host/tmp".into())), "{events:?}");
 }
 

@@ -2,6 +2,7 @@
 
 mod agents;
 mod app;
+mod blocks;
 mod commands;
 mod config;
 mod envs;
@@ -32,6 +33,9 @@ pub struct Options {
     pub font: Option<String>,
     pub font_size: Option<f32>,
     pub no_restore: bool,
+    /// Create a transparent window so the opacity setting can reveal the
+    /// desktop (needs a compositor; off by default).
+    pub transparent: bool,
     pub validation: bool,
 }
 
@@ -59,6 +63,7 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--help" | "-h" => help = true,
             "--validation" => options.validation = true,
             "--no-restore" => options.no_restore = true,
+            "--transparent" => options.transparent = true,
             "--font" => match iter.next() {
                 Some(font) => options.font = Some(font),
                 None => return Cli::Error("--font needs a family name".into()),
@@ -127,6 +132,7 @@ fn help_text() -> String {
          \x20   --font <FAMILY>          Terminal font family (default: system monospace).\n\
          \x20   --font-size <PX>         Terminal font size in pixels (default 15).\n\
          \x20   --no-restore             Do not restore the previous tabs/splits for this directory.\n\
+         \x20   --transparent            Create a transparent window (needs a compositor; honours the opacity setting).\n\
          \x20   --validation             Enable Vulkan validation layers when installed.\n\
          \x20   -V, --version            Print version and exit.\n\
          \x20   -h, --help               Print this help and exit.\n\n\
@@ -325,6 +331,16 @@ mod tests {
     #[test]
     fn bad_arguments_report_errors_instead_of_panicking() {
         assert!(matches!(parse(&["hivefield", "--nope"]), Cli::Error(m) if m.contains("--nope")));
+    }
+
+    #[test]
+    fn transparent_flag_opts_into_alpha_window() {
+        assert!(!Options::default().transparent);
+        match parse(&["hivefield", "--transparent"]) {
+            Cli::Run(o) => assert!(o.transparent),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(parse(&["hivefield", "--doctor", "--transparent"]), Cli::Doctor(o) if o.transparent));
         assert!(matches!(parse(&["hivefield", "--shell"]), Cli::Error(m) if m.contains("--shell")));
         assert!(matches!(parse(&["hivefield", "--cwd"]), Cli::Error(m) if m.contains("--cwd")));
         assert!(matches!(parse(&["hivefield", "--theme"]), Cli::Error(m) if m.contains("--theme")));
@@ -338,5 +354,6 @@ mod tests {
         assert!(h.contains("never chosen implicitly"));
         assert!(h.contains("Ctrl+Shift+P"));
         assert!(h.contains("--doctor"));
+        assert!(h.contains("--transparent"));
     }
 }

@@ -28,6 +28,9 @@ pub enum Command {
     NextPrompt,
     Sidebar,
     SpecialKeys,
+    CopyLastOutput,
+    CopyLastCommand,
+    RerunLastCommand,
     Diagnostics,
     PersistentSessions,
     Workspace(u8),
@@ -63,6 +66,9 @@ impl Command {
         Command::NextPrompt,
         Command::Sidebar,
         Command::SpecialKeys,
+        Command::CopyLastOutput,
+        Command::CopyLastCommand,
+        Command::RerunLastCommand,
         Command::Diagnostics,
         Command::PersistentSessions,
         Command::Workspace(1),
@@ -107,6 +113,9 @@ impl Command {
             Command::NextPrompt => "Next prompt",
             Command::Sidebar => "Toggle sidebar",
             Command::SpecialKeys => "Toggle special-keys bar",
+            Command::CopyLastOutput => "Copy last command output",
+            Command::CopyLastCommand => "Copy last command",
+            Command::RerunLastCommand => "Rerun last command",
             Command::Diagnostics => "Copy diagnostics",
             Command::PersistentSessions => "Toggle persistent tmux sessions",
             Command::Workspace(n) => match n {
@@ -154,7 +163,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions => "",
+            Command::Diagnostics | Command::PersistentSessions | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -203,12 +212,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions) {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 40);
+        assert_eq!(Command::ALL.len(), 43);
     }
 
     #[test]
@@ -237,6 +246,9 @@ mod tests {
         assert_eq!(palette_items("sidebar"), vec![Command::Sidebar]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
+        assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);
+        assert_eq!(palette_items("last command"), vec![Command::CopyLastOutput, Command::CopyLastCommand, Command::RerunLastCommand]);
+        assert_eq!(palette_items("last command output"), vec![Command::CopyLastOutput]);
         assert!(palette_items("no-such-command").is_empty());
     }
 

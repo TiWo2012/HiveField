@@ -200,8 +200,8 @@ pub fn scroll_offset_at(y: f32, top: f32, height: f32, rows: usize, scrollback: 
     ((scrollback as f32) * (1.0 - frac)).round().clamp(0.0, scrollback as f32) as usize
 }
 
-/// Geometry of the settings overlay (theme list, font-size and font-family
-/// buttons, close).
+/// Geometry of the settings overlay (theme list, font/line-height/bold/
+/// opacity steppers, copy-on-select and cursor-blink checkboxes, close).
 pub struct SettingsLayout {
     pub panel: Box2,
     pub theme_rows: Vec<Box2>,
@@ -209,28 +209,74 @@ pub struct SettingsLayout {
     pub font_plus: Box2,
     pub font_family_minus: Box2,
     pub font_family_plus: Box2,
+    pub line_minus: Box2,
+    pub line_plus: Box2,
+    pub bold_prev: Box2,
+    pub bold_next: Box2,
+    pub copy_on_select: Box2,
+    pub cursor_blink: Box2,
+    pub opacity_minus: Box2,
+    pub opacity_plus: Box2,
     pub close: Box2,
 }
+
+pub const SETTINGS_ROW_STEP: f32 = 34.0;
 
 pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: f32) -> SettingsLayout {
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
     let rows_h = theme_count as f32 * 28.0 * scale;
-    let h = 176.0 * scale + rows_h;
     let x = ((window_w - w) / 2.0).floor().max(0.0);
+    // One row each: font size, font family, line height, bold weight,
+    // copy-on-select, cursor blink, opacity, plus 28px for the hint line.
+    let font_y_off = 60.0 * scale + rows_h + 18.0 * scale;
+    let h = font_y_off + 7.0 * SETTINGS_ROW_STEP * scale + 32.0 * scale;
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let mut theme_rows = Vec::with_capacity(theme_count);
     for i in 0..theme_count {
         theme_rows.push(Box2::new(x + 16.0 * scale, y + (60.0 + i as f32 * 28.0) * scale, w - 32.0 * scale, 26.0 * scale));
     }
-    let font_y = y + 60.0 * scale + rows_h + 18.0 * scale;
-    let font_minus = Box2::new(x + w - 96.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
-    let font_plus = Box2::new(x + w - 46.0 * scale, font_y, 30.0 * scale, 24.0 * scale);
-    let family_y = font_y + 34.0 * scale;
-    let font_family_minus = Box2::new(x + w - 96.0 * scale, family_y, 30.0 * scale, 24.0 * scale);
-    let font_family_plus = Box2::new(x + w - 46.0 * scale, family_y, 30.0 * scale, 24.0 * scale);
+    let font_y = y + font_y_off;
+    let plus_x = x + w - 46.0 * scale;
+    let minus_x = x + w - 96.0 * scale;
+    let btn_w = 30.0 * scale;
+    let btn_h = 24.0 * scale;
+    let font_minus = Box2::new(minus_x, font_y, btn_w, btn_h);
+    let font_plus = Box2::new(plus_x, font_y, btn_w, btn_h);
+    let family_y = font_y + SETTINGS_ROW_STEP * scale;
+    let font_family_minus = Box2::new(minus_x, family_y, btn_w, btn_h);
+    let font_family_plus = Box2::new(plus_x, family_y, btn_w, btn_h);
+    let line_y = family_y + SETTINGS_ROW_STEP * scale;
+    let line_minus = Box2::new(minus_x, line_y, btn_w, btn_h);
+    let line_plus = Box2::new(plus_x, line_y, btn_w, btn_h);
+    let bold_y = line_y + SETTINGS_ROW_STEP * scale;
+    let bold_prev = Box2::new(minus_x, bold_y, btn_w, btn_h);
+    let bold_next = Box2::new(plus_x, bold_y, btn_w, btn_h);
+    let copy_y = bold_y + SETTINGS_ROW_STEP * scale;
+    let copy_on_select = Box2::new(plus_x, copy_y, btn_w, btn_h);
+    let blink_y = copy_y + SETTINGS_ROW_STEP * scale;
+    let cursor_blink = Box2::new(plus_x, blink_y, btn_w, btn_h);
+    let opacity_y = blink_y + SETTINGS_ROW_STEP * scale;
+    let opacity_minus = Box2::new(minus_x, opacity_y, btn_w, btn_h);
+    let opacity_plus = Box2::new(plus_x, opacity_y, btn_w, btn_h);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
-    SettingsLayout { panel, theme_rows, font_minus, font_plus, font_family_minus, font_family_plus, close }
+    SettingsLayout {
+        panel,
+        theme_rows,
+        font_minus,
+        font_plus,
+        font_family_minus,
+        font_family_plus,
+        line_minus,
+        line_plus,
+        bold_prev,
+        bold_next,
+        copy_on_select,
+        cursor_blink,
+        opacity_minus,
+        opacity_plus,
+        close,
+    }
 }
 
 /// Left-hand sessions sidebar (below the tab bar, above the bottom bars).
@@ -474,16 +520,39 @@ mod tests {
         assert!(l.font_minus.x < l.font_plus.x);
         assert!(l.font_family_minus.y > l.font_minus.y, "font family row is below font size");
         assert!(l.font_family_minus.x < l.font_family_plus.x);
-        assert!(l_font_inside(&l));
+        assert!(l.line_minus.y > l.font_family_minus.y, "line height row is below font family");
+        assert!(l.line_minus.x < l.line_plus.x);
+        assert!(l.bold_prev.y > l.line_minus.y, "bold row is below line height");
+        assert!(l.bold_prev.x < l.bold_next.x);
+        assert!(l.copy_on_select.y > l.bold_prev.y, "copy-on-select is below bold");
+        assert!(l.cursor_blink.y > l.copy_on_select.y, "cursor blink is below copy-on-select");
+        assert!(l.opacity_minus.y > l.cursor_blink.y, "opacity is below cursor blink");
+        assert!(l.opacity_minus.x < l.opacity_plus.x);
+        assert!(l_controls_inside(&l));
         assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w && l.close.y >= l.panel.y);
+        // The full 10-theme panel fits inside the default 1100x700 window.
+        let ten = settings_layout(1100.0, 700.0, 10, 1.0);
+        assert!(ten.panel.y >= 0.0 && ten.panel.y + ten.panel.h <= 700.0, "10-theme panel must fit in 700px");
+        assert!(ten.panel.x >= 0.0 && ten.panel.x + ten.panel.w <= 1100.0);
         // Small windows keep the panel on-screen.
         let small = settings_layout(300.0, 200.0, 4, 1.0);
         assert!(small.panel.w <= 300.0 && small.panel.x >= 0.0 && small.panel.y >= 0.0);
     }
 
-    fn l_font_inside(l: &SettingsLayout) -> bool {
-        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y + b.h <= l.panel.y + l.panel.h;
-        inside(l.font_minus) && inside(l.font_plus) && inside(l.font_family_minus) && inside(l.font_family_plus)
+    fn l_controls_inside(l: &SettingsLayout) -> bool {
+        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y >= l.panel.y && b.y + b.h <= l.panel.y + l.panel.h;
+        inside(l.font_minus)
+            && inside(l.font_plus)
+            && inside(l.font_family_minus)
+            && inside(l.font_family_plus)
+            && inside(l.line_minus)
+            && inside(l.line_plus)
+            && inside(l.bold_prev)
+            && inside(l.bold_next)
+            && inside(l.copy_on_select)
+            && inside(l.cursor_blink)
+            && inside(l.opacity_minus)
+            && inside(l.opacity_plus)
     }
 
     #[test]

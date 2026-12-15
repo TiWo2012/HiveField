@@ -115,10 +115,12 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+comma; sleep 0.5
     # Click the third theme row (Nord), then the font-family next button.
     # Coordinates assume 10 themes on an 1100x700 window at scale 1:
-    # panel height = 176 + 10*28 = 456, top = 122, rows start at +60,
-    # font-family row = top + 60 + 280 + 18 + 34, buttons near the right edge.
-    xdotool mousemove 550 251 click 1; sleep 0.4
-    xdotool mousemove 749 526 click 1; sleep 0.4
+    # panel height = 60 + 10*28 + 18 + 7*34 + 32 = 628, top = 36,
+    # rows start at top+60 (row 3 centre = top+60+2*28+13 = 165),
+    # font-family row = top + 60 + 280 + 18 + 34 = 428 (button centre 440),
+    # buttons near the right edge (plus x = panel.x + 460 - 46 + 15 = 749).
+    xdotool mousemove 550 165 click 1; sleep 0.4
+    xdotool mousemove 749 440 click 1; sleep 0.4
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+o; sleep 0.6
