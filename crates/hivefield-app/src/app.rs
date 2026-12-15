@@ -20,6 +20,7 @@ use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use crate::agents::{self, Agent};
+use crate::awareness::{AgentState, Awareness};
 use crate::blocks::{self, BlockMark, CommandBlock};
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
@@ -28,11 +29,13 @@ use crate::files::{self, FileEntry};
 use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
+use crate::notify::{self, NotificationConfig};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::snippets::{self, Snippet};
 use crate::tmux;
 use crate::todo;
 use crate::ui::{self, Box2, TabHit};
+use crate::worktree;
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
 use crate::Options;
 
@@ -65,8 +68,13 @@ struct PaneState {
     /// All OSC 133 marks (A/B/C/D) with absolute line, column and exit code;
     /// used to derive command blocks.
     block_marks: Vec<BlockMark>,
+    /// Output-derived activity tracker for the sessions sidebar/notifications.
+    awareness: Awareness,
+    /// Throwaway git worktree this pane's agent runs in, if any.
+    worktree: Option<PathBuf>,
+    /// Repository the worktree belongs to.
+    worktree_repo: Option<PathBuf>,
 }
-
 
 /// Kill a pane's PTY and its external backing resources (tmux session,
 /// container). Used on pane-removal paths; quitting the app keeps tmux
@@ -144,6 +152,7 @@ struct SidebarRow {
     active: bool,
     activity: bool,
     exited: bool,
+    state: AgentState,
 }
 
 #[derive(Clone)]
@@ -260,6 +269,15 @@ pub struct App {
     todo_selected: usize,
     todo_scroll: usize,
     todo_error: Option<String>,
+    notifications: NotificationConfig,
+}
+
+fn pane_label(p: &PaneState) -> String {
+    if p.title.trim().is_empty() {
+        "shell".to_string()
+    } else {
+        p.title.clone()
+    }
 }
 
 impl App {
@@ -294,6 +312,7 @@ impl App {
         let agents = agents::load_agents(config_dir.as_deref());
         let envs = config_dir.as_deref().map(envs::load_profiles).unwrap_or_default();
         let persistent = config_dir.as_deref().map(tmux::load_settings).unwrap_or_default().persistent;
+        let notifications = config_dir.as_deref().map(notify::load_notifications).unwrap_or_default();
         Self {
             options,
             proxy,
@@ -376,6 +395,7 @@ impl App {
             todo_selected: 0,
             todo_scroll: 0,
             todo_error: None,
+            notifications,
         }
     }
 
@@ -567,6 +587,9 @@ impl App {
                 tmux_session,
                 container,
                 block_marks: Vec::new(),
+                awareness: Awareness::new(Instant::now()),
+                worktree: None,
+                worktree_repo: None,
             },
         );
         Ok(id)
@@ -611,8 +634,8 @@ impl App {
             Ok(id) => {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if !tab.split_active(id, axis) {
-                        if let Some(mut p) = self.panes.remove(&id) {
-                            terminate_pane(&mut p);
+                        if let Some(p) = self.panes.remove(&id) {
+                            self.dispose_pane(p);
                         }
                     }
                 }
@@ -628,8 +651,8 @@ impl App {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
         let id = tab.active;
         let tab_stays = tab.remove_pane(id);
-        if let Some(mut p) = self.panes.remove(&id) {
-            terminate_pane(&mut p);
+        if let Some(p) = self.panes.remove(&id) {
+            self.dispose_pane(p);
         }
         if !tab_stays {
             self.tabs.remove(self.active_tab);
@@ -650,8 +673,8 @@ impl App {
         }
         let tab = self.tabs.remove(index);
         for id in tab.layout.panes() {
-            if let Some(mut p) = self.panes.remove(&id) {
-                terminate_pane(&mut p);
+            if let Some(p) = self.panes.remove(&id) {
+                self.dispose_pane(p);
             }
         }
         if self.tabs.is_empty() {
@@ -811,8 +834,8 @@ impl App {
             let live = if failed { None } else { restore_layout(saved_layout, &map) };
             let Some(live) = live else {
                 for id in ids {
-                    if let Some(mut p) = self.panes.remove(&id) {
-                        terminate_pane(&mut p);
+                    if let Some(p) = self.panes.remove(&id) {
+                        self.dispose_pane(p);
                     }
                 }
                 continue;
@@ -1238,6 +1261,7 @@ impl App {
                     active: ti == self.active_tab && pane_id == tab.active,
                     activity: p.has_activity,
                     exited: p.exited.is_some(),
+                    state: p.awareness.peek(Instant::now()),
                 });
             }
         }
@@ -1374,6 +1398,101 @@ impl App {
         }
     }
 
+    /// Kill a pane's PTY and clean up any throwaway worktree it owns.
+    fn dispose_pane(&mut self, mut p: PaneState) {
+        terminate_pane(&mut p);
+        if let (Some(wt), Some(repo)) = (p.worktree.take(), p.worktree_repo.take()) {
+            let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
+            match worktree::remove_worktree(&repo, &wt) {
+                Ok(true) => {
+                    log::info!("removed worktree {} (discarded uncommitted changes)", wt.display());
+                    self.toast = Some((format!("Removed worktree {name} (discarded uncommitted changes)"), Instant::now()));
+                }
+                Ok(false) => log::info!("removed worktree {}", wt.display()),
+                Err(e) => log::warn!("could not remove worktree {}: {e}", wt.display()),
+            }
+        }
+    }
+
+    fn fire_awareness_notification(&mut self, label: String, next: AgentState, reason: &str, now: Instant) {
+        let (title, body) = notify::notification_text(&label, next, reason);
+        notify::dispatch(&self.notifications, &title, &body);
+        log::info!("notification: {title} — {body}");
+        self.toast = Some((title, now));
+        self.needs_redraw = true;
+    }
+
+    /// Re-classify every pane at `now`, redraw on changes and notify for
+    /// background transitions. Returns true while any pane has a pending
+    /// timed transition (so the event loop keeps ticking).
+    fn tick_awareness(&mut self, now: Instant) -> bool {
+        let active_pane = self.active_pane_id();
+        let mut busy = false;
+        let mut transitions: Vec<(PaneId, String, AgentState, AgentState, &'static str)> = Vec::new();
+        for (id, p) in self.panes.iter_mut() {
+            let prev = p.awareness.current();
+            let next = p.awareness.state(now);
+            if p.awareness.is_busy() {
+                busy = true;
+            }
+            if next != prev {
+                transitions.push((*id, pane_label(p), prev, next, p.awareness.reason()));
+            }
+        }
+        for (id, label, prev, next, reason) in transitions {
+            self.needs_redraw = true;
+            let active_focused = self.window_focused && active_pane == Some(id);
+            if notify::should_notify(prev, next, active_focused) {
+                self.fire_awareness_notification(label, next, reason, now);
+            }
+        }
+        busy
+    }
+
+    /// Resolve the working directory for an agent launch, creating a
+    /// throwaway worktree when the agent asks for one and the cwd is in a git
+    /// repository. Falls back to `base_cwd` with a toast message otherwise.
+    fn prepare_agent_worktree(&mut self, agent: &Agent, base_cwd: &std::path::Path) -> (PathBuf, Option<(PathBuf, PathBuf)>, Option<String>) {
+        if !agent.worktree {
+            return (base_cwd.to_path_buf(), None, None);
+        }
+        let Some(repo) = gitinfo::find_repo_dir(base_cwd) else {
+            return (
+                base_cwd.to_path_buf(),
+                None,
+                Some(format!("{}: no git repository here; started in {}", agent.label, base_cwd.display())),
+            );
+        };
+        let wt = worktree::worktree_path(self.config_dir.as_deref(), &repo, self.next_pane);
+        match worktree::create_worktree(&repo, &wt) {
+            Ok(()) => {
+                let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
+                (wt.clone(), Some((wt, repo)), Some(format!("Agent started in worktree {name}")))
+            }
+            Err(e) => {
+                log::warn!("worktree for {} failed: {e}", agent.id);
+                (
+                    base_cwd.to_path_buf(),
+                    None,
+                    Some(format!("Could not create worktree for {}: {e}; started in {}", agent.label, base_cwd.display())),
+                )
+            }
+        }
+    }
+
+    fn attach_worktree(&mut self, pane: PaneId, info: Option<(PathBuf, PathBuf)>) {
+        if let (Some((wt, repo)), Some(p)) = (info, self.panes.get_mut(&pane)) {
+            p.worktree = Some(wt);
+            p.worktree_repo = Some(repo);
+        }
+    }
+
+    fn discard_failed_worktree(&self, info: Option<&(PathBuf, PathBuf)>) {
+        if let Some((wt, repo)) = info {
+            let _ = worktree::remove_worktree(repo, wt);
+        }
+    }
+
     fn launch_agent(&mut self, index: usize, axis: Option<Axis>) {
         let Some(agent) = self.agents.get(index).cloned() else { return };
         let editor = std::env::var("EDITOR").ok().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| {
@@ -1384,7 +1503,7 @@ impl App {
             }
         });
         let (program, args) = agents::resolve_program(&agent, &editor);
-        let cwd = self
+        let base_cwd = self
             .active_pane_id()
             .and_then(|p| self.pane_cwd(p))
             .filter(|d| d.is_dir())
@@ -1392,15 +1511,21 @@ impl App {
         let title = agent.label.clone();
         match axis {
             None => {
+                let (cwd, wt_info, launch_toast) = self.prepare_agent_worktree(&agent, &base_cwd);
                 let (cols, rows) = self.default_grid();
                 match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
                     Ok(id) => {
+                        self.attach_worktree(id, wt_info);
+                        if let Some(msg) = launch_toast {
+                            self.toast = Some((msg, Instant::now()));
+                        }
                         self.tabs.push(Tab::new(id));
                         self.active_tab = self.tabs.len() - 1;
                         self.focus_changed();
                         self.save_workspace();
                     }
                     Err(e) => {
+                        self.discard_failed_worktree(wt_info.as_ref());
                         log::warn!("could not start {}: {e}", agent.id);
                         self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
                     }
@@ -1415,19 +1540,27 @@ impl App {
                     Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
                 };
                 let (cols, rows) = self.grid_for_rect(new_rect);
+                let (cwd, wt_info, launch_toast) = self.prepare_agent_worktree(&agent, &base_cwd);
                 match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
                     Ok(id) => {
+                        self.attach_worktree(id, wt_info);
+                        let mut split_ok = false;
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            if !tab.split_active(id, axis) {
-                                if let Some(mut p) = self.panes.remove(&id) {
-                                    terminate_pane(&mut p);
-                                }
+                            split_ok = tab.split_active(id, axis);
+                        }
+                        if !split_ok {
+                            let removed = self.panes.remove(&id);
+                            if let Some(p) = removed {
+                                self.dispose_pane(p);
                             }
+                        } else if let Some(msg) = launch_toast {
+                            self.toast = Some((msg, Instant::now()));
                         }
                         self.focus_changed();
                         self.save_workspace();
                     }
                     Err(e) => {
+                        self.discard_failed_worktree(wt_info.as_ref());
                         log::warn!("could not start {}: {e}", agent.id);
                         self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
                     }
@@ -2105,6 +2238,7 @@ impl App {
         let visible_tab = self.tabs.get(self.active_tab).map(|t| t.layout.contains(pane)).unwrap_or(false);
         let Some(p) = self.panes.get_mut(&pane) else { return };
         p.term.feed(data);
+        let _ = p.awareness.on_output(Instant::now(), data);
         p.had_output = true;
         if !visible_tab {
             p.has_activity = true;
@@ -2169,9 +2303,20 @@ impl App {
     }
 
     fn on_pty_exit(&mut self, pane: PaneId, code: Option<i32>) {
+        let active_focused = self.window_focused && self.active_pane_id() == Some(pane);
+        let now = Instant::now();
+        let mut transition = None;
         let Some(p) = self.panes.get_mut(&pane) else { return };
         p.exited = p.session.poll_exit().or(code).or(Some(0));
+        let prev = p.awareness.current();
+        let next = p.awareness.on_exit(now);
+        if notify::should_notify(prev, next, active_focused) {
+            transition = Some((pane_label(p), next, p.awareness.reason()));
+        }
         self.needs_redraw = true;
+        if let Some((label, next, reason)) = transition {
+            self.fire_awareness_notification(label, next, reason, now);
+        }
     }
 
     fn handle_key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
@@ -2951,13 +3096,23 @@ impl App {
                 let prefix = if row.active { "▸ " } else { "  " };
                 let title = format!("{prefix}{}", row.title);
                 let fg = if row.exited { theme.chrome_fg.scale_rgb(0.55) } else { theme.chrome_fg };
-                let title = truncate_ui(&mut renderer, &title, 12.5 * scale, if row.active { 700 } else { 500 }, list.w - 64.0 * scale);
+                let title = truncate_ui(&mut renderer, &title, 12.5 * scale, if row.active { 700 } else { 500 }, list.w - 104.0 * scale);
                 renderer.draw_text(list.x + 8.0 * scale, ry + 6.0 * scale, &title, 12.5 * scale, if row.active { 700 } else { 500 }, fg);
                 if row.activity {
                     renderer.draw_text(list.x + list.w - 20.0 * scale, ry + 6.0 * scale, "●", 10.0 * scale, 700, theme.accent);
                 }
+                let state_color = match row.state {
+                    AgentState::Working => theme.accent,
+                    AgentState::Waiting => theme.palette[1],
+                    AgentState::Starting => theme.chrome_fg.scale_rgb(0.7),
+                    AgentState::Idle | AgentState::Exited => theme.chrome_fg.scale_rgb(0.45),
+                };
+                let state_text = row.state.label();
+                let state_w = renderer.text_width(state_text, 10.5 * scale, 600);
+                let right_edge = list.x + list.w - 22.0 * scale - if row.activity { 8.0 * scale } else { 0.0 };
+                renderer.draw_text(right_edge - state_w, ry + 8.0 * scale, state_text, 10.5 * scale, 600, state_color);
                 let detail_w = renderer.text_width(&row.detail, 10.5 * scale, 400);
-                renderer.draw_text(list.x + list.w - detail_w - 22.0 * scale - if row.activity { 8.0 * scale } else { 0.0 }, ry + 8.0 * scale, &row.detail, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                renderer.draw_text(right_edge - state_w - detail_w - 6.0 * scale, ry + 8.0 * scale, &row.detail, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
             }
             let hints = [
                 "Ctrl+Shift+P  commands",
@@ -4077,6 +4232,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.tick_git(self.git_panel_open);
         self.autoscroll_selection();
         let now = Instant::now();
+        let awareness_busy = self.tick_awareness(now);
         if self.cursor_blink && now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;
             self.cursor_on = !self.cursor_on;
@@ -4093,6 +4249,9 @@ impl ApplicationHandler<UserEvent> for App {
         } else {
             Instant::now() + Duration::from_secs(60)
         };
+        if awareness_busy {
+            deadline = deadline.min(now + Duration::from_millis(250));
+        }
         if matches!(self.drag, Some(Drag::Selection(_))) {
             deadline = deadline.min(Instant::now() + Duration::from_millis(30));
         }
@@ -4105,8 +4264,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.save_workspace();
         self.persist_settings();
-        for (_, mut pane) in self.panes.drain() {
-            pane.session.kill();
+        let panes: Vec<PaneState> = self.panes.drain().map(|(_, p)| p).collect();
+        for pane in panes {
+            self.dispose_pane(pane);
         }
     }
 }
