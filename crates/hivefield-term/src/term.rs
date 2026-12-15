@@ -95,8 +95,10 @@ pub enum TermEvent {
     Title(String),
     ClipboardStore(String),
     /// OSC 133 prompt mark: 133;A = prompt start, B = prompt end, C = command
-    /// start, D = command end (`;exit=N`).
-    PromptMark { kind: char, exit_code: Option<i32> },
+    /// start, D = command end (`;exit=N`). `line` is the absolute buffer line
+    /// (scrollback + cursor row) and `col` the cursor column at the moment the
+    /// mark was parsed, so batched output still records accurate positions.
+    PromptMark { kind: char, line: usize, col: usize, exit_code: Option<i32> },
     WorkingDirectory(String),
 }
 
@@ -1126,7 +1128,9 @@ impl Term {
                     .skip(2)
                     .filter_map(|p| std::str::from_utf8(p).ok())
                     .find_map(|s| s.strip_prefix("exit=").and_then(|v| v.parse::<i32>().ok()));
-                self.events.push(TermEvent::PromptMark { kind, exit_code });
+                let line = self.scrollback.len() + self.cursor.row;
+                let col = self.cursor.col;
+                self.events.push(TermEvent::PromptMark { kind, line, col, exit_code });
             }
             "7" => {
                 if let Some(uri) = text(1) {

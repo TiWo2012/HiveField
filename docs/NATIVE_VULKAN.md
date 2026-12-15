@@ -31,9 +31,13 @@ cargo run -p hivefield-app -- --software-vulkan
 
 `--doctor` without the flag prints the same refusal and the list of devices it
 saw. Other options: `--cwd <DIR>`, `--shell <PROGRAM>`, `--theme <NAME>`,
-`--font <FAMILY>`, `--font-size <PX>`, `--no-restore`, `--validation` (Khronos
-validation layers when installed; also `HF_VK_VALIDATION=1` in debug builds),
-`--version`, `--help`.
+`--font <FAMILY>`, `--font-size <PX>`, `--no-restore`, `--transparent`,
+`--validation` (Khronos validation layers when installed; also
+`HF_VK_VALIDATION=1` in debug builds), `--version`, `--help`.
+`--transparent` creates an alpha-capable window and clears it to fully
+transparent; real desktop transparency needs that flag plus a compositor.
+Without it the window clear is opaque black and the opacity setting still
+dims the drawn terminal background over it.
 
 Theme, zoom and font choice persist in
 `<config dir>/dev.hivefield.terminal/native-settings.json`. The tab/split
@@ -127,7 +131,7 @@ checks that the screenshots actually changed and the app stayed alive. Set
 `HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
 `--software-vulkan` is refused); leave it unset to use the machine's GPU.
 
-Test coverage today (≈210 tests):
+Test coverage today (≈220 tests):
 
 | Crate | What is covered |
 |---|---|
@@ -135,7 +139,7 @@ Test coverage today (≈210 tests):
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, command-block extraction from OSC 133 (multi-line commands, missing marks, exit codes), opacity/line-height/bold-weight helpers, settings roundtrip with the new fields, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising (including partial JSON), workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -153,12 +157,13 @@ Test coverage today (≈210 tests):
 | Tab close buttons, middle-click close, attention request on BEL in background, OSC 52 clipboard | works |
 | Right-click context menu (copy, paste, select all, clear scrollback, split right/down, close pane; keyboard navigable) | works |
 | Scrollbar dragging/click-to-jump in the scrollback | works |
-| Settings overlay (Ctrl+Shift+,): click a theme, adjust font size with −/+; zoom, persisted to disk | works |
+| Settings overlay (Ctrl+Shift+,): theme list, font size/family, line height, bold weight (600/700/800), copy-on-select and cursor-blink checkboxes, opacity −/+; changes apply live and persist | works |
 | File explorer panel (Ctrl+Shift+O): lists the active pane's directory (dirs first), keyboard/click navigation, Enter on a file inserts its shell-quoted path, Backspace goes up | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME text and paste go to every live pane; status-bar indicator | works |
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
 | Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
 | Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
+| Background opacity (0.4–1.0, persisted): scales terminal background alpha on the window clear (opaque black by default; `--transparent` for compositor alpha) | works |
 | 10 built-in themes (Hive Dark/Light, Nord, Gruvbox, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light) | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
 | Copy-on-select, middle-click paste, drag-and-drop files insert shell-quoted paths, background-tab activity dot | works |
@@ -167,7 +172,8 @@ Test coverage today (≈210 tests):
 | Ten workspace slots (Ctrl+1…9, Ctrl+0, or palette "Workspace N"): hidden slots keep their shells running, all slots persist per launch directory, status bar shows `WS n/10` | works |
 | Tab rename: Ctrl+Shift+R or double-click a tab, type + Enter (empty name restores the automatic shell/OSC title); names persist | works |
 | Prompt snippets: `snippets.json` in the config dir (`[{"name","text"}]`), offered in the palette as `Snippet: <name>` (filter `snippet <words>`); inserting writes the text to the active pane or all panes while broadcasting | works |
-| OSC 133 prompt marks: collected per pane (`133;A`), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
+| OSC 133 prompt marks: collected per pane (`A`/`B`/`C`/`D` with absolute line, column and exit code), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
+| Command blocks from OSC 133: palette "Copy last command output", "Copy last command", "Rerun last command" (rerun writes the command + CR to the active pane only, even while broadcast is on) | works (palette actions only, no block overlay) |
 | Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works (no worktree isolation yet) |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
@@ -190,14 +196,17 @@ In rough priority order:
    updater, notifications, plugins. Today the native app only uses its own PTY
    code in `crates/hivefield-app/src/session.rs`.
 3. **Chrome parity** — worktree isolation for agent sessions, agent
-   awareness/output classification, full settings pages, block actions
-   (rerun/copy block), transparency. (Git changes, file explorer, todo.txt and
-   broadcast are now native; the git panel is read-only and refreshes from
-   `git status` every couple of seconds; the settings overlay covers themes,
-   font size, font family and zoom.)
+   awareness/output classification, full settings pages, per-block overlay /
+   context-menu actions. (Git changes, file explorer, todo.txt and broadcast
+   are now native; the git panel is read-only and refreshes from `git status`
+   every couple of seconds; the settings overlay covers themes, font size,
+   font family, line height, bold weight, copy-on-select, cursor blink and
+   opacity; last-block copy/rerun actions exist in the palette.)
 4. **Terminal details** — reflow on resize (currently overlap-preserving, not
-   reflowing), ligatures, command-block UI (jump-to-prompt works from OSC 133
-   marks; rerun/copy-block actions are not built yet), transparency.
+   reflowing), ligatures, clickable/hoverable command-block UI (OSC 133 blocks
+   are parsed and usable via palette actions, but not drawn or selectable in
+   the grid), on Linux/Windows real transparency needs `--transparent` plus a
+   compositor and has only been smoke-tested without alpha.
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.

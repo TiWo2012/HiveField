@@ -20,6 +20,7 @@ use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
 use crate::agents::{self, Agent};
+use crate::blocks::{self, BlockMark, CommandBlock};
 use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
 use crate::files::{self, FileEntry};
@@ -36,7 +37,6 @@ use crate::Options;
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const UI_PX: f32 = 13.0;
-const TERM_LINE_HEIGHT: f32 = 1.3;
 
 struct PaneState {
     term: Term,
@@ -56,6 +56,9 @@ struct PaneState {
     has_activity: bool,
     /// Absolute buffer lines where OSC 133 prompt marks (`133;A`) arrived.
     prompt_marks: Vec<usize>,
+    /// All OSC 133 marks (A/B/C/D) with absolute line, column and exit code;
+    /// used to derive command blocks.
+    block_marks: Vec<BlockMark>,
 }
 
 struct SearchUi {
@@ -187,6 +190,10 @@ pub struct App {
     config_dir: Option<PathBuf>,
     font_size: f32,
     font_family: Option<String>,
+    line_height: f32,
+    bold_weight: u16,
+    cursor_blink: bool,
+    opacity: f32,
     hover_link: Option<String>,
     link_cursor: bool,
     osc52_pending: Option<String>,
@@ -246,6 +253,15 @@ impl App {
         let font_size = options.font_size.unwrap_or(persisted.font_size).clamp(config::MIN_FONT_PX, config::MAX_FONT_PX);
         let font_family = options.font.clone().or_else(|| persisted.font_family.clone()).filter(|f| !f.trim().is_empty());
         let zoom = persisted.zoom;
+        let line_height = config::clamp_line_height(persisted.line_height);
+        let bold_weight = if config::BOLD_WEIGHTS.contains(&persisted.bold_weight) {
+            persisted.bold_weight
+        } else {
+            config::DEFAULT_BOLD_WEIGHT
+        };
+        let copy_on_select = persisted.copy_on_select;
+        let cursor_blink = persisted.cursor_blink;
+        let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
         Self {
@@ -283,6 +299,10 @@ impl App {
             config_dir,
             font_size,
             font_family,
+            line_height,
+            bold_weight,
+            cursor_blink,
+            opacity,
             hover_link: None,
             link_cursor: false,
             osc52_pending: None,
@@ -304,7 +324,7 @@ impl App {
             special_keys_open: false,
             toast: None,
             backend_diag: Vec::new(),
-            copy_on_select: true,
+            copy_on_select,
             active_workspace: 0,
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
@@ -356,8 +376,8 @@ impl App {
     fn term_style(&self) -> TerminalStyle {
         TerminalStyle {
             px: self.font_size * self.zoom * self.scale,
-            line_height: TERM_LINE_HEIGHT,
-            bold_weight: 700,
+            line_height: self.line_height,
+            bold_weight: self.bold_weight,
             italic: false,
             family: self.font_family.clone(),
         }
@@ -466,6 +486,7 @@ impl App {
                 had_output: false,
                 has_activity: false,
                 prompt_marks: Vec::new(),
+                block_marks: Vec::new(),
             },
         );
         Ok(id)
@@ -576,6 +597,7 @@ impl App {
                     p.had_output = false;
                     p.has_activity = false;
                     p.prompt_marks.clear();
+                    p.block_marks.clear();
                 }
                 self.needs_redraw = true;
             }
@@ -592,6 +614,11 @@ impl App {
             zoom: self.zoom,
             font_family: self.font_family.clone(),
             font_size: self.font_size,
+            line_height: self.line_height,
+            bold_weight: self.bold_weight,
+            copy_on_select: self.copy_on_select,
+            cursor_blink: self.cursor_blink,
+            opacity: self.opacity,
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -890,6 +917,42 @@ impl App {
 
     fn change_font_size(&mut self, delta: f32) {
         self.font_size = (self.font_size + delta).clamp(8.0, 32.0);
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn change_line_height(&mut self, delta: f32) {
+        // Snap to two decimals so persisted values stay tidy.
+        let next = ((self.line_height + delta) * 100.0).round() / 100.0;
+        self.line_height = config::clamp_line_height(next);
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn change_bold_weight(&mut self, delta: i32) {
+        self.bold_weight = config::cycle_bold_weight(self.bold_weight, delta);
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn change_opacity(&mut self, delta: f32) {
+        let next = ((self.opacity + delta) * 100.0).round() / 100.0;
+        self.opacity = config::clamp_opacity(next);
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn set_copy_on_select(&mut self, value: bool) {
+        self.copy_on_select = value;
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn set_cursor_blink(&mut self, value: bool) {
+        self.cursor_blink = value;
+        if !value {
+            self.cursor_on = true;
+        }
         self.persist_settings();
         self.needs_redraw = true;
     }
@@ -1571,6 +1634,87 @@ impl App {
         }
     }
 
+    fn active_block(&self) -> Option<CommandBlock> {
+        let id = self.active_pane_id()?;
+        let p = self.panes.get(&id)?;
+        blocks::last_block(&p.block_marks, &p.term)
+    }
+
+    fn copy_last_output(&mut self) {
+        let Some(block) = self.active_block() else {
+            self.toast = Some(("No completed command block yet".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        if block.output.is_empty() {
+            self.toast = Some(("Last command produced no output".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(cb) = self.clipboard() {
+            match cb.set_text(block.output) {
+                Ok(()) => self.toast = Some(("Copied last command output".to_string(), Instant::now())),
+                Err(e) => self.toast = Some((format!("Could not copy output: {e}"), Instant::now())),
+            }
+        } else {
+            self.toast = Some(("Clipboard unavailable".to_string(), Instant::now()));
+        }
+        self.needs_redraw = true;
+    }
+
+    fn copy_last_command(&mut self) {
+        let Some(block) = self.active_block() else {
+            self.toast = Some(("No completed command block yet".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        if block.command.is_empty() {
+            self.toast = Some(("Last command block has no command text".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(cb) = self.clipboard() {
+            match cb.set_text(block.command) {
+                Ok(()) => self.toast = Some(("Copied last command".to_string(), Instant::now())),
+                Err(e) => self.toast = Some((format!("Could not copy command: {e}"), Instant::now())),
+            }
+        } else {
+            self.toast = Some(("Clipboard unavailable".to_string(), Instant::now()));
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Rerun the active pane's last completed command. Always targets only the
+    /// active pane (not every pane while broadcast is on) so a broadcast rerun
+    /// can't submit the same command in unrelated shells; a multi-line command
+    /// is sent as-is with newlines and a final carriage return.
+    fn rerun_last_command(&mut self) {
+        let Some(block) = self.active_block() else {
+            self.toast = Some(("No completed command block yet".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        if block.command.is_empty() {
+            self.toast = Some(("Last command block has no command text".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        let Some(id) = self.active_pane_id() else { return };
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        if pane.exited.is_some() {
+            self.toast = Some(("Pane has exited".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        let mut bytes = block.command.clone().into_bytes();
+        bytes.push(b'\r');
+        pane.session.write(&bytes);
+        pane.scroll_offset = 0;
+        let label: String = block.command.lines().next().unwrap_or_default().chars().take(40).collect();
+        self.toast = Some((format!("Rerun: {label}"), Instant::now()));
+        self.needs_redraw = true;
+    }
+
     fn jump_prompt(&mut self, forward: bool) {
         let Some(id) = self.active_pane_id() else { return };
         let Some(p) = self.panes.get_mut(&id) else { return };
@@ -1747,6 +1891,9 @@ impl App {
             }
             Command::PrevPrompt => self.jump_prompt(false),
             Command::NextPrompt => self.jump_prompt(true),
+            Command::CopyLastOutput => self.copy_last_output(),
+            Command::CopyLastCommand => self.copy_last_command(),
+            Command::RerunLastCommand => self.rerun_last_command(),
             Command::Sidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 self.sidebar_scroll = 0;
@@ -1806,11 +1953,11 @@ impl App {
                 hivefield_term::TermEvent::Bell => {
                     bell = true;
                 }
-                hivefield_term::TermEvent::PromptMark { kind, .. } => {
-                    if kind == 'A' && !p.term.modes().alt_screen {
-                        let abs = p.term.scrollback_len() + p.term.cursor().row;
-                        if p.prompt_marks.last() != Some(&abs) {
-                            p.prompt_marks.push(abs);
+                hivefield_term::TermEvent::PromptMark { kind, line, col, exit_code } => {
+                    if !p.term.modes().alt_screen {
+                        blocks::record_mark(&mut p.block_marks, kind, line, col, exit_code);
+                        if kind == 'A' && p.prompt_marks.last() != Some(&line) {
+                            p.prompt_marks.push(line);
                             if p.prompt_marks.len() > 500 {
                                 p.prompt_marks.remove(0);
                             }
@@ -2067,6 +2214,40 @@ impl App {
                     }
                     if lay.font_family_plus.contains(x, y) {
                         self.cycle_font_family(1);
+                        return;
+                    }
+                    if lay.line_minus.contains(x, y) {
+                        self.change_line_height(-0.1);
+                        return;
+                    }
+                    if lay.line_plus.contains(x, y) {
+                        self.change_line_height(0.1);
+                        return;
+                    }
+                    if lay.bold_prev.contains(x, y) {
+                        self.change_bold_weight(-1);
+                        return;
+                    }
+                    if lay.bold_next.contains(x, y) {
+                        self.change_bold_weight(1);
+                        return;
+                    }
+                    if lay.copy_on_select.contains(x, y) {
+                        let next = !self.copy_on_select;
+                        self.set_copy_on_select(next);
+                        return;
+                    }
+                    if lay.cursor_blink.contains(x, y) {
+                        let next = !self.cursor_blink;
+                        self.set_cursor_blink(next);
+                        return;
+                    }
+                    if lay.opacity_minus.contains(x, y) {
+                        self.change_opacity(-0.05);
+                        return;
+                    }
+                    if lay.opacity_plus.contains(x, y) {
+                        self.change_opacity(0.05);
                         return;
                     }
                     return;
@@ -2520,6 +2701,8 @@ impl App {
         let Some(surface) = self.surface else { return };
         let Some(mut renderer) = self.renderer.take() else { return };
         let theme = self.theme.clone();
+        let mut draw_theme = theme.clone();
+        draw_theme.bg = theme.bg.with_alpha(config::effective_bg_alpha(theme.bg.a, self.opacity));
         let scale = self.scale;
         let content = self.content_rect();
         let style = self.term_style();
@@ -2559,7 +2742,7 @@ impl App {
                 search: if search_pane == Some(*id) { self.search.as_ref().and_then(|s| s.result.as_ref()) } else { None },
                 focused: self.window_focused && active_pane == Some(*id),
                 cursor_on: self.cursor_on,
-                theme: Some(&theme),
+                theme: Some(&draw_theme),
             };
             let draw_rect = DrawRect::new(rect.x, rect.y, rect.w, rect.h);
             renderer.draw_terminal(&p.term, draw_rect, &style, &view);
@@ -2927,6 +3110,12 @@ impl App {
                 (&lay.font_plus, "+"),
                 (&lay.font_family_minus, "‹"),
                 (&lay.font_family_plus, "›"),
+                (&lay.line_minus, "−"),
+                (&lay.line_plus, "+"),
+                (&lay.bold_prev, "‹"),
+                (&lay.bold_next, "›"),
+                (&lay.opacity_minus, "−"),
+                (&lay.opacity_plus, "+"),
             ] {
                 renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                 let gw = renderer.text_width(glyph, 15.0 * scale, 700);
@@ -2936,12 +3125,38 @@ impl App {
             let family_label = format!("Font: {}", self.font_family_label());
             let family_label = truncate_ui(&mut renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
             renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
-            let hint = format!(
-                "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  Esc close",
-                self.zoom * 100.0
-            );
+            let line_y = lay.line_minus.y;
+            let line_label = format!("Line height: {:.2}", self.line_height);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, line_y + 3.0 * scale, &line_label, UI_PX * scale, 500, theme.chrome_fg);
+            let bold_y = lay.bold_prev.y;
+            let bold_label = format!("Bold weight: {}", self.bold_weight);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, bold_y + 3.0 * scale, &bold_label, UI_PX * scale, 500, theme.chrome_fg);
+            for (rect, label, checked) in [
+                (&lay.copy_on_select, "Copy on select", self.copy_on_select),
+                (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
+            ] {
+                renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
+                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                if checked {
+                    renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                }
+            }
+            let opacity_y = lay.opacity_minus.y;
+            let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
+            let hint = if self.options.transparent {
+                format!(
+                    "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  transparent window  ·  Esc close",
+                    self.zoom * 100.0
+                )
+            } else {
+                format!(
+                    "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  --transparent for desktop alpha  ·  Esc close",
+                    self.zoom * 100.0
+                )
+            };
             let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 36.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
         }
 
         // ---- todo.txt panel ----
@@ -3043,7 +3258,15 @@ impl App {
         }
 
         window.pre_present_notify();
-        let clear = ClearValue { color: theme.bg.to_array() };
+        // A transparent window clears to fully transparent so the compositor
+        // shows the desktop through the opacity-scaled terminal background;
+        // otherwise the clear stays opaque black and opacity dims the terminal
+        // background over it.
+        let clear = if self.options.transparent {
+            ClearValue { color: [0.0, 0.0, 0.0, 0.0] }
+        } else {
+            ClearValue { color: [0.0, 0.0, 0.0, 1.0] }
+        };
         match renderer.render(surface, clear) {
             Ok(true) => {}
             Ok(false) => log::warn!("frame skipped (surface not ready)"),
@@ -3067,7 +3290,8 @@ impl App {
         let attrs = Window::default_attributes()
             .with_title("hiveField")
             .with_inner_size(LogicalSize::new(1100.0, 700.0))
-            .with_min_inner_size(LogicalSize::new(420.0, 260.0));
+            .with_min_inner_size(LogicalSize::new(420.0, 260.0))
+            .with_transparent(self.options.transparent);
         let window = event_loop.create_window(attrs).map_err(|e| format!("failed to create window: {e}"))?;
         window.set_ime_allowed(true);
         let window = Arc::new(window);
@@ -3080,7 +3304,7 @@ impl App {
             display: raw_display,
             width: size.width.max(1),
             height: size.height.max(1),
-            transparent: false,
+            transparent: self.options.transparent,
         };
         let vk_options = VkOptions { allow_software: self.options.software, app_name: "hiveField".into(), validation: self.options.validation };
         log::info!("initialising Vulkan ({}x{}, scale {scale})", size.width, size.height);
@@ -3391,7 +3615,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.tick_git(self.git_panel_open);
         self.autoscroll_selection();
         let now = Instant::now();
-        if now.duration_since(self.last_blink) >= BLINK {
+        if self.cursor_blink && now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;
             self.cursor_on = !self.cursor_on;
             self.needs_redraw = true;
@@ -3402,7 +3626,11 @@ impl ApplicationHandler<UserEvent> for App {
                 w.request_redraw();
             }
         }
-        let mut deadline = self.last_blink + BLINK;
+        let mut deadline = if self.cursor_blink {
+            self.last_blink + BLINK
+        } else {
+            Instant::now() + Duration::from_secs(60)
+        };
         if matches!(self.drag, Some(Drag::Selection(_))) {
             deadline = deadline.min(Instant::now() + Duration::from_millis(30));
         }
