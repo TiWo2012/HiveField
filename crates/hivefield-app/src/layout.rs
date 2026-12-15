@@ -293,11 +293,13 @@ impl Layout {
 pub struct Tab {
     pub layout: Layout,
     pub active: PaneId,
+    /// User-assigned tab name (overrides shell/OSC titles when set).
+    pub name: Option<String>,
 }
 
 impl Tab {
     pub fn new(id: PaneId) -> Self {
-        Self { layout: Layout::leaf(id), active: id }
+        Self { layout: Layout::leaf(id), active: id, name: None }
     }
 
     /// Split the active pane; the new pane becomes active.

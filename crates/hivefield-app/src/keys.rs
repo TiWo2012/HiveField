@@ -33,6 +33,7 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
                     'b' => Some(Command::Broadcast),
                     'u' => Some(Command::Todo),
                     's' => Some(Command::SpecialKeys),
+                    'r' => Some(Command::RenameTab),
                     'p' => Some(Command::Palette),
                     ',' | '<' => Some(Command::Settings),
                     'k' => Some(Command::NextTheme),
@@ -53,11 +54,18 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
             _ => {}
         }
     }
-    // Ctrl+Tab (no shift) cycles tabs. Some platforms report Ctrl+Shift+Tab
-    // as Ctrl+Tab with a shift modifier, handled above.
+    // Ctrl+Tab (no shift) cycles tabs; Ctrl+1..9/0 switch workspace slots.
     if ctrl && !mods.shift_key() && !mods.alt_key() {
         if let WKey::Named(NamedKey::Tab) = key {
             return Some(Command::NextTab);
+        }
+        if let WKey::Character(s) = key {
+            let mut chars = s.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                if let Some(digit) = c.to_digit(10) {
+                    return Some(Command::Workspace(if digit == 0 { 10 } else { digit as u8 }));
+                }
+            }
         }
     }
     if ctrl && mods.alt_key() && !mods.shift_key() {
@@ -147,6 +155,7 @@ mod tests {
         assert_eq!(shortcut(&ch("b"), ctrl_shift()), Some(Command::Broadcast));
         assert_eq!(shortcut(&ch("U"), ctrl_shift()), Some(Command::Todo));
         assert_eq!(shortcut(&ch("S"), ctrl_shift()), Some(Command::SpecialKeys));
+        assert_eq!(shortcut(&ch("R"), ctrl_shift()), Some(Command::RenameTab));
         assert_eq!(shortcut(&ch("C"), ctrl_shift()), Some(Command::Copy));
         assert_eq!(shortcut(&ch("v"), ctrl_shift()), Some(Command::Paste));
         assert_eq!(shortcut(&ch("K"), ctrl_shift()), Some(Command::NextTheme));
@@ -160,6 +169,13 @@ mod tests {
     #[test]
     fn named_key_shortcuts() {
         assert_eq!(shortcut(&WKey::Named(NamedKey::Tab), ModifiersState::CONTROL), Some(Command::NextTab));
+        for (key, slot) in [("1", 1), ("5", 5), ("9", 9), ("0", 10)] {
+            assert_eq!(shortcut(&ch(key), ModifiersState::CONTROL), Some(Command::Workspace(slot)));
+        }
+        // Ctrl+Shift+digit is not a workspace switch.
+        assert_eq!(shortcut(&ch("1"), ctrl_shift()), None);
+        // Multi-character key events don't match.
+        assert_eq!(shortcut(&ch("12"), ModifiersState::CONTROL), None);
         assert_eq!(shortcut(&WKey::Named(NamedKey::Tab), ctrl_shift()), Some(Command::PrevTab));
         assert_eq!(shortcut(&WKey::Named(NamedKey::PageUp), ctrl_shift()), Some(Command::PrevTab));
         assert_eq!(shortcut(&WKey::Named(NamedKey::PageDown), ctrl_shift()), Some(Command::NextTab));

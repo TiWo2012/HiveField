@@ -127,7 +127,7 @@ checks that the screenshots actually changed and the app stayed alive. Set
 `HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
 `--software-vulkan` is refused); leave it unset to use the machine's GPU.
 
-Test coverage today (≈190 tests):
+Test coverage today (≈195 tests):
 
 | Crate | What is covered |
 |---|---|
@@ -164,6 +164,8 @@ Test coverage today (≈190 tests):
 | Copy-on-select, middle-click paste, drag-and-drop files insert shell-quoted paths, background-tab activity dot | works |
 | Copy diagnostics (palette) → clipboard blob with backend/device/app/theme/font/layout info, toast confirmation | works |
 | Log file at `<config>/dev.hivefield.terminal/logs/hivefield.log` (plus stderr in debug builds) | works |
+| Ten workspace slots (Ctrl+1…9, Ctrl+0, or palette "Workspace N"): hidden slots keep their shells running, all slots persist per launch directory, status bar shows `WS n/10` | works |
+| Tab rename: Ctrl+Shift+R or double-click a tab, type + Enter (empty name restores the automatic shell/OSC title); names persist | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -183,9 +185,8 @@ In rough priority order:
    environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
    updater, notifications, plugins. Today the native app only uses its own PTY
    code in `crates/hivefield-app/src/session.rs`.
-3. **Chrome parity** — left sidebar (workspaces, sessions, agent status),
-   full settings pages, snippets, block navigation (OSC 133), workspace
-   slots (Ctrl+1..0), transparency. (Git changes, file explorer, todo.txt and
+3. **Chrome parity** — left sidebar (sessions/agent status overview), full
+   settings pages, snippets, block navigation (OSC 133), transparency. (Git changes, file explorer, todo.txt and
    broadcast are now native; the git panel is read-only and refreshes from
    `git status` every couple of seconds; the settings overlay covers themes,
    font size, font family and zoom.)

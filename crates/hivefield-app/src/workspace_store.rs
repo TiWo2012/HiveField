@@ -25,12 +25,76 @@ pub struct SavedTab {
     pub active: usize,
     /// Working directory for each pane (None = launch dir).
     pub panes: Vec<Option<String>>,
+    /// User-assigned tab name, if any.
+    #[serde(default)]
+    pub name: Option<String>,
 }
+
+/// One workspace slot (up to ten per launch directory).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct SavedSlot {
+    pub tabs: Vec<SavedTab>,
+    pub active_tab: usize,
+}
+
+pub const WORKSPACE_SLOTS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct SavedWorkspace {
+    /// Tabs of the active workspace (kept as top-level fields for
+    /// compatibility with files written before workspace slots existed).
+    #[serde(default)]
     pub tabs: Vec<SavedTab>,
+    #[serde(default)]
     pub active_tab: usize,
+    /// All ten slots; empty in old files, in which case `tabs` is slot 0.
+    #[serde(default)]
+    pub workspaces: Vec<SavedSlot>,
+    #[serde(default)]
+    pub active_workspace: usize,
+}
+
+impl SavedWorkspace {
+    /// Normalise into exactly [`WORKSPACE_SLOTS`] slots, preferring the
+    /// explicit `workspaces` list and falling back to the legacy top-level
+    /// tabs. Invalid tabs are dropped, empty slots remain empty and the
+    /// active slot is clamped to a non-empty slot when possible.
+    pub fn normalize(mut self) -> Self {
+        if self.workspaces.is_empty() {
+            self.workspaces = vec![SavedSlot { tabs: std::mem::take(&mut self.tabs), active_tab: self.active_tab }];
+        } else {
+            // Keep the legacy fields in sync with the active slot.
+            let idx = self.active_workspace.min(self.workspaces.len() - 1);
+            self.tabs = self.workspaces[idx].tabs.clone();
+            self.active_tab = self.workspaces[idx].active_tab;
+        }
+        for slot in &mut self.workspaces {
+            slot.tabs.retain(|t| t.is_valid());
+            if slot.tabs.is_empty() {
+                slot.active_tab = 0;
+            } else {
+                slot.active_tab = slot.active_tab.min(slot.tabs.len() - 1);
+            }
+        }
+        self.workspaces.truncate(WORKSPACE_SLOTS);
+        while self.workspaces.len() < WORKSPACE_SLOTS {
+            self.workspaces.push(SavedSlot::default());
+        }
+        self.active_workspace = self.active_workspace.min(WORKSPACE_SLOTS - 1);
+        if self.workspaces[self.active_workspace].tabs.is_empty() {
+            if let Some(first) = self.workspaces.iter().position(|s| !s.tabs.is_empty()) {
+                self.active_workspace = first;
+            }
+        }
+        self.tabs = self.workspaces[self.active_workspace].tabs.clone();
+        self.active_tab = self.workspaces[self.active_workspace].active_tab;
+        self
+    }
+
+    /// True when no slot has any tabs.
+    pub fn is_empty(&self) -> bool {
+        self.workspaces.iter().all(|s| s.tabs.is_empty()) && self.tabs.is_empty()
+    }
 }
 
 impl SavedLayout {
@@ -112,12 +176,11 @@ pub fn load_workspace(path: &Path) -> Option<SavedWorkspace> {
         Err(_) => return None,
     };
     match serde_json::from_str::<SavedWorkspace>(&text) {
-        Ok(mut ws) => {
-            ws.tabs.retain(|t| t.is_valid());
-            if ws.tabs.is_empty() {
+        Ok(ws) => {
+            let ws = ws.normalize();
+            if ws.is_empty() {
                 return None;
             }
-            ws.active_tab = ws.active_tab.min(ws.tabs.len() - 1);
             Some(ws)
         }
         Err(e) => {
@@ -153,10 +216,13 @@ mod tests {
                     }),
                     active: 1,
                     panes: vec![Some("/tmp/a".into()), None],
+                    name: None,
                 },
-                SavedTab { layout: Some(SavedLayout::Leaf(0)), active: 0, panes: vec![None] },
+                SavedTab { layout: Some(SavedLayout::Leaf(0)), active: 0, panes: vec![None], name: None },
             ],
             active_tab: 1,
+            workspaces: Vec::new(),
+            active_workspace: 0,
         }
     }
 
@@ -167,7 +233,13 @@ mod tests {
         let path = workspace_path(&dir, Path::new("/projects/demo"));
         let ws = sample();
         save_workspace(&path, &ws).unwrap();
-        assert_eq!(load_workspace(&path), Some(ws));
+        // Legacy-shaped input normalises into ten slots with the tabs in slot 0.
+        let loaded = load_workspace(&path).unwrap();
+        assert_eq!(loaded.workspaces.len(), WORKSPACE_SLOTS);
+        assert_eq!(loaded.workspaces[0].tabs, ws.tabs);
+        assert_eq!(loaded.workspaces[0].active_tab, 1);
+        assert!(loaded.workspaces[1..].iter().all(|s| s.tabs.is_empty()));
+        assert_eq!((loaded.active_workspace, loaded.active_tab), (0, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -206,6 +278,7 @@ mod tests {
             }),
             active: 0,
             panes: vec![None, None],
+            name: None,
         };
         assert!(tab.is_valid());
         // Out-of-range pane index.
@@ -255,13 +328,47 @@ mod tests {
     }
 
     #[test]
+    fn workspace_slots_roundtrip_and_normalise() {
+        let dir = std::env::temp_dir().join(format!("hivefield-ws-slots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = workspace_path(&dir, Path::new("/projects/slots"));
+        let slot_tab = |cwd: &str| SavedTab { layout: Some(SavedLayout::Leaf(0)), active: 0, panes: vec![Some(cwd.into())], name: None };
+        let mut ws = SavedWorkspace::default();
+        ws.workspaces = vec![
+            SavedSlot { tabs: vec![slot_tab("/a")], active_tab: 0 },
+            SavedSlot::default(),
+            SavedSlot { tabs: vec![slot_tab("/c1"), slot_tab("/c2")], active_tab: 5 },
+        ];
+        ws.active_workspace = 2;
+        let ws = ws.normalize();
+        assert_eq!(ws.workspaces.len(), WORKSPACE_SLOTS);
+        assert_eq!(ws.active_workspace, 2);
+        // Active tab index clamped, legacy fields mirror the active slot.
+        assert_eq!(ws.workspaces[2].active_tab, 1);
+        assert_eq!(ws.tabs, ws.workspaces[2].tabs);
+        assert_eq!(ws.active_tab, 1);
+        save_workspace(&path, &ws).unwrap();
+        assert_eq!(load_workspace(&path), Some(ws.clone()));
+
+        // An active slot with no tabs falls back to the first non-empty slot.
+        let mut fallback = ws.clone();
+        fallback.workspaces[2].tabs.clear();
+        let n = fallback.normalize();
+        assert_eq!(n.active_workspace, 0);
+        // An all-empty workspace is considered empty.
+        let empty = SavedWorkspace { workspaces: vec![SavedSlot::default(); 3], active_workspace: 2, ..Default::default() };
+        assert!(empty.normalize().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn loading_drops_invalid_tabs_and_fixes_active_tab() {
         let dir = std::env::temp_dir().join(format!("hivefield-ws3-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = workspace_path(&dir, Path::new("/p"));
         let mut ws = sample();
-        ws.tabs.push(SavedTab { layout: Some(SavedLayout::Leaf(9)), active: 0, panes: vec![None] });
+        ws.tabs.push(SavedTab { layout: Some(SavedLayout::Leaf(9)), active: 0, panes: vec![None], name: None });
         ws.active_tab = 99;
         save_workspace(&path, &ws).unwrap();
         let loaded = load_workspace(&path).unwrap();

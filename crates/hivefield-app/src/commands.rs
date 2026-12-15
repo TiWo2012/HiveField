@@ -6,6 +6,7 @@ pub enum Command {
     SplitRight,
     SplitDown,
     ClosePane,
+    RenameTab,
     NextTab,
     PrevTab,
     Copy,
@@ -25,6 +26,7 @@ pub enum Command {
     ScrollBottom,
     SpecialKeys,
     Diagnostics,
+    Workspace(u8),
     Help,
     Quit,
 }
@@ -35,6 +37,7 @@ impl Command {
         Command::SplitRight,
         Command::SplitDown,
         Command::ClosePane,
+        Command::RenameTab,
         Command::NextTab,
         Command::PrevTab,
         Command::Copy,
@@ -54,6 +57,16 @@ impl Command {
         Command::ScrollBottom,
         Command::SpecialKeys,
         Command::Diagnostics,
+        Command::Workspace(1),
+        Command::Workspace(2),
+        Command::Workspace(3),
+        Command::Workspace(4),
+        Command::Workspace(5),
+        Command::Workspace(6),
+        Command::Workspace(7),
+        Command::Workspace(8),
+        Command::Workspace(9),
+        Command::Workspace(10),
         Command::Help,
         Command::Quit,
     ];
@@ -64,6 +77,7 @@ impl Command {
             Command::SplitRight => "Split right",
             Command::SplitDown => "Split down",
             Command::ClosePane => "Close pane",
+            Command::RenameTab => "Rename tab",
             Command::NextTab => "Next tab",
             Command::PrevTab => "Previous tab",
             Command::Copy => "Copy selection",
@@ -83,6 +97,18 @@ impl Command {
             Command::ScrollBottom => "Scroll to bottom",
             Command::SpecialKeys => "Toggle special-keys bar",
             Command::Diagnostics => "Copy diagnostics",
+            Command::Workspace(n) => match n {
+                1 => "Workspace 1",
+                2 => "Workspace 2",
+                3 => "Workspace 3",
+                4 => "Workspace 4",
+                5 => "Workspace 5",
+                6 => "Workspace 6",
+                7 => "Workspace 7",
+                8 => "Workspace 8",
+                9 => "Workspace 9",
+                _ => "Workspace 10",
+            },
             Command::Help => "Keyboard shortcuts",
             Command::Quit => "Quit",
         }
@@ -94,6 +120,7 @@ impl Command {
             Command::SplitRight => "Ctrl+Shift+D",
             Command::SplitDown => "Ctrl+Shift+E",
             Command::ClosePane => "Ctrl+Shift+W",
+            Command::RenameTab => "Ctrl+Shift+R",
             Command::NextTab => "Ctrl+Tab",
             Command::PrevTab => "Ctrl+Shift+Tab",
             Command::Copy => "Ctrl+Shift+C",
@@ -113,6 +140,18 @@ impl Command {
             Command::ScrollBottom => "Ctrl+Shift+End",
             Command::SpecialKeys => "Ctrl+Shift+S",
             Command::Diagnostics => "",
+            Command::Workspace(n) => match n {
+                1 => "Ctrl+1",
+                2 => "Ctrl+2",
+                3 => "Ctrl+3",
+                4 => "Ctrl+4",
+                5 => "Ctrl+5",
+                6 => "Ctrl+6",
+                7 => "Ctrl+7",
+                8 => "Ctrl+8",
+                9 => "Ctrl+9",
+                _ => "Ctrl+0",
+            },
             Command::Help => "F1",
             Command::Quit => "Ctrl+Shift+Q",
         }
@@ -154,7 +193,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 25);
+        assert_eq!(Command::ALL.len(), 36);
     }
 
     #[test]
@@ -175,6 +214,10 @@ mod tests {
         assert_eq!(palette_items("todo"), vec![Command::Todo]);
         assert_eq!(palette_items("special"), vec![Command::SpecialKeys]);
         assert_eq!(palette_items("diagnostics"), vec![Command::Diagnostics]);
+        assert_eq!(palette_items("rename"), vec![Command::RenameTab]);
+        assert_eq!(palette_items("workspace 10"), vec![Command::Workspace(10)]);
+        assert_eq!(palette_items("ctrl+0"), vec![Command::Workspace(10)]);
+        assert_eq!(palette_items("workspace").len(), 10);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert!(palette_items("no-such-command").is_empty());

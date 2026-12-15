@@ -137,6 +137,16 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool type --delay 25 "diagnostics"; sleep 0.4
     xdotool key Return; sleep 0.5
     snap diagnostics.png
+    # Workspace slots: Ctrl+2 opens a fresh slot, Ctrl+1 returns; rename the
+    # active tab with Ctrl+Shift+R.
+    xdotool key ctrl+2; sleep 0.8
+    xdotool type --delay 30 "echo ws2-ok"; xdotool key Return; sleep 0.5
+    snap ws2.png
+    xdotool key ctrl+1; sleep 0.6
+    snap ws1.png
+    xdotool key ctrl+shift+r; sleep 0.4
+    xdotool type --delay 30 -- "-renamed"; sleep 0.3; xdotool key Return; sleep 0.4
+    snap rename.png
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -208,6 +218,20 @@ if cmp -s "$out/special.png" "$out/diagnostics.png"; then
     echo "native-smoke: FAIL — copy-diagnostics command did not change the screen" >&2
     exit 1
 fi
+if cmp -s "$out/diagnostics.png" "$out/ws2.png"; then
+    echo "native-smoke: FAIL — switching workspace did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/ws2.png" "$out/ws1.png"; then
+    echo "native-smoke: FAIL — returning to workspace 1 did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/ws1.png" "$out/rename.png"; then
+    echo "native-smoke: FAIL — renaming a tab did not change the screen" >&2
+    exit 1
+fi
+grep -q '"name": "shell-renamed"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: renamed tab was not saved" >&2; cat "$out"/config/dev.hivefield.terminal/native-workspace-*.json >&2; exit 1; }
+grep -q '"workspaces"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: workspace slots were not saved" >&2; exit 1; }
 [ -f "$out/config/dev.hivefield.terminal/logs/hivefield.log" ] || { echo "native-smoke: log file was not created" >&2; exit 1; }
 grep -q "Vulkan ready" "$out/config/dev.hivefield.terminal/logs/hivefield.log" || { echo "native-smoke: log file has no startup entries" >&2; cat "$out/config/dev.hivefield.terminal/logs/hivefield.log" >&2; exit 1; }
 grep -q '^x 20' "$out/project/todo.txt" || { echo "native-smoke: todo.txt was not updated" >&2; cat "$out/project/todo.txt" >&2; exit 1; }

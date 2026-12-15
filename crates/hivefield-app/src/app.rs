@@ -28,7 +28,7 @@ use crate::layout::{self, Axis, PaneId, Tab};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::todo;
 use crate::ui::{self, Box2, TabHit};
-use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedTab, SavedWorkspace};
+use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
 use crate::Options;
 
 const BLINK: Duration = Duration::from_millis(530);
@@ -75,6 +75,11 @@ struct CellHit {
     row: usize,
     col: usize,
     abs_line: usize,
+}
+
+struct RenameUi {
+    tab: usize,
+    text: String,
 }
 
 #[derive(Clone)]
@@ -166,6 +171,10 @@ pub struct App {
     toast: Option<(String, Instant)>,
     backend_diag: Vec<(String, String)>,
     copy_on_select: bool,
+    active_workspace: usize,
+    stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
+    rename: Option<RenameUi>,
+    last_tab_click: Option<(Instant, usize)>,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -252,6 +261,10 @@ impl App {
             toast: None,
             backend_diag: Vec::new(),
             copy_on_select: true,
+            active_workspace: 0,
+            stashed_workspaces: vec![None; WORKSPACE_SLOTS],
+            rename: None,
+            last_tab_click: None,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -511,9 +524,9 @@ impl App {
         Some(workspace_store::workspace_path(dir, &self.launch_dir))
     }
 
-    fn snapshot_workspace(&self) -> SavedWorkspace {
-        let mut tabs = Vec::new();
-        for tab in &self.tabs {
+    fn snapshot_slot(&self, tabs: &[Tab], active_tab: usize) -> SavedSlot {
+        let mut saved_tabs = Vec::new();
+        for tab in tabs {
             let mut indices: HashMap<PaneId, usize> = HashMap::new();
             let mut panes: Vec<Option<String>> = Vec::new();
             for id in tab.layout.panes() {
@@ -525,31 +538,39 @@ impl App {
                     .and_then(|p| p.to_str().map(|s| s.to_string()));
                 panes.push(cwd);
             }
-            tabs.push(SavedTab {
+            saved_tabs.push(SavedTab {
                 layout: Some(snapshot_layout(&tab.layout, &indices)),
                 active: indices.get(&tab.active).copied().unwrap_or(0),
                 panes,
+                name: tab.name.clone(),
             });
         }
-        SavedWorkspace { tabs, active_tab: self.active_tab.min(self.tabs.len().saturating_sub(1)) }
+        SavedSlot { tabs: saved_tabs, active_tab: active_tab.min(tabs.len().saturating_sub(1)) }
     }
 
-    fn save_workspace(&self) {
-        let Some(path) = self.workspace_file() else { return };
-        let snapshot = self.snapshot_workspace();
-        if snapshot.tabs.is_empty() {
-            return;
+    fn snapshot_workspace(&self) -> SavedWorkspace {
+        let mut workspaces = vec![SavedSlot::default(); WORKSPACE_SLOTS];
+        for (i, slot) in workspaces.iter_mut().enumerate() {
+            if i == self.active_workspace {
+                *slot = self.snapshot_slot(&self.tabs, self.active_tab);
+            } else if let Some(Some((tabs, active))) = self.stashed_workspaces.get(i) {
+                *slot = self.snapshot_slot(tabs, *active);
+            }
         }
-        if let Err(e) = workspace_store::save_workspace(&path, &snapshot) {
-            log::warn!("could not save workspace: {e}");
+        let active = workspaces[self.active_workspace].clone();
+        SavedWorkspace {
+            tabs: active.tabs,
+            active_tab: active.active_tab,
+            workspaces,
+            active_workspace: self.active_workspace,
         }
     }
 
-    fn restore_workspace(&mut self) -> bool {
-        let Some(path) = self.workspace_file() else { return false };
-        let Some(saved) = workspace_store::load_workspace(&path) else { return false };
+    /// Spawn panes for one saved slot. Returns `None` when no tab could be
+    /// restored (partially spawned panes are killed).
+    fn restore_slot(&mut self, slot: &SavedSlot) -> Option<(Vec<Tab>, usize)> {
         let mut tabs: Vec<Tab> = Vec::new();
-        for saved_tab in saved.tabs {
+        for saved_tab in &slot.tabs {
             let Some(saved_layout) = saved_tab.layout.as_ref() else { continue };
             let mut map: HashMap<usize, PaneId> = HashMap::new();
             let mut ids: Vec<PaneId> = Vec::new();
@@ -574,15 +595,8 @@ impl App {
                     }
                 }
             }
-            if failed {
-                for id in ids {
-                    if let Some(mut p) = self.panes.remove(&id) {
-                        p.session.kill();
-                    }
-                }
-                continue;
-            }
-            let Some(live) = restore_layout(saved_layout, &map) else {
+            let live = if failed { None } else { restore_layout(saved_layout, &map) };
+            let Some(live) = live else {
                 for id in ids {
                     if let Some(mut p) = self.panes.remove(&id) {
                         p.session.kill();
@@ -591,16 +605,72 @@ impl App {
                 continue;
             };
             let active = map.get(&saved_tab.active).copied().unwrap_or_else(|| map.values().next().copied().unwrap_or(0));
-            tabs.push(Tab { layout: live, active });
+            tabs.push(Tab { layout: live, active, name: saved_tab.name.clone().filter(|n| !n.trim().is_empty()) });
         }
         if tabs.is_empty() {
+            return None;
+        }
+        let active = slot.active_tab.min(tabs.len() - 1);
+        Some((tabs, active))
+    }
+
+    fn restore_workspace(&mut self) -> bool {
+        let Some(path) = self.workspace_file() else { return false };
+        let Some(saved) = workspace_store::load_workspace(&path) else { return false };
+        self.stashed_workspaces = vec![None; WORKSPACE_SLOTS];
+        let active_slot = saved.active_workspace.min(WORKSPACE_SLOTS - 1);
+        let mut any = false;
+        for (i, slot) in saved.workspaces.iter().enumerate().take(WORKSPACE_SLOTS) {
+            if slot.tabs.is_empty() {
+                continue;
+            }
+            match self.restore_slot(slot) {
+                Some((tabs, active)) => {
+                    any = true;
+                    if i == active_slot {
+                        self.tabs = tabs;
+                        self.active_tab = active;
+                        self.active_workspace = i;
+                    } else {
+                        self.stashed_workspaces[i] = Some((tabs, active));
+                    }
+                }
+                None => {}
+            }
+        }
+        if !any {
             return false;
         }
-        self.tabs = tabs;
-        self.active_tab = saved.active_tab.min(self.tabs.len() - 1);
+        let restored_slots = (self.tabs.is_empty()) as u8;
+        if self.tabs.is_empty() {
+            // The requested slot failed: switch to whichever slot came back.
+            if let Some((i, Some((_, _)))) = self.stashed_workspaces.iter().enumerate().find(|(_, s)| s.is_some()) {
+                self.active_workspace = i;
+                self.switch_to_stashed(i);
+            }
+        }
+        let _ = restored_slots;
         log::info!("restored workspace: {} tab(s)", self.tabs.len());
         self.focus_changed();
         true
+    }
+
+    fn switch_to_stashed(&mut self, slot: usize) {
+        if let Some((tabs, active)) = self.stashed_workspaces.get_mut(slot).and_then(|s| s.take()) {
+            self.tabs = tabs;
+            self.active_tab = active.min(self.tabs.len().saturating_sub(1));
+        }
+    }
+
+    fn save_workspace(&self) {
+        let Some(path) = self.workspace_file() else { return };
+        let snapshot = self.snapshot_workspace();
+        if snapshot.tabs.is_empty() {
+            return;
+        }
+        if let Err(e) = workspace_store::save_workspace(&path, &snapshot) {
+            log::warn!("could not save workspace: {e}");
+        }
     }
 
     // ---- git summary ----
@@ -1347,6 +1417,8 @@ impl App {
                 self.split_active(Axis::Vertical);
             }
             Command::ClosePane => self.close_active_pane(),
+            Command::RenameTab => self.start_rename(self.active_tab),
+            Command::Workspace(n) => self.switch_workspace((n as usize).saturating_sub(1)),
             Command::NextTab => self.cycle_tab(1),
             Command::PrevTab => self.cycle_tab(-1),
             Command::Copy => self.copy_selection(),
@@ -1529,6 +1601,9 @@ impl App {
         }
         let mods = self.modifiers;
         let key = event.logical_key.clone();
+        if self.rename.is_some() && self.rename_key(&key, mods) {
+            return;
+        }
         if let Some(menu) = self.menu.take() {
             let mut reopen = false;
             match key {
@@ -1795,7 +1870,13 @@ impl App {
                             return;
                         }
                         if left {
+                            let now = Instant::now();
+                            let double = matches!(self.last_tab_click, Some((t, j)) if j == i && now.duration_since(t) <= DOUBLE_CLICK);
+                            self.last_tab_click = Some((now, i));
                             self.select_tab(i);
+                            if double {
+                                self.start_rename(i);
+                            }
                             return;
                         }
                     }
@@ -2054,14 +2135,101 @@ impl App {
 
     fn tab_title(&self, tab: &Tab) -> String {
         let pane = self.panes.get(&tab.active);
-        let base = pane
-            .map(|p| if p.title.is_empty() { "shell".to_string() } else { p.title.clone() })
-            .unwrap_or_else(|| "shell".to_string());
+        let base = match &tab.name {
+            Some(name) => name.clone(),
+            None => pane
+                .map(|p| if p.title.is_empty() { "shell".to_string() } else { p.title.clone() })
+                .unwrap_or_else(|| "shell".to_string()),
+        };
         if pane.map(|p| p.exited.is_some()).unwrap_or(false) {
             format!("{base} (exited)")
         } else {
             base
         }
+    }
+
+    // ---- workspace slots / tab rename ----
+
+    fn switch_workspace(&mut self, slot: usize) {
+        let slot = slot.min(WORKSPACE_SLOTS - 1);
+        if slot == self.active_workspace {
+            return;
+        }
+        if self.stashed_workspaces.len() < WORKSPACE_SLOTS {
+            self.stashed_workspaces.resize_with(WORKSPACE_SLOTS, || None);
+        }
+        let tabs = std::mem::take(&mut self.tabs);
+        self.stashed_workspaces[self.active_workspace] = Some((tabs, self.active_tab));
+        match self.stashed_workspaces[slot].take() {
+            Some((tabs, active)) if !tabs.is_empty() => {
+                self.active_tab = active.min(tabs.len() - 1);
+                self.tabs = tabs;
+            }
+            _ => {
+                self.tabs.clear();
+                self.active_tab = 0;
+            }
+        }
+        self.active_workspace = slot;
+        self.search = None;
+        self.palette = None;
+        self.menu = None;
+        self.rename = None;
+        self.help_open = false;
+        self.settings_open = false;
+        if self.tabs.is_empty() {
+            self.new_tab();
+        }
+        self.focus_changed();
+        self.needs_redraw = true;
+    }
+
+    fn start_rename(&mut self, tab_index: usize) {
+        let Some(tab) = self.tabs.get(tab_index) else { return };
+        let initial = tab.name.clone().unwrap_or_else(|| self.tab_title(tab));
+        self.rename = Some(RenameUi { tab: tab_index, text: initial });
+        self.needs_redraw = true;
+    }
+
+    fn commit_rename(&mut self) {
+        let Some(ui) = self.rename.take() else { return };
+        let name = ui.text.trim().to_string();
+        if let Some(tab) = self.tabs.get_mut(ui.tab) {
+            tab.name = if name.is_empty() { None } else { Some(name) };
+        }
+        self.save_workspace();
+        self.needs_redraw = true;
+    }
+
+    fn rename_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if self.rename.is_none() {
+            return false;
+        }
+        let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
+        match key {
+            WKey::Named(NamedKey::Escape) if !ctrl_or_alt => {
+                self.rename = None;
+            }
+            WKey::Named(NamedKey::Enter) if !ctrl_or_alt => self.commit_rename(),
+            WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
+                if let Some(ui) = self.rename.as_mut() {
+                    ui.text.pop();
+                }
+            }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(ui) = self.rename.as_mut() {
+                    ui.text.push(' ');
+                }
+            }
+            WKey::Character(s) if !ctrl_or_alt => {
+                if let Some(ui) = self.rename.as_mut() {
+                    ui.text.push_str(s);
+                }
+            }
+            _ => return true,
+        }
+        self.needs_redraw = true;
+        true
     }
 
     fn render(&mut self) {
@@ -2246,6 +2414,7 @@ impl App {
         if info.software {
             left.push_str(" · SOFTWARE");
         }
+        left.push_str(&format!(" · WS {}/{}", self.active_workspace + 1, WORKSPACE_SLOTS));
         if self.broadcast {
             left.push_str(" · BROADCAST");
         }
@@ -2504,6 +2673,23 @@ impl App {
                 renderer.draw_text(panel.x + 16.0 * scale, ry, cmd.label(), UI_PX * scale, 400, theme.chrome_fg);
                 let sw = renderer.text_width(cmd.shortcut(), UI_PX * scale, 500);
                 renderer.draw_text(panel.x + panel.w - sw - 16.0 * scale, ry, cmd.shortcut(), UI_PX * scale, 500, theme.accent);
+            }
+        }
+
+        // ---- tab rename prompt ----
+        if let Some(rename) = self.rename.as_ref() {
+            let w = (360.0 * scale).min(self.width as f32 - 20.0 * scale);
+            let h = 36.0 * scale;
+            let x = ((self.width as f32 - w) / 2.0).floor();
+            let y = ui::TOP_BAR * scale + 10.0 * scale;
+            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
+            let label = format!("Rename tab: {}", rename.text);
+            let label = truncate_ui(&mut renderer, &label, 14.0 * scale, 500, w - 20.0 * scale);
+            renderer.draw_text(x + 10.0 * scale, y + 8.0 * scale, &label, 14.0 * scale, 500, theme.chrome_fg);
+            let caret = renderer.text_width(&format!("Rename tab: {}", rename.text), 14.0 * scale, 500);
+            if caret + 8.0 * scale < w {
+                renderer.fill_rect(DrawRect::new(x + 10.0 * scale + caret + 1.0, y + 8.0 * scale, 1.5 * scale, 17.0 * scale), theme.accent);
             }
         }
 
