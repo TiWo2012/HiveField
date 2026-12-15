@@ -26,9 +26,11 @@ use crate::files::{self, FileEntry};
 use crate::gitinfo::{self, FileState, GitSummary};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
+use crate::nplugins::{self, PluginCommand};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::snippets::{self, Snippet};
 use crate::todo;
+use crate::updater;
 use crate::ui::{self, Box2, TabHit};
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
 use crate::Options;
@@ -72,6 +74,7 @@ enum PaletteEntry {
     Command { cmd: Command, label: &'static str, shortcut: &'static str },
     Snippet { index: usize, label: String },
     Agent { index: usize, axis: Option<Axis>, label: String },
+    Plugin { index: usize, label: String },
 }
 
 impl PaletteEntry {
@@ -80,6 +83,7 @@ impl PaletteEntry {
             PaletteEntry::Command { label, .. } => label,
             PaletteEntry::Snippet { label, .. } => label,
             PaletteEntry::Agent { label, .. } => label,
+            PaletteEntry::Plugin { label, .. } => label,
         }
     }
     fn shortcut(&self) -> &str {
@@ -87,6 +91,7 @@ impl PaletteEntry {
             PaletteEntry::Command { shortcut, .. } => shortcut,
             PaletteEntry::Snippet { .. } => "",
             PaletteEntry::Agent { .. } => "",
+            PaletteEntry::Plugin { .. } => "",
         }
     }
 }
@@ -215,6 +220,7 @@ pub struct App {
     last_tab_click: Option<(Instant, usize)>,
     snippets: Vec<Snippet>,
     agents: Vec<Agent>,
+    plugin_commands: Vec<PluginCommand>,
     sidebar_open: bool,
     sidebar_scroll: usize,
     font_families: Vec<String>,
@@ -248,6 +254,7 @@ impl App {
         let zoom = persisted.zoom;
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
+        let plugin_commands = nplugins::load_plugins(config_dir.as_deref());
         Self {
             options,
             proxy,
@@ -311,6 +318,7 @@ impl App {
             last_tab_click: None,
             snippets,
             agents,
+            plugin_commands,
             sidebar_open: false,
             sidebar_scroll: 0,
             font_families: Vec::new(),
@@ -1533,7 +1541,7 @@ impl App {
             self.help_open = false;
             self.settings_open = false;
             self.menu = None;
-            let items = palette_entries("", &self.snippets, &self.agents);
+            let items = palette_entries("", &self.snippets, &self.agents, &self.plugin_commands);
             self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items });
         }
         self.needs_redraw = true;
@@ -1544,7 +1552,7 @@ impl App {
             Some(p) => p.query.clone(),
             None => return,
         };
-        let items = palette_entries(&query, &self.snippets, &self.agents);
+        let items = palette_entries(&query, &self.snippets, &self.agents, &self.plugin_commands);
         if let Some(p) = self.palette.as_mut() {
             p.items = items;
             p.selected = 0;
@@ -1568,6 +1576,47 @@ impl App {
         }
         if wrote {
             self.needs_redraw = true;
+        }
+    }
+
+    /// Run a plugin command in the active pane: substitute `{cwd}` and
+    /// `{selection}`, write the expanded line to the PTY (trailing `\r`
+    /// submits it), and toast the outcome.
+    fn run_plugin_command(&mut self, index: usize) {
+        let Some(cmd) = self.plugin_commands.get(index).cloned() else { return };
+        let Some(id) = self.active_pane_id() else {
+            self.toast = Some(("Plugin command: no active pane".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        let cwd = self.pane_cwd(id);
+        let selection = self.panes.get(&id).and_then(|p| p.selection.map(|sel| sel.text(&p.term)));
+        let exited = self.panes.get(&id).map(|p| p.exited.is_some()).unwrap_or(true);
+        if exited {
+            self.toast = Some((format!("Plugin command: pane has exited (cannot run {})", cmd.title), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        let line = nplugins::expand_command(&cmd, cwd.as_deref(), selection.as_deref());
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.session.write(line.as_bytes());
+            pane.scroll_offset = 0;
+        }
+        self.toast = Some((format!("Plugin: {}", cmd.title), Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    /// Kick off a GitHub release check on a worker thread; the result comes
+    /// back as `UserEvent::UpdateCheck` so the UI thread never blocks.
+    fn start_update_check(&self, manual: bool) {
+        let proxy = self.proxy.clone();
+        let current = updater::current_version();
+        let spawned = std::thread::Builder::new().name("update-check".into()).spawn(move || {
+            let result = updater::check_for_update(updater::REPO, &current, false);
+            let _ = proxy.send_event(UserEvent::UpdateCheck { result, manual });
+        });
+        if let Err(e) = spawned {
+            log::warn!("could not spawn update-check thread: {e}");
         }
     }
 
@@ -1604,6 +1653,7 @@ impl App {
                     Some(PaletteEntry::Command { cmd, .. }) => self.run_command(cmd, event_loop),
                     Some(PaletteEntry::Snippet { index, .. }) => self.insert_snippet(index),
                     Some(PaletteEntry::Agent { index, axis, .. }) => self.launch_agent(index, axis),
+                    Some(PaletteEntry::Plugin { index, .. }) => self.run_plugin_command(index),
                     None => {}
                 }
             }
@@ -1755,6 +1805,10 @@ impl App {
             Command::SpecialKeys => {
                 self.special_keys_open = !self.special_keys_open;
                 self.needs_redraw = true;
+            }
+            Command::CheckUpdates => {
+                self.start_update_check(true);
+                self.toast = Some(("Checking for updates…".to_string(), Instant::now()));
             }
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
@@ -3181,8 +3235,11 @@ fn build_diagnostics(backend: &[(String, String)], extra: &[(&str, String)]) -> 
 }
 
 /// Command palette entries for a query: matching commands first, then
-/// matching snippets (`snippet <name>` terms).
-fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent]) -> Vec<PaletteEntry> {
+/// matching snippets (`snippet <name>` terms), matching agent launchers
+/// (`agent <name>`), and finally matching plugin commands (`plugin <name>
+/// <title>` terms, appended last so exact-match behavior for the built-ins is
+/// unchanged).
+fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent], plugins: &[PluginCommand]) -> Vec<PaletteEntry> {
     let mut out: Vec<PaletteEntry> = commands::palette_items(query)
         .into_iter()
         .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: cmd.shortcut() })
@@ -3200,6 +3257,11 @@ fn palette_entries(query: &str, snippets: &[Snippet], agents: &[Agent]) -> Vec<P
             let (new_tab, split_right) = agents::palette_labels(agent);
             out.push(PaletteEntry::Agent { index, axis: None, label: new_tab });
             out.push(PaletteEntry::Agent { index, axis: Some(Axis::Horizontal), label: split_right });
+        }
+    }
+    for (index, plugin) in plugins.iter().enumerate() {
+        if plugin.matches(query) {
+            out.push(PaletteEntry::Plugin { index, label: plugin.palette_label() });
         }
     }
     out
@@ -3380,6 +3442,28 @@ impl ApplicationHandler<UserEvent> for App {
                 self.git.insert(pane, (dir, summary));
                 self.needs_redraw = true;
             }
+            UserEvent::UpdateCheck { result, manual } => match result {
+                Ok(Some(info)) => {
+                    self.toast = Some((
+                        format!("Update v{} available — run with --check-updates", info.version),
+                        Instant::now(),
+                    ));
+                    self.needs_redraw = true;
+                }
+                Ok(None) => {
+                    if manual {
+                        self.toast = Some((format!("Up to date (v{})", updater::current_version()), Instant::now()));
+                        self.needs_redraw = true;
+                    }
+                }
+                Err(e) => {
+                    log::warn!("update check failed: {e}");
+                    if manual {
+                        self.toast = Some((format!("Update check failed: {e}"), Instant::now()));
+                        self.needs_redraw = true;
+                    }
+                }
+            },
         }
     }
 
@@ -3421,6 +3505,17 @@ impl ApplicationHandler<UserEvent> for App {
 pub fn run(options: Options) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().map_err(|e| format!("event loop: {e}"))?;
     let proxy = event_loop.create_proxy();
+    // Release builds run one silent background update check at startup
+    // (debug builds and HIVEFIELD_NO_UPDATE_CHECK=1 skip it). Failures are
+    // logged only and never block or disturb startup.
+    if updater::auto_check_enabled() {
+        let check_proxy = proxy.clone();
+        let current = updater::current_version();
+        let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
+            let result = updater::check_for_update(updater::REPO, &current, false);
+            let _ = check_proxy.send_event(UserEvent::UpdateCheck { result, manual: false });
+        });
+    }
     let mut app = App::new(options, proxy);
     event_loop.run_app(&mut app).map_err(|e| format!("event loop: {e}"))
 }
@@ -3504,31 +3599,75 @@ mod tests {
             Snippet { name: "git status".into(), text: "git status -sb".into() },
             Snippet { name: "list files".into(), text: "ls -la".into() },
         ];
-        let all = palette_entries("", &snippets, &[]);
+        let all = palette_entries("", &snippets, &[], &[]);
         assert_eq!(all.len(), commands::Command::ALL.len() + 2);
         assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
         assert_eq!(all.last().unwrap().label(), "Snippet: list files");
         assert_eq!(all.last().unwrap().shortcut(), "");
-        let git = palette_entries("git", &snippets, &[]);
+        let git = palette_entries("git", &snippets, &[], &[]);
         assert!(git.iter().any(|e| e.label() == "Snippet: git status"));
         assert!(!git.iter().any(|e| e.label() == "Snippet: list files"));
         assert!(git.iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::Git, .. })));
-        let snip = palette_entries("snippet list", &snippets, &[]);
+        let snip = palette_entries("snippet list", &snippets, &[], &[]);
         assert_eq!(snip, vec![PaletteEntry::Snippet { index: 1, label: "Snippet: list files".into() }]);
-        assert!(palette_entries("snippet nothing", &snippets, &[]).is_empty());
+        assert!(palette_entries("snippet nothing", &snippets, &[], &[]).is_empty());
         // No snippets configured: behaves like the command list alone.
-        assert_eq!(palette_entries("split", &[], &[]).len(), 2);
+        assert_eq!(palette_entries("split", &[], &[], &[]).len(), 2);
         // Agents add a New-tab and a Split-right entry each.
         let agents = agents::builtin_agents();
-        let agent_entries = palette_entries("agent codex", &snippets, &agents);
+        let agent_entries = palette_entries("agent codex", &snippets, &agents, &[]);
         assert_eq!(agent_entries.len(), 2);
         assert_eq!(agent_entries[0].label(), "New tab: Codex");
         assert!(matches!(agent_entries[0], PaletteEntry::Agent { axis: None, .. }));
         assert_eq!(agent_entries[1].label(), "Split right: Codex");
         assert!(matches!(agent_entries[1], PaletteEntry::Agent { axis: Some(Axis::Horizontal), .. }));
-        let all_agents = palette_entries("agent", &[], &agents);
+        let all_agents = palette_entries("agent", &[], &agents, &[]);
         assert_eq!(all_agents.len(), agents.len() * 2);
-        assert!(palette_entries("agent no-such", &[], &agents).is_empty());
+        assert!(palette_entries("agent no-such", &[], &agents, &[]).is_empty());
+    }
+
+    #[test]
+    fn palette_entries_appends_matching_plugin_commands_last() {
+        use crate::nplugins::PluginCommand;
+        let snippets = vec![Snippet { name: "git status".into(), text: "git status -sb".into() }];
+        let plugins = vec![
+            PluginCommand {
+                plugin_id: "hello".into(),
+                plugin_name: "Hello".into(),
+                plugin_version: "1.0.0".into(),
+                id: "greet".into(),
+                title: "Greet".into(),
+                description: String::new(),
+                command: "echo hi".into(),
+            },
+            PluginCommand {
+                plugin_id: "split-tools".into(),
+                plugin_name: "Split Tools".into(),
+                plugin_version: "1.0.0".into(),
+                id: "pane".into(),
+                title: "Pane info".into(),
+                description: String::new(),
+                command: "echo pane".into(),
+            },
+        ];
+        let all = palette_entries("", &snippets, &[], &plugins);
+        // Commands first, then snippet, then plugins in order.
+        assert!(matches!(all[0], PaletteEntry::Command { cmd: Command::NewTab, .. }));
+        assert_eq!(all[all.len() - 3].label(), "Snippet: git status");
+        assert_eq!(all[all.len() - 2].label(), "Plugin: Hello: Greet");
+        assert_eq!(all[all.len() - 1].label(), "Plugin: Split Tools: Pane info");
+        assert_eq!(all[all.len() - 1].shortcut(), "");
+        let hello = palette_entries("plugin hello", &snippets, &[], &plugins);
+        assert_eq!(hello, vec![PaletteEntry::Plugin { index: 0, label: "Plugin: Hello: Greet".into() }]);
+        let greet = palette_entries("greet", &snippets, &[], &plugins);
+        assert_eq!(greet.len(), 1);
+        // A plugin whose name contains "split" is appended after the built-in
+        // split commands, so the default selection still runs Split right.
+        let split = palette_entries("split", &snippets, &[], &plugins);
+        assert!(matches!(split[0], PaletteEntry::Command { cmd: Command::SplitRight, .. }));
+        assert!(matches!(split[1], PaletteEntry::Command { cmd: Command::SplitDown, .. }));
+        assert!(matches!(split.last().unwrap(), PaletteEntry::Plugin { .. }));
+        assert!(palette_entries("plugin zzz", &snippets, &[], &plugins).is_empty());
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub enum Command {
     Sidebar,
     SpecialKeys,
     Diagnostics,
+    CheckUpdates,
     Workspace(u8),
     Help,
     Quit,
@@ -63,6 +64,7 @@ impl Command {
         Command::Sidebar,
         Command::SpecialKeys,
         Command::Diagnostics,
+        Command::CheckUpdates,
         Command::Workspace(1),
         Command::Workspace(2),
         Command::Workspace(3),
@@ -106,6 +108,7 @@ impl Command {
             Command::Sidebar => "Toggle sidebar",
             Command::SpecialKeys => "Toggle special-keys bar",
             Command::Diagnostics => "Copy diagnostics",
+            Command::CheckUpdates => "Check for updates",
             Command::Workspace(n) => match n {
                 1 => "Workspace 1",
                 2 => "Workspace 2",
@@ -152,6 +155,7 @@ impl Command {
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
             Command::Diagnostics => "",
+            Command::CheckUpdates => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -200,12 +204,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if *c != Command::Diagnostics {
+            if !matches!(*c, Command::Diagnostics | Command::CheckUpdates) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 39);
+        assert_eq!(Command::ALL.len(), 40);
     }
 
     #[test]
@@ -226,6 +230,8 @@ mod tests {
         assert_eq!(palette_items("todo"), vec![Command::Todo]);
         assert_eq!(palette_items("special"), vec![Command::SpecialKeys]);
         assert_eq!(palette_items("diagnostics"), vec![Command::Diagnostics]);
+        assert_eq!(palette_items("check for updates"), vec![Command::CheckUpdates]);
+        assert_eq!(palette_items("updates"), vec![Command::CheckUpdates]);
         assert_eq!(palette_items("rename"), vec![Command::RenameTab]);
         assert_eq!(palette_items("workspace 10"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("ctrl+0"), vec![Command::Workspace(10)]);

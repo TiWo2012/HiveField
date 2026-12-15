@@ -31,6 +31,8 @@ printf 'first smoke task\nx 2026-01-01 already done task\n' > "$out/project/todo
 mkdir -p "$out/config/dev.hivefield.terminal"
 printf '[{"name":"hello snippet","text":"echo from-snippet"}]\n' > "$out/config/dev.hivefield.terminal/snippets.json"
 printf '[{"id":"smoke","label":"Smoke Agent","command":"sh","args":["-c","echo agent-launched"]}]\n' > "$out/config/dev.hivefield.terminal/native-agents.json"
+mkdir -p "$out/config/dev.hivefield.terminal/plugins/smoke"
+printf '{"id":"smoke-plugin","name":"Smoke Plugin","version":"1.0.0","commands":[{"id":"hello","title":"Hello","command":"echo plugin-ok"}]}\n' > "$out/config/dev.hivefield.terminal/plugins/smoke/plugin.json"
 
 args=()
 unset WAYLAND_DISPLAY || true
@@ -146,6 +148,10 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key Return; sleep 0.5
     snap snippet.png
     xdotool key ctrl+shift+p; sleep 0.4
+    xdotool type --delay 25 "plugin hello"; sleep 0.4
+    xdotool key Return; sleep 0.6
+    snap plugin.png
+    xdotool key ctrl+shift+p; sleep 0.4
     xdotool type --delay 25 "agent smoke"; sleep 0.4
     xdotool key Return; sleep 0.8
     snap agent.png
@@ -240,7 +246,11 @@ if cmp -s "$out/diagnostics.png" "$out/snippet.png"; then
     echo "native-smoke: FAIL — snippet insertion did not change the screen" >&2
     exit 1
 fi
-if cmp -s "$out/snippet.png" "$out/agent.png"; then
+if cmp -s "$out/snippet.png" "$out/plugin.png"; then
+    echo "native-smoke: FAIL — plugin command did not change the screen" >&2
+    exit 1
+fi
+if cmp -s "$out/plugin.png" "$out/agent.png"; then
     echo "native-smoke: FAIL — launching an agent did not change the screen" >&2
     exit 1
 fi

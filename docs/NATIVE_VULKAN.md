@@ -33,7 +33,11 @@ cargo run -p hivefield-app -- --software-vulkan
 saw. Other options: `--cwd <DIR>`, `--shell <PROGRAM>`, `--theme <NAME>`,
 `--font <FAMILY>`, `--font-size <PX>`, `--no-restore`, `--validation` (Khronos
 validation layers when installed; also `HF_VK_VALIDATION=1` in debug builds),
-`--version`, `--help`.
+`--version`, `--help`. Update management: `--check-updates [--prerelease]`
+(exit 0 up to date, 10 update available, 2 error), `--download-update`
+(downloads, verifies and stages under `<config>/dev.hivefield.terminal/updates/<version>/`)
+and `--apply-update <staged> <target>` (explicit atomic replace); see
+[docs/NATIVE_UPDATER.md](NATIVE_UPDATER.md).
 
 Theme, zoom and font choice persist in
 `<config dir>/dev.hivefield.terminal/native-settings.json`. The tab/split
@@ -135,7 +139,7 @@ Test coverage today (≈210 tests):
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
 | `hivefield-term` | VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-app` | split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet, agent and plugin entries, agent definitions/custom-agent merging/`$EDITOR` resolution, prompt-mark navigation targets, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising, workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; updater version/asset/checksum/tar extraction (incl. malicious archive rejection) against an in-process HTTP fixture; native plugin discovery/manifest parsing/placeholder quoting and palette/PTY integration; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
 
 ## Feature matrix (native app today)
 
@@ -174,6 +178,8 @@ Test coverage today (≈210 tests):
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
 | OSC title/clipboard/prompt marks/cwd events, Kitty graphics display | core + rendering work; cwd/prompt marks not yet used by UI chrome |
+| Built-in updater: GitHub release check (palette "Check for updates", silent release-build startup check, opt out with `HIVEFIELD_NO_UPDATE_CHECK=1`), `--check-updates` / `--download-update` / `--apply-update`, checksum-verified staging under `<config>/dev.hivefield.terminal/updates/<version>/`, no automatic binary replacement | works ([docs/NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
+| Native command plugins: `plugin.json` under `<config>/dev.hivefield.terminal/plugins/<dir>/`, palette entries `Plugin: <name>: <title>`, `{cwd}` / `{selection}` shell-quoted placeholders, runs in the active pane | works ([docs/NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
 | IME commit | basic (`Ime::Commit` writes text) |
 | Linux X11 + Wayland surfaces, Windows surface, macOS MoltenVK surface | code paths present; verified at runtime on Linux X11 only |
 
@@ -187,8 +193,9 @@ In rough priority order:
 2. **Wire the existing backend into the native app** — `src-tauri/src` holds
    the git worktrees/status/graph, workspace persistence, agent profiles,
    environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
-   updater, notifications, plugins. Today the native app only uses its own PTY
-   code in `crates/hivefield-app/src/session.rs`.
+   notifications. The updater check/stage/apply flow and a declarative plugin
+   command host are now native (see above). Today the native app only uses
+   its own PTY code in `crates/hivefield-app/src/session.rs`.
 3. **Chrome parity** — worktree isolation for agent sessions, agent
    awareness/output classification, full settings pages, block actions
    (rerun/copy block), transparency. (Git changes, file explorer, todo.txt and
@@ -201,5 +208,7 @@ In rough priority order:
 5. **Cutover** — delete `src/`, the Tauri shell and build tooling, point
    installers/CI at `crates/hivefield-app`, and keep `hivefield --tui` on the
    shared VT core if desired.
-6. **Accessibility and plugins** — a GPU-drawn grid has no accessibility tree;
-   the JS plugin host has no webview to run in.
+6. **Accessibility and plugins** — a GPU-drawn grid has no accessibility tree.
+   The native plugin host is declarative (shell-command templates); the JS
+   plugin host from the Tauri app has no webview to run in, so JavaScript
+   plugins/events are not supported natively.
