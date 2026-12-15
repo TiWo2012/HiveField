@@ -5,6 +5,7 @@ mod app;
 mod blocks;
 mod commands;
 mod config;
+mod control_api;
 mod envs;
 mod files;
 mod gitinfo;
@@ -43,6 +44,7 @@ pub struct Options {
 pub enum Cli {
     Run(Options),
     Doctor(Options),
+    ApiInfo,
     Version,
     Help,
     Error(String),
@@ -51,6 +53,7 @@ pub enum Cli {
 pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     let mut options = Options::default();
     let mut doctor = false;
+    let mut api_info = false;
     let mut version = false;
     let mut help = false;
     let mut iter = args.into_iter();
@@ -59,6 +62,7 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
         match arg.as_str() {
             "--software-vulkan" | "--software" => options.software = true,
             "--doctor" | "doctor" => doctor = true,
+            "--api-info" => api_info = true,
             "--version" | "-V" => version = true,
             "--help" | "-h" => help = true,
             "--validation" => options.validation = true,
@@ -115,6 +119,9 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
     if doctor {
         return Cli::Doctor(options);
     }
+    if api_info {
+        return Cli::ApiInfo;
+    }
     Cli::Run(options)
 }
 
@@ -126,6 +133,7 @@ fn help_text() -> String {
          \x20   --software-vulkan        Allow a CPU Vulkan device (lavapipe/SwiftShader).\n\
          \x20                          Software rendering is never chosen implicitly.\n\
          \x20   --doctor                 Print Vulkan device diagnostics and exit.\n\
+         \x20   --api-info               Print the running app's control API url/token/pid JSON and exit.\n\
          \x20   --cwd <DIR>              Starting directory for new shells.\n\
          \x20   --shell <PROGRAM>        Shell program to run (default: $SHELL).\n\
          \x20   --theme <NAME>           Start with a built-in theme (e.g. \"Hive Dark\").\n\
@@ -177,6 +185,31 @@ fn doctor(options: &Options) -> ExitCode {
         Err(e) => {
             eprintln!("hivefield --doctor: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--api-info`: print the running app's `{ url, token, pid }` JSON, or `{}`
+/// when the native app is not running.
+fn print_api_info() -> ExitCode {
+    match control_api::read_default_api_info() {
+        Some(info) => {
+            match serde_json::to_string_pretty(&info) {
+                Ok(json) => println!("{json}"),
+                Err(e) => {
+                    eprintln!("hivefield --api-info: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!(
+                "hivefield --api-info: no running native control API ({} not found)",
+                control_api::api_info_path().map(|p| p.display().to_string()).unwrap_or_else(|| "native-api.json".into())
+            );
+            println!("{{}}");
+            ExitCode::SUCCESS
         }
     }
 }
@@ -248,6 +281,7 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Cli::Doctor(options) => doctor(&options),
+        Cli::ApiInfo => print_api_info(),
         Cli::Run(options) => match app::run(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -345,6 +379,12 @@ mod tests {
         assert!(matches!(parse(&["hivefield", "--cwd"]), Cli::Error(m) if m.contains("--cwd")));
         assert!(matches!(parse(&["hivefield", "--theme"]), Cli::Error(m) if m.contains("--theme")));
         assert!(matches!(parse(&["hivefield", "a", "b"]), Cli::Error(m) if m.contains("unexpected")));
+    }
+
+    #[test]
+    fn api_info_flag_is_a_mode_and_documented_in_help() {
+        assert_eq!(parse(&["hivefield", "--api-info"]), Cli::ApiInfo);
+        assert!(help_text().contains("--api-info"));
     }
 
     #[test]

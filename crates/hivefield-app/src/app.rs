@@ -211,6 +211,7 @@ pub struct App {
     quit: bool,
     launch_dir: PathBuf,
     config_dir: Option<PathBuf>,
+    api_server: Option<crate::control_api::ServerHandle>,
     font_size: f32,
     font_family: Option<String>,
     line_height: f32,
@@ -326,6 +327,7 @@ impl App {
             quit: false,
             launch_dir,
             config_dir,
+            api_server: None,
             font_size,
             font_family,
             line_height,
@@ -3496,6 +3498,7 @@ impl App {
         if self.options.no_restore || !self.restore_workspace() {
             self.new_tab();
         }
+        self.start_control_api();
         self.needs_redraw = true;
         Ok(())
     }
@@ -3729,6 +3732,266 @@ fn truncate_ui(renderer: &mut Renderer<VkBackend>, text: &str, px: f32, weight: 
     format!("{out}…")
 }
 
+// ---- control API bridge (see control_api.rs) ----
+
+impl App {
+    fn start_control_api(&mut self) {
+        let handler = Arc::new(crate::control_api::ProxyHandler::new(self.proxy.clone()));
+        match crate::control_api::start(handler) {
+            Ok(server) => {
+                log::info!("control API listening on {}", server.info.url);
+                self.api_server = Some(server);
+            }
+            Err(e) => log::warn!("could not start control API: {e}"),
+        }
+    }
+
+    fn api_status_snapshot(&self) -> crate::control_api::StatusSnapshot {
+        let info = self.renderer.as_ref().map(|r| r.rhi().device_info().clone());
+        crate::control_api::StatusSnapshot {
+            version: crate::control_api::VERSION.to_string(),
+            backend: self.renderer.as_ref().map(|r| r.rhi().backend_name().to_string()).unwrap_or_default(),
+            device: info.as_ref().map(|i| i.name.clone()).unwrap_or_default(),
+            software: info.map(|i| i.software).unwrap_or(false),
+            theme: self.theme.name.clone(),
+            zoom: self.zoom,
+            font_size: self.font_size,
+            active_workspace: self.active_workspace,
+            tabs: self.tabs.len(),
+            panes: self.panes.len(),
+            broadcast: self.broadcast,
+            launch_dir: self.launch_dir.display().to_string(),
+        }
+    }
+
+    fn api_tabs_snapshot(&self) -> Vec<crate::control_api::TabSnapshot> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| crate::control_api::TabSnapshot {
+                index,
+                title: self.tab_title(tab),
+                active: index == self.active_tab,
+                panes: tab.layout.panes(),
+            })
+            .collect()
+    }
+
+    fn api_panes_snapshot(&self) -> Vec<crate::control_api::PaneSnapshot> {
+        let mut out = Vec::new();
+        for (tab_index, tab) in self.tabs.iter().enumerate() {
+            for id in tab.layout.panes() {
+                let Some(p) = self.panes.get(&id) else { continue };
+                let exited = p.exited.is_some();
+                let cwd = self.pane_cwd(id).or_else(|| p.cwd.clone()).and_then(|p| p.to_str().map(|s| s.to_string()));
+                out.push(crate::control_api::PaneSnapshot {
+                    id,
+                    title: if p.title.is_empty() { "shell".to_string() } else { p.title.clone() },
+                    tab: tab_index,
+                    cwd,
+                    cols: p.term.cols(),
+                    rows: p.term.rows(),
+                    active: tab.active == id,
+                    exited,
+                    activity: p.has_activity,
+                    state: Some(if exited { "exited" } else { "running" }.to_string()),
+                });
+            }
+        }
+        out
+    }
+
+    fn api_settings_snapshot(&self) -> crate::control_api::SettingsSnapshot {
+        crate::control_api::SettingsSnapshot {
+            theme: self.theme.name.clone(),
+            zoom: self.zoom,
+            font_size: self.font_size,
+            font_family: self.font_family.clone(),
+        }
+    }
+
+    fn api_close_pane_id(&mut self, id: PaneId) -> bool {
+        let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return false };
+        let tab_stays = self.tabs[tab_index].remove_pane(id);
+        if let Some(mut p) = self.panes.remove(&id) {
+            p.session.kill();
+        }
+        if !tab_stays {
+            self.tabs.remove(tab_index);
+            if self.tabs.is_empty() {
+                self.active_tab = 0;
+                self.new_tab();
+                return true;
+            }
+            if self.active_tab >= self.tabs.len() {
+                self.active_tab = self.tabs.len() - 1;
+            } else if tab_index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        self.focus_changed();
+        self.save_workspace();
+        true
+    }
+
+    fn handle_api_request(&mut self, request: crate::control_api::ApiRequest) -> crate::control_api::ApiResponse {
+        use crate::control_api::{panes_json, tabs_json, ApiResponse, Route};
+        use serde_json::{json, Value};
+        let body = || request.body.clone().unwrap_or_else(|| json!({}));
+        match request.route {
+            Route::Status => ApiResponse::ok(self.api_status_snapshot().to_json()),
+            Route::Panes => ApiResponse::ok(panes_json(&self.api_panes_snapshot())),
+            Route::Tabs => ApiResponse::ok(tabs_json(&self.api_tabs_snapshot())),
+            Route::NewTab => {
+                let before = self.tabs.len();
+                self.new_tab();
+                if self.tabs.len() <= before {
+                    return ApiResponse::error(500, "could not start a shell for the new tab");
+                }
+                self.needs_redraw = true;
+                ApiResponse::ok(json!({ "ok": true, "tabs": tabs_json(&self.api_tabs_snapshot()) }))
+            }
+            Route::SplitPane => {
+                let body = body();
+                let axis = match body.get("axis").and_then(Value::as_str) {
+                    Some("horizontal") => Axis::Horizontal,
+                    Some("vertical") => Axis::Vertical,
+                    Some(other) => {
+                        return ApiResponse::error(400, format!("invalid axis: {other} (expected horizontal or vertical)"));
+                    }
+                    None => return ApiResponse::error(400, "missing field: axis"),
+                };
+                let before = self.panes.len();
+                self.split_active(axis);
+                if self.panes.len() == before {
+                    return ApiResponse::error(500, "could not split the active pane");
+                }
+                self.needs_redraw = true;
+                ApiResponse::ok(json!({ "ok": true, "panes": panes_json(&self.api_panes_snapshot()) }))
+            }
+            Route::ClosePane => {
+                let body = body();
+                let pane = match body.get("pane") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(id) => Some(id),
+                        None => return ApiResponse::error(400, "field \"pane\" must be a pane id number"),
+                    },
+                };
+                match pane {
+                    Some(id) => {
+                        if !self.api_close_pane_id(id) {
+                            return ApiResponse::error(404, format!("unknown pane: {id}"));
+                        }
+                    }
+                    None => {
+                        if self.active_pane_id().is_none() {
+                            return ApiResponse::error(400, "no active pane to close");
+                        }
+                        self.close_active_pane();
+                    }
+                }
+                self.needs_redraw = true;
+                ApiResponse::ok(json!({ "ok": true, "panes": panes_json(&self.api_panes_snapshot()) }))
+            }
+            Route::Input => {
+                let body = body();
+                let Some(data) = body.get("data").and_then(Value::as_str) else {
+                    return ApiResponse::error(400, "missing or invalid field: data (string)");
+                };
+                let pane = match body.get("pane") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(id) => Some(id),
+                        None => return ApiResponse::error(400, "field \"pane\" must be a pane id number"),
+                    },
+                };
+                let targets: Vec<PaneId> = match pane {
+                    Some(id) => {
+                        if !self.panes.contains_key(&id) {
+                            return ApiResponse::error(404, format!("unknown pane: {id}"));
+                        }
+                        vec![id]
+                    }
+                    None => self.input_targets(),
+                };
+                let mut written = Vec::new();
+                for id in targets {
+                    if let Some(p) = self.panes.get_mut(&id) {
+                        if p.exited.is_some() {
+                            continue;
+                        }
+                        p.session.write(data.as_bytes());
+                        p.scroll_offset = 0;
+                        written.push(id);
+                    }
+                }
+                if !written.is_empty() {
+                    self.needs_redraw = true;
+                }
+                ApiResponse::ok(json!({ "ok": true, "targets": written }))
+            }
+            Route::GetSettings => ApiResponse::ok(self.api_settings_snapshot().to_json()),
+            Route::PatchSettings => {
+                let body = body();
+                let mut new_theme: Option<usize> = None;
+                let mut new_zoom: Option<f32> = None;
+                let mut new_font: Option<f32> = None;
+                if let Some(v) = body.get("theme") {
+                    let Some(name) = v.as_str() else {
+                        return ApiResponse::error(400, "field \"theme\" must be a string");
+                    };
+                    let themes = Theme::all();
+                    match themes.iter().position(|t| t.name.eq_ignore_ascii_case(name.trim())) {
+                        Some(index) => new_theme = Some(index),
+                        None => return ApiResponse::error(400, format!("unknown theme: {name}")),
+                    }
+                }
+                if let Some(v) = body.get("zoom") {
+                    let Some(z) = v.as_f64().filter(|z| z.is_finite()) else {
+                        return ApiResponse::error(400, "field \"zoom\" must be a number");
+                    };
+                    let z = z as f32;
+                    if !(config::MIN_ZOOM..=config::MAX_ZOOM).contains(&z) {
+                        return ApiResponse::error(400, format!("zoom must be between {} and {}", config::MIN_ZOOM, config::MAX_ZOOM));
+                    }
+                    new_zoom = Some(z);
+                }
+                if let Some(v) = body.get("font_size") {
+                    let Some(f) = v.as_f64().filter(|f| f.is_finite()) else {
+                        return ApiResponse::error(400, "field \"font_size\" must be a number");
+                    };
+                    let f = f as f32;
+                    if !(config::MIN_FONT_PX..=config::MAX_FONT_PX).contains(&f) {
+                        return ApiResponse::error(400, format!("font_size must be between {} and {}", config::MIN_FONT_PX, config::MAX_FONT_PX));
+                    }
+                    new_font = Some(f);
+                }
+                let mut changed = false;
+                if let Some(index) = new_theme {
+                    let themes = Theme::all();
+                    self.theme_index = index;
+                    self.theme = themes[index].clone();
+                    changed = true;
+                }
+                if let Some(z) = new_zoom {
+                    self.zoom = z;
+                    changed = true;
+                }
+                if let Some(f) = new_font {
+                    self.font_size = f;
+                    changed = true;
+                }
+                if changed {
+                    self.persist_settings();
+                    self.needs_redraw = true;
+                }
+                ApiResponse::ok(self.api_settings_snapshot().to_json())
+            }
+        }
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -3799,6 +4062,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.git.insert(pane, (dir, summary));
                 self.needs_redraw = true;
             }
+            UserEvent::ApiRequest { id: _, request, reply } => {
+                let response = self.handle_api_request(request);
+                let _ = reply.send(response);
+            }
         }
     }
 
@@ -3833,6 +4100,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(server) = self.api_server.take() {
+            server.stop();
+        }
         self.save_workspace();
         self.persist_settings();
         for (_, mut pane) in self.panes.drain() {
