@@ -258,6 +258,8 @@ Test coverage today (≈220 tests):
 | Right-click context menu also offers Copy last command output / Rerun last command when an OSC 133 block is available; thin separators are drawn under each visible OSC 133 command-end mark in the grid | works |
 | Splash welcome screen on a fresh launch (no restored workspace): app name/version, directory, shortcut hints; any key or click dismisses it | works |
 | Palette "Set ntfy server…" edits the ntfy server inline; "Reload configuration files" re-reads snippets, agents, environments, notifications, plugins, tmux settings and refreshes open panels without restarting | works |
+| Environment editor forms: palette "Add Docker environment…" / "Add SSH environment…" prompts for the profile fields and appends to `native-environments.json`; "remove env <name>" removes a profile | works (advanced flags still edited in the JSON file) |
+| Git write actions: palette "Git: stage all changes", "Git: commit…" (message prompt), "Git: discard tracked changes…" (requires typing yes); run in the active pane's directory, then refresh the git panel and toast the result | works |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, colored state word, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
 | Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`), bearer-token auth, `native-api.json` + `--api-info` | works |

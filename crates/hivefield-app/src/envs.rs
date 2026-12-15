@@ -127,6 +127,20 @@ pub fn profiles_path(config_dir: &Path) -> PathBuf {
     config_dir.join("native-environments.json")
 }
 
+/// Write profiles as pretty JSON in the same shape `load_profiles` reads.
+pub fn save_profiles(config_dir: &Path, profiles: &[EnvProfile]) -> std::io::Result<()> {
+    std::fs::create_dir_all(config_dir)?;
+    #[derive(Serialize)]
+    struct File<'a> {
+        profiles: &'a [EnvProfile],
+    }
+    let json = serde_json::to_string_pretty(&File { profiles }).map_err(std::io::Error::other)?;
+    let path = profiles_path(config_dir);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, &path)
+}
+
 /// Tolerant load: missing/corrupt files yield no profiles.
 pub fn load_profiles(config_dir: &Path) -> Vec<EnvProfile> {
     let path = profiles_path(config_dir);
@@ -502,5 +516,24 @@ mod tests {
     #[test]
     fn shell_quote_escapes_single_quotes() {
         assert_eq!(shell_quote("it's here"), "'it'\\''s here'");
+    }
+
+    #[test]
+    fn save_profiles_roundtrips_and_is_readable_by_load() {
+        let dir = std::env::temp_dir().join(format!("hivefield-env-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let profiles = vec![
+            EnvProfile { name: "dev".into(), kind: "docker".into(), image: "ubuntu:24.04".into(), docker_args: vec!["--cap-add".into(), "SYS_ADMIN".into()], x11: true, ..EnvProfile::default() },
+            EnvProfile { name: "prod".into(), kind: "ssh".into(), host: "example.com".into(), user: "me".into(), port: 2222, remote_dir: "/srv/app".into(), ..EnvProfile::default() },
+        ];
+        save_profiles(&dir, &profiles).unwrap();
+        let loaded = load_profiles(&dir);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0], profiles[0]);
+        assert_eq!(loaded[1], profiles[1]);
+        // Invalid profiles written by hand are still filtered on load.
+        std::fs::write(profiles_path(&dir), r#"{"profiles":[{"name":"bad","kind":"ssh"}]}"#).unwrap();
+        assert!(load_profiles(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

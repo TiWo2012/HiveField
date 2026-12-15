@@ -207,6 +207,54 @@ pub fn find_repo_dir(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn git_run(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if !err.is_empty() { err } else if !out.is_empty() { out } else { format!("git {} failed", args.join(" ")) })
+    }
+}
+
+fn require_repo(dir: &Path) -> Result<PathBuf, String> {
+    find_repo_dir(dir).ok_or_else(|| "not inside a git repository".to_string())
+}
+
+/// `git add -A` in the repository containing `dir`.
+pub fn stage_all(dir: &Path) -> Result<(), String> {
+    let repo = require_repo(dir)?;
+    git_run(&repo, &["add", "-A"]).map(|_| ())
+}
+
+/// Stage everything and commit with `message`.
+pub fn commit_all(dir: &Path, message: &str) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("commit message is empty".into());
+    }
+    let repo = require_repo(dir)?;
+    git_run(&repo, &["add", "-A"])?;
+    let out = git_run(&repo, &["commit", "-m", message])?;
+    Ok(out.lines().next().unwrap_or("committed").to_string())
+}
+
+/// Discard tracked working-tree and index changes (`git reset --hard HEAD`).
+/// Untracked files are left alone on purpose.
+pub fn discard_tracked_changes(dir: &Path) -> Result<(), String> {
+    let repo = require_repo(dir)?;
+    git_run(&repo, &["reset", "--hard", "HEAD"]).map(|_| ())
+}
+
 /// Run `git status` for `dir` (blocking; call from a worker thread). Returns
 /// `None` when the directory is not inside a git repository or git fails.
 pub fn read_status(dir: &Path) -> Option<GitSummary> {
@@ -350,6 +398,47 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         // (Only assert when the temp dir isn't itself inside a repository.)
         if find_repo_dir(&outside).is_none() {
             assert!(read_status(&outside).is_none());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn git_actions_stage_commit_and_discard_in_a_real_repository() {
+        let root = std::env::temp_dir().join(format!("hivefield-git-actions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| Command::new("git").arg("-C").arg(&root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let Ok(init) = run(&["init", "-q", "-b", "main"]) else { return };
+        if !init.success() {
+            return;
+        }
+        let _ = run(&["config", "user.email", "test@example.com"]);
+        let _ = run(&["config", "user.name", "Test"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        assert!(commit_all(&root, "   ").is_err(), "empty message rejected");
+        let summary = commit_all(&root, "initial commit").unwrap();
+        assert!(summary.contains("initial") || !summary.is_empty());
+        assert_eq!(read_status(&root).unwrap().changes(), 0);
+        // Modify a tracked file, stage it, then commit again.
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        stage_all(&root).unwrap();
+        let s = read_status(&root).unwrap();
+        assert_eq!((s.staged, s.unstaged), (1, 0));
+        commit_all(&root, "second").unwrap();
+        // Modify and discard -> file back to committed content; untracked kept.
+        std::fs::write(root.join("a.txt"), "three\n").unwrap();
+        std::fs::write(root.join("untracked.txt"), "keep\n").unwrap();
+        discard_tracked_changes(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two\n");
+        assert!(root.join("untracked.txt").exists());
+        // Outside a repository the actions report an error.
+        let outside = std::env::temp_dir().join(format!("hivefield-git-actions-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        if find_repo_dir(&outside).is_none() {
+            assert!(stage_all(&outside).is_err());
+            assert!(commit_all(&outside, "x").is_err());
         }
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);

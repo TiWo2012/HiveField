@@ -16,6 +16,9 @@ pub enum Command {
     Files,
     Todo,
     Git,
+    GitStageAll,
+    GitCommit,
+    GitDiscard,
     Broadcast,
     Palette,
     Settings,
@@ -38,6 +41,8 @@ pub enum Command {
     SetNtfyTopic,
     SetNtfyServer,
     ReloadConfig,
+    AddDockerEnv,
+    AddSshEnv,
     Workspace(u8),
     Help,
     Quit,
@@ -59,6 +64,9 @@ impl Command {
         Command::Files,
         Command::Todo,
         Command::Git,
+        Command::GitStageAll,
+        Command::GitCommit,
+        Command::GitDiscard,
         Command::Broadcast,
         Command::Palette,
         Command::Settings,
@@ -81,6 +89,8 @@ impl Command {
         Command::SetNtfyTopic,
         Command::SetNtfyServer,
         Command::ReloadConfig,
+        Command::AddDockerEnv,
+        Command::AddSshEnv,
         Command::Workspace(1),
         Command::Workspace(2),
         Command::Workspace(3),
@@ -111,6 +121,9 @@ impl Command {
             Command::Files => "File explorer",
             Command::Todo => "Todo.txt",
             Command::Git => "Git changes",
+            Command::GitStageAll => "Git: stage all changes",
+            Command::GitCommit => "Git: commit…",
+            Command::GitDiscard => "Git: discard tracked changes…",
             Command::Broadcast => "Toggle broadcast input",
             Command::Palette => "Command palette",
             Command::Settings => "Settings",
@@ -133,6 +146,8 @@ impl Command {
             Command::SetNtfyTopic => "Set ntfy topic…",
             Command::SetNtfyServer => "Set ntfy server…",
             Command::ReloadConfig => "Reload configuration files",
+            Command::AddDockerEnv => "Add Docker environment…",
+            Command::AddSshEnv => "Add SSH environment…",
             Command::Workspace(n) => match n {
                 1 => "Workspace 1",
                 2 => "Workspace 2",
@@ -166,6 +181,7 @@ impl Command {
             Command::Files => "Ctrl+Shift+O",
             Command::Todo => "Ctrl+Shift+U",
             Command::Git => "Ctrl+Shift+G",
+            Command::GitStageAll | Command::GitCommit | Command::GitDiscard => "",
             Command::Broadcast => "Ctrl+Shift+B",
             Command::Palette => "Ctrl+Shift+P",
             Command::Settings => "Ctrl+Shift+,",
@@ -179,7 +195,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig => "",
+            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -228,12 +244,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv | Command::GitStageAll | Command::GitCommit | Command::GitDiscard | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 48);
+        assert_eq!(Command::ALL.len(), 53);
     }
 
     #[test]
@@ -247,7 +263,7 @@ mod tests {
         assert_eq!(palette_items("SPLIT"), vec![Command::SplitRight, Command::SplitDown]);
         assert_eq!(palette_items("split right"), vec![Command::SplitRight]);
         assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
-        assert_eq!(palette_items("git"), vec![Command::Git]);
+        assert_eq!(palette_items("git"), vec![Command::Git, Command::GitStageAll, Command::GitCommit, Command::GitDiscard]);
         assert_eq!(palette_items("settings"), vec![Command::Settings]);
         assert_eq!(palette_items("file"), vec![Command::Files, Command::ReloadConfig]);
         assert_eq!(palette_items("broadcast"), vec![Command::Broadcast]);
@@ -264,6 +280,8 @@ mod tests {
         assert_eq!(palette_items("sidebar"), vec![Command::Sidebar]);
         assert_eq!(palette_items("ntfy"), vec![Command::SetNtfyTopic, Command::SetNtfyServer]);
         assert_eq!(palette_items("reload"), vec![Command::ReloadConfig]);
+        assert_eq!(palette_items("docker"), vec![Command::AddDockerEnv]);
+        assert_eq!(palette_items("ssh"), vec![Command::AddSshEnv]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);

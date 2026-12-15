@@ -107,6 +107,7 @@ enum PaletteEntry {
     Agent { index: usize, axis: Option<Axis>, label: String },
     Env { index: usize, axis: Option<Axis>, label: String },
     Plugin { index: usize, label: String },
+    RemoveEnv { index: usize, label: String },
 }
 
 impl PaletteEntry {
@@ -117,6 +118,7 @@ impl PaletteEntry {
             PaletteEntry::Agent { label, .. } => label,
             PaletteEntry::Env { label, .. } => label,
             PaletteEntry::Plugin { label, .. } => label,
+            PaletteEntry::RemoveEnv { label, .. } => label,
         }
     }
     fn shortcut(&self) -> &str {
@@ -125,9 +127,24 @@ impl PaletteEntry {
             PaletteEntry::Snippet { .. } => "",
             PaletteEntry::Agent { .. } => "",
             PaletteEntry::Env { .. } => "",
-            PaletteEntry::Plugin { .. } => "",
+            PaletteEntry::Plugin { .. } | PaletteEntry::RemoveEnv { .. } => "",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormAction {
+    AddDockerEnv,
+    AddSshEnv,
+    GitCommit,
+    GitDiscardConfirm,
+}
+
+struct FormUi {
+    title: String,
+    fields: Vec<(String, String)>,
+    current: usize,
+    action: FormAction,
 }
 
 struct PaletteUi {
@@ -259,6 +276,7 @@ pub struct App {
     ligatures: bool,
     ntfy_prompt: Option<(bool, String)>, // (editing server?, text)
     splash: bool,
+    form: Option<FormUi>,
     active_workspace: usize,
     stashed_workspaces: Vec<Option<(Vec<Tab>, usize)>>,
     rename: Option<RenameUi>,
@@ -391,6 +409,7 @@ impl App {
             ligatures,
             ntfy_prompt: None,
             splash: true,
+            form: None,
             active_workspace: 0,
             stashed_workspaces: vec![None; WORKSPACE_SLOTS],
             rename: None,
@@ -1168,6 +1187,175 @@ impl App {
         }
         self.needs_redraw = true;
         true
+    }
+
+    fn open_form(&mut self, title: &str, fields: Vec<(String, String)>, action: FormAction) {
+        self.form = Some(FormUi { title: title.to_string(), fields, current: 0, action });
+        self.needs_redraw = true;
+    }
+
+    fn form_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if self.form.is_none() {
+            return false;
+        }
+        let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
+        match key {
+            WKey::Named(NamedKey::Escape) if !ctrl_or_alt => {
+                self.form = None;
+            }
+            WKey::Named(NamedKey::Tab) | WKey::Named(NamedKey::ArrowDown) => {
+                if let Some(f) = self.form.as_mut() {
+                    f.current = (f.current + 1) % f.fields.len().max(1);
+                }
+            }
+            WKey::Named(NamedKey::ArrowUp) => {
+                if let Some(f) = self.form.as_mut() {
+                    let n = f.fields.len().max(1);
+                    f.current = (f.current + n - 1) % n;
+                }
+            }
+            WKey::Named(NamedKey::Enter) if !ctrl_or_alt => {
+                let advance = self.form.as_ref().map(|f| f.current + 1 < f.fields.len()).unwrap_or(false);
+                if advance {
+                    if let Some(f) = self.form.as_mut() {
+                        f.current += 1;
+                    }
+                } else {
+                    self.submit_form();
+                }
+            }
+            WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
+                if let Some(f) = self.form.as_mut() {
+                    if let Some((_, v)) = f.fields.get_mut(f.current) {
+                        v.pop();
+                    }
+                }
+            }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(f) = self.form.as_mut() {
+                    if let Some((_, v)) = f.fields.get_mut(f.current) {
+                        v.push(' ');
+                    }
+                }
+            }
+            WKey::Character(c) if !ctrl_or_alt => {
+                if let Some(f) = self.form.as_mut() {
+                    if let Some((_, v)) = f.fields.get_mut(f.current) {
+                        v.push_str(c);
+                    }
+                }
+            }
+            _ => return true,
+        }
+        self.needs_redraw = true;
+        true
+    }
+
+    fn submit_form(&mut self) {
+        let Some(form) = self.form.take() else { return };
+        let value = |i: usize| form.fields.get(i).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+        match form.action {
+            FormAction::AddDockerEnv => {
+                let profile = EnvProfile {
+                    name: value(0),
+                    kind: "docker".into(),
+                    image: value(1),
+                    docker_args: envs::split_args(&value(2)),
+                    mount_cwd: true,
+                    ..EnvProfile::default()
+                };
+                if let Err(e) = envs::validate(&profile) {
+                    self.toast = Some((format!("Invalid environment: {e}"), Instant::now()));
+                } else if profile.image.is_empty() {
+                    self.toast = Some(("Docker image is required".to_string(), Instant::now()));
+                } else {
+                    let name = profile.name.clone();
+                    self.envs.push(profile);
+                    self.save_envs();
+                    self.toast = Some((format!("Added Docker environment: {name}"), Instant::now()));
+                }
+            }
+            FormAction::AddSshEnv => {
+                let port: u16 = value(4).parse().unwrap_or(22);
+                let profile = EnvProfile {
+                    name: value(0),
+                    kind: "ssh".into(),
+                    host: value(1),
+                    user: value(2),
+                    remote_dir: value(3),
+                    port,
+                    identity_file: value(5),
+                    ..EnvProfile::default()
+                };
+                if let Err(e) = envs::validate(&profile) {
+                    self.toast = Some((format!("Invalid environment: {e}"), Instant::now()));
+                } else {
+                    let name = profile.name.clone();
+                    self.envs.push(profile);
+                    self.save_envs();
+                    self.toast = Some((format!("Added SSH environment: {name}"), Instant::now()));
+                }
+            }
+            FormAction::GitCommit => {
+                let message = value(0);
+                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+                    self.toast = Some(("Git: no active directory".to_string(), Instant::now()));
+                    self.needs_redraw = true;
+                    return;
+                };
+                let msg = match gitinfo::commit_all(&dir, &message) {
+                    Ok(line) => format!("Git: {line}"),
+                    Err(e) => format!("Git commit failed: {e}"),
+                };
+                self.toast = Some((msg, Instant::now()));
+                self.git_query = None;
+            }
+            FormAction::GitDiscardConfirm => {
+                if !value(0).eq_ignore_ascii_case("yes") {
+                    self.toast = Some(("Git discard cancelled (type yes to confirm)".to_string(), Instant::now()));
+                } else if let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) {
+                    let msg = match gitinfo::discard_tracked_changes(&dir) {
+                        Ok(()) => "Git: discarded tracked changes".to_string(),
+                        Err(e) => format!("Git discard failed: {e}"),
+                    };
+                    self.toast = Some((msg, Instant::now()));
+                    self.git_query = None;
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    fn save_envs(&mut self) {
+        if let Some(dir) = &self.config_dir {
+            if let Err(e) = envs::save_profiles(dir, &self.envs) {
+                log::warn!("could not save environments: {e}");
+            }
+        }
+    }
+
+    fn git_stage_all(&mut self) {
+        let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+            self.toast = Some(("Git: no active directory".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        let msg = match gitinfo::stage_all(&dir) {
+            Ok(()) => "Git: staged all changes".to_string(),
+            Err(e) => format!("Git stage failed: {e}"),
+        };
+        self.toast = Some((msg, Instant::now()));
+        self.git_query = None;
+        self.needs_redraw = true;
+    }
+
+    fn remove_env(&mut self, index: usize) {
+        if index < self.envs.len() {
+            let removed = self.envs.remove(index);
+            self.save_envs();
+            self.toast = Some((format!("Removed environment: {}", removed.name), Instant::now()));
+            self.needs_redraw = true;
+        }
     }
 
     fn reload_config(&mut self) {
@@ -2205,6 +2393,7 @@ impl App {
                     Some(PaletteEntry::Agent { index, axis, .. }) => self.launch_agent(index, axis),
                     Some(PaletteEntry::Env { index, axis, .. }) => self.launch_env(index, axis),
                     Some(PaletteEntry::Plugin { index, .. }) => self.run_plugin_command(index),
+                    Some(PaletteEntry::RemoveEnv { index, .. }) => self.remove_env(index),
                     None => {}
                 }
             }
@@ -2406,6 +2595,38 @@ impl App {
                 self.needs_redraw = true;
             }
             Command::ReloadConfig => self.reload_config(),
+            Command::GitStageAll => self.git_stage_all(),
+            Command::GitCommit => self.open_form(
+                "Git: commit all changes",
+                vec![("Message".to_string(), String::new())],
+                FormAction::GitCommit,
+            ),
+            Command::GitDiscard => self.open_form(
+                "Git: discard tracked changes",
+                vec![("Type yes to confirm".to_string(), String::new())],
+                FormAction::GitDiscardConfirm,
+            ),
+            Command::AddDockerEnv => self.open_form(
+                "Add Docker environment",
+                vec![
+                    ("Name".to_string(), String::new()),
+                    ("Image".to_string(), "ubuntu:24.04".to_string()),
+                    ("Extra docker args".to_string(), String::new()),
+                ],
+                FormAction::AddDockerEnv,
+            ),
+            Command::AddSshEnv => self.open_form(
+                "Add SSH environment",
+                vec![
+                    ("Name".to_string(), String::new()),
+                    ("Host".to_string(), String::new()),
+                    ("User".to_string(), String::new()),
+                    ("Remote dir".to_string(), String::new()),
+                    ("Port".to_string(), "22".to_string()),
+                    ("Identity file".to_string(), String::new()),
+                ],
+                FormAction::AddSshEnv,
+            ),
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
                 if let Some(cb) = self.clipboard() {
@@ -2526,6 +2747,9 @@ impl App {
         if self.splash {
             self.splash = false;
             self.needs_redraw = true;
+            return;
+        }
+        if self.form.is_some() && self.form_key(&key, mods) {
             return;
         }
         if self.ntfy_prompt.is_some() && self.ntfy_prompt_key(&key, mods) {
@@ -2695,6 +2919,9 @@ impl App {
                 if self.splash {
                     self.splash = false;
                     self.needs_redraw = true;
+                    return;
+                }
+                if self.form.is_some() && left {
                     return;
                 }
                 if let Some(menu) = self.menu.take() {
@@ -3814,6 +4041,30 @@ impl App {
             renderer.draw_text(x + 10.0 * scale, y + 8.0 * scale, &label, 14.0 * scale, 500, theme.chrome_fg);
         }
 
+        // ---- form overlay (environment / git prompts) ----
+        if let Some(form) = self.form.as_ref() {
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
+            let w = (480.0 * scale).min(self.width as f32 - 20.0 * scale);
+            let h = ((64.0 + form.fields.len() as f32 * 32.0 + 24.0) * scale).min(self.height as f32 - 20.0 * scale);
+            let x = ((self.width as f32 - w) / 2.0).floor();
+            let y = ((self.height as f32 - h) / 2.0).floor();
+            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
+            renderer.draw_text(x + 16.0 * scale, y + 12.0 * scale, &form.title, 15.0 * scale, 700, theme.chrome_fg);
+            for (i, (label, value)) in form.fields.iter().enumerate() {
+                let fy = y + (46.0 + i as f32 * 32.0) * scale;
+                let active = i == form.current;
+                if active {
+                    renderer.fill_rect(DrawRect::new(x + 10.0 * scale, fy - 2.0 * scale, w - 20.0 * scale, 28.0 * scale), theme.accent.with_alpha(0.18));
+                }
+                renderer.draw_text(x + 16.0 * scale, fy + 3.0 * scale, &format!("{label}:"), UI_PX * scale, 600, if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) });
+                let shown = if value.is_empty() && !active { "—".to_string() } else { value.clone() };
+                let text = truncate_ui(&mut renderer, &shown, UI_PX * scale, 500, w - 200.0 * scale);
+                renderer.draw_text(x + 176.0 * scale, fy + 3.0 * scale, &text, UI_PX * scale, 500, theme.chrome_fg);
+            }
+            renderer.draw_text(x + 16.0 * scale, y + h - 24.0 * scale, "Tab/Enter next · Enter on last field submits · Esc cancels", 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+        }
+
         // ---- splash overlay ----
         if self.splash {
             renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.55));
@@ -4072,6 +4323,14 @@ fn palette_entries_all(
     for (index, plugin) in plugins.iter().enumerate() {
         if plugin.matches(query) {
             out.push(PaletteEntry::Plugin { index, label: plugin.palette_label() });
+        }
+    }
+    if terms.iter().any(|t| t == "remove") {
+        for (index, profile) in envs.iter().enumerate() {
+            let hay = format!("remove env {} {}", profile.name, profile.kind).to_lowercase();
+            if terms.iter().all(|t| hay.contains(t)) {
+                out.push(PaletteEntry::RemoveEnv { index, label: format!("Remove env: {}", profile.name) });
+            }
         }
     }
     out
@@ -4773,8 +5032,19 @@ mod tests {
         assert_eq!(prod.len(), 2);
         assert!(prod.iter().all(|e| e.label().starts_with("Env: prod")));
         let all = palette_entries_with_envs("env", &[], &[], &envs);
-        assert_eq!(all.len(), 4);
-        assert!(palette_entries_with_envs("env", &[], &[], &[]).is_empty());
+        // Four launch entries plus the two "Add … environment…" commands.
+        assert_eq!(all.iter().filter(|e| matches!(e, PaletteEntry::Env { .. })).count(), 4);
+        assert_eq!(all.len(), 6);
+        let no_profiles = palette_entries_with_envs("env", &[], &[], &[]);
+        assert_eq!(no_profiles.len(), 2);
+        assert!(no_profiles.iter().all(|e| matches!(e, PaletteEntry::Command { .. })));
+        // Removal entries only appear when the query mentions "remove", so
+        // listing environments is unchanged.
+        let remove = palette_entries_with_envs("remove env dev", &[], &[], &envs);
+        assert_eq!(remove.len(), 1);
+        assert_eq!(remove[0].label(), "Remove env: dev container");
+        assert!(matches!(remove[0], PaletteEntry::RemoveEnv { index: 0, .. }));
+        assert!(palette_entries_with_envs("remove env prod", &[], &[], &envs).iter().all(|e| e.label() == "Remove env: prod"));
         // The persistent-sessions toggle is discoverable in the palette.
         assert!(palette_entries_all("persistent", &[], &[], &[], &[]).iter().any(|e| matches!(e, PaletteEntry::Command { cmd: Command::PersistentSessions, .. })));
     }
