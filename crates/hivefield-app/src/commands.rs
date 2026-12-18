@@ -4,6 +4,7 @@
 pub enum Command {
     NewTab,
     NewWindow,
+    OpenDirectory,
     SplitRight,
     SplitDown,
     ClosePane,
@@ -52,6 +53,7 @@ impl Command {
     pub const ALL: &'static [Command] = &[
         Command::NewTab,
         Command::NewWindow,
+        Command::OpenDirectory,
         Command::SplitRight,
         Command::SplitDown,
         Command::ClosePane,
@@ -109,6 +111,7 @@ impl Command {
         match self {
             Command::NewTab => "New tab",
             Command::NewWindow => "New window",
+            Command::OpenDirectory => "Open directory…",
             Command::SplitRight => "Split right",
             Command::SplitDown => "Split down",
             Command::ClosePane => "Close pane",
@@ -169,6 +172,7 @@ impl Command {
         match self {
             Command::NewTab => "Ctrl+Shift+T",
             Command::NewWindow => "Ctrl+Shift+N",
+            Command::OpenDirectory => "Ctrl+Shift+O",
             Command::SplitRight => "Ctrl+Shift+D",
             Command::SplitDown => "Ctrl+Shift+E",
             Command::ClosePane => "Ctrl+Shift+W",
@@ -178,7 +182,7 @@ impl Command {
             Command::Copy => "Ctrl+Shift+C",
             Command::Paste => "Ctrl+Shift+V",
             Command::Find => "Ctrl+Shift+F",
-            Command::Files => "Ctrl+Shift+O",
+            Command::Files => "Ctrl+Shift+X",
             Command::Todo => "Ctrl+Shift+U",
             Command::Git => "Ctrl+Shift+G",
             Command::GitStageAll | Command::GitCommit | Command::GitDiscard => "",
@@ -249,7 +253,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 53);
+        assert_eq!(Command::ALL.len(), 54);
     }
 
     #[test]
@@ -283,6 +287,8 @@ mod tests {
         assert_eq!(palette_items("docker"), vec![Command::AddDockerEnv]);
         assert_eq!(palette_items("ssh"), vec![Command::AddSshEnv]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
+        assert_eq!(palette_items("open directory"), vec![Command::OpenDirectory]);
+        assert_eq!(palette_items("ctrl+shift+o"), vec![Command::OpenDirectory]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);
         assert_eq!(palette_items("last command"), vec![Command::CopyLastOutput, Command::CopyLastCommand, Command::RerunLastCommand]);

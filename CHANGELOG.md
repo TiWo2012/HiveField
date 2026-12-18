@@ -9,6 +9,14 @@ is part of the release tag rather than the app version.
 
 ## [Unreleased]
 
+### Added
+
+- **Open Directory** in the native app: `Ctrl+Shift+O` (or the command palette)
+  opens a modal folder browser with an editable path field and directory list;
+  choosing a folder switches the window's project, saving the old workspace and
+  restoring or starting the chosen directory's workspace. The file explorer
+  moved to `Ctrl+Shift+X`.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

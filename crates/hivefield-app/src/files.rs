@@ -40,6 +40,37 @@ pub fn parent_dir(dir: &Path) -> Option<PathBuf> {
     dir.parent().filter(|p| *p != dir).map(|p| p.to_path_buf())
 }
 
+/// Subdirectories of `dir`, using the same directories-first alphabetical
+/// ordering as [`list_dir`]. Used by the Open Directory picker.
+pub fn list_dirs(dir: &Path) -> std::io::Result<Vec<FileEntry>> {
+    Ok(list_dir(dir)?.into_iter().filter(|entry| entry.is_dir).collect())
+}
+
+/// Resolve the text typed into the Open Directory picker: expands `~` /
+/// `~/…`, resolves relative paths against `cwd`, and returns the
+/// canonicalized path only when it names an existing directory.
+pub fn resolve_dir_input(input: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expand_home = |path: &str| -> Option<PathBuf> {
+        if path == "~" {
+            return home.map(Path::to_path_buf);
+        }
+        if let Some(rest) = path.strip_prefix("~/") {
+            return home.map(|h| h.join(rest));
+        }
+        Some(PathBuf::from(path))
+    };
+    let path = expand_home(trimmed)?;
+    let path = if path.is_absolute() { path } else { cwd.join(path) };
+    if !path.is_dir() {
+        return None;
+    }
+    Some(path.canonicalize().unwrap_or(path))
+}
+
 /// Quote a path for insertion into a shell command line when it contains
 /// characters the shell would split or interpret; leave plain paths alone.
 pub fn shell_quote(path: &str) -> String {
@@ -122,6 +153,38 @@ mod tests {
         assert_eq!(parent_dir(Path::new("/a/b")), Some(PathBuf::from("/a")));
         assert_eq!(parent_dir(Path::new("/")), None);
         assert_eq!(parent_dir(Path::new("/a")), Some(PathBuf::from("/")));
+    }
+
+    #[test]
+    fn list_dirs_keeps_only_directories_in_order() {
+        let dir = temp_dir("dirs");
+        std::fs::create_dir_all(dir.join("beta")).unwrap();
+        std::fs::create_dir_all(dir.join("Alpha")).unwrap();
+        std::fs::write(dir.join("z.txt"), "z").unwrap();
+        let names: Vec<String> = list_dirs(&dir).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["Alpha", "beta"]);
+        assert!(list_dirs(&dir.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_dir_input_expands_home_relative_paths_and_rejects_files() {
+        let root = temp_dir("resolve");
+        let home = root.join("home");
+        let project = root.join("work");
+        std::fs::create_dir_all(home.join("docs")).unwrap();
+        std::fs::create_dir_all(project.join("nested")).unwrap();
+        std::fs::write(project.join("file.txt"), "x").unwrap();
+        let canonical = |p: &Path| p.canonicalize().unwrap();
+
+        assert_eq!(resolve_dir_input("~", project.as_path(), Some(&home)), Some(canonical(&home)));
+        assert_eq!(resolve_dir_input(" ~/docs ", project.as_path(), Some(&home)), Some(canonical(&home.join("docs"))));
+        assert_eq!(resolve_dir_input("nested", project.as_path(), Some(&home)), Some(canonical(&project.join("nested"))));
+        assert_eq!(resolve_dir_input("file.txt", project.as_path(), Some(&home)), None);
+        assert_eq!(resolve_dir_input("missing", project.as_path(), Some(&home)), None);
+        assert_eq!(resolve_dir_input("   ", project.as_path(), Some(&home)), None);
+        assert_eq!(resolve_dir_input("~", project.as_path(), None), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

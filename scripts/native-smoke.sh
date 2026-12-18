@@ -25,8 +25,8 @@ out="${HF_SMOKE_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 # Start from a clean config so persisted settings from an earlier run in the
 # same output directory don't change the expectations below.
-rm -rf "$out/config" "$out/data" "$out/cache" "$out/project"
-mkdir -p "$out/project"
+rm -rf "$out/config" "$out/data" "$out/cache" "$out/project" "$out/other"
+mkdir -p "$out/project" "$out/other"
 printf 'first smoke task\nx 2026-01-01 already done task\n' > "$out/project/todo.txt"
 mkdir -p "$out/config/dev.hivefield.terminal"
 printf '[{"name":"hello snippet","text":"echo from-snippet"}]\n' > "$out/config/dev.hivefield.terminal/snippets.json"
@@ -130,7 +130,7 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     click 749 610
     snap settings.png
     xdotool key Escape; sleep 0.2
-    xdotool key ctrl+shift+o; sleep 0.6
+    xdotool key ctrl+shift+x; sleep 0.6
     snap files.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+b; sleep 0.3
@@ -178,6 +178,18 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool mousemove 60 117 click 1; sleep 0.5
     snap sidebar_focus.png
     xdotool key ctrl+shift+l; sleep 0.3
+    # Open Directory picker: Ctrl+Shift+O shows the modal, Ctrl+U clears the
+    # path, typing a folder + Enter browses to it, Enter opens it as the
+    # project directory.
+    xdotool key ctrl+shift+o; sleep 0.5
+    snap dirpicker.png
+    xdotool key ctrl+u; sleep 0.15
+    xdotool type --delay 20 "$out/other"; sleep 0.25
+    xdotool key Return; sleep 0.5
+    snap dirpicker_browsed.png
+    xdotool key Return; sleep 0.8
+    xdotool type --delay 30 "echo opened-other-\$PWD"; xdotool key Return; sleep 0.5
+    snap opened_dir.png
     kill -0 "$pid" 2>/dev/null || { echo "native-smoke: app died during interaction" >&2; cat "$out/app.log" >&2; exit 1; }
     kill "$pid" 2>/dev/null
     wait "$pid" 2>/dev/null
@@ -281,6 +293,19 @@ if cmp -s "$out/sidebar.png" "$out/sidebar_focus.png"; then
     echo "native-smoke: FAIL — clicking a sidebar session did not change the screen" >&2
     exit 1
 fi
+if cmp -s "$out/sidebar_focus.png" "$out/dirpicker.png"; then
+    echo "native-smoke: FAIL — Open Directory picker did not open" >&2
+    exit 1
+fi
+if cmp -s "$out/dirpicker.png" "$out/dirpicker_browsed.png"; then
+    echo "native-smoke: FAIL — typing a path did not browse to it" >&2
+    exit 1
+fi
+if cmp -s "$out/dirpicker_browsed.png" "$out/opened_dir.png"; then
+    echo "native-smoke: FAIL — opening a directory did not change the workspace" >&2
+    exit 1
+fi
+grep -q "opened directory: $out/other" "$out/app.log" || { echo "native-smoke: open directory was not logged" >&2; cat "$out/app.log" >&2; exit 1; }
 grep -q '"name": "Smoke Agent-renamed"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: renamed tab was not saved" >&2; cat "$out"/config/dev.hivefield.terminal/native-workspace-*.json >&2; exit 1; }
 grep -q '"workspaces"' "$out"/config/dev.hivefield.terminal/native-workspace-*.json || { echo "native-smoke: workspace slots were not saved" >&2; exit 1; }
 [ -f "$out/config/dev.hivefield.terminal/logs/hivefield.log" ] || { echo "native-smoke: log file was not created" >&2; exit 1; }

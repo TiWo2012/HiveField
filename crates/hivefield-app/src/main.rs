@@ -182,7 +182,7 @@ pub fn prepare_demo_dir(base: &std::path::Path) -> std::io::Result<std::path::Pa
     if !readme.exists() {
         std::fs::write(
             &readme,
-            "# hiveField demo project\n\nThis directory was created by `hivefield --demo`.\n\n- Open the file explorer with Ctrl+Shift+O\n- View this folder's todo.txt with Ctrl+Shift+U\n- Broadcast input across panes with Ctrl+Shift+B\n- Open the command palette with Ctrl+Shift+P\n",
+            "# hiveField demo project\n\nThis directory was created by `hivefield --demo`.\n\n- Open another folder with Ctrl+Shift+O\n- Open the file explorer with Ctrl+Shift+X\n- View this folder's todo.txt with Ctrl+Shift+U\n- Broadcast input across panes with Ctrl+Shift+B\n- Open the command palette with Ctrl+Shift+P\n",
         )?;
     }
     let todo = base.join("todo.txt");
@@ -221,6 +221,8 @@ fn help_text() -> String {
          \x20   -h, --help               Print this help and exit.\n\n\
          KEYBOARD:\n\
          \x20   Ctrl+Shift+T             New tab\n\
+         \x20   Ctrl+Shift+O             Open directory\n\
+         \x20   Ctrl+Shift+X             File explorer\n\
          \x20   Ctrl+Tab / Ctrl+Shift+Tab  Next / previous tab\n\
          \x20   Ctrl+Shift+D / E         Split right / down\n\
          \x20   Ctrl+Shift+W             Close pane\n\
@@ -585,6 +587,8 @@ mod tests {
         assert!(h.contains("--check-updates"));
         assert!(h.contains("--apply-update"));
         assert!(h.contains("Ctrl+Shift+N"));
+        assert!(h.contains("Ctrl+Shift+O"));
+        assert!(h.contains("Ctrl+Shift+X"));
     }
 
     #[test]

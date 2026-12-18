@@ -231,7 +231,8 @@ Test coverage today (≈220 tests):
 | Right-click context menu (copy, paste, select all, clear scrollback, split right/down, close pane; keyboard navigable) | works |
 | Scrollbar dragging/click-to-jump in the scrollback | works |
 | Settings overlay (Ctrl+Shift+,): theme list, font size/family, line height, bold weight (600/700/800), copy-on-select and cursor-blink checkboxes, opacity −/+; changes apply live and persist | works |
-| File explorer panel (Ctrl+Shift+O): lists the active pane's directory (dirs first), keyboard/click navigation, Enter on a file inserts its shell-quoted path, Backspace goes up | works |
+| File explorer panel (Ctrl+Shift+X): lists the active pane's directory (dirs first), keyboard/click navigation, Enter on a file inserts its shell-quoted path, Backspace goes up | works |
+| Open Directory picker (Ctrl+Shift+O, palette "Open directory…"): modal folder browser with editable path field (`~` and relative paths accepted, Ctrl+U clears), Up/Down/PageUp/PageDown selection, Enter opens the highlighted folder or typed path, click support; switching projects saves the old workspace, closes its panes, and restores/starts the chosen directory's workspace | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME text and paste go to every live pane; status-bar indicator | works |
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
 | Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |

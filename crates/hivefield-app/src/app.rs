@@ -154,6 +154,26 @@ struct PaletteUi {
     items: Vec<PaletteEntry>,
 }
 
+/// Modal folder browser opened by "Open directory…" (Ctrl+Shift+O).
+struct DirPickerUi {
+    /// Directory currently being browsed.
+    dir: PathBuf,
+    /// Editable path field; Enter navigates to a typed path, or activates the
+    /// selected row when the text still matches `dir`.
+    input: String,
+    /// Subdirectories of `dir` (`dir` itself, ".." and these are the rows).
+    entries: Vec<FileEntry>,
+    selected: usize,
+    scroll: usize,
+    error: Option<String>,
+}
+
+impl DirPickerUi {
+    fn row_count(&self) -> usize {
+        2 + self.entries.len()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CellHit {
     row: usize,
@@ -235,6 +255,7 @@ pub struct App {
     theme_index: usize,
     search: Option<SearchUi>,
     palette: Option<PaletteUi>,
+    dirpicker: Option<DirPickerUi>,
     help_open: bool,
     cursor_on: bool,
     last_blink: Instant,
@@ -372,6 +393,7 @@ impl App {
             theme_index,
             search: None,
             palette: None,
+            dirpicker: None,
             help_open: false,
             cursor_on: true,
             last_blink: Instant::now(),
@@ -1642,7 +1664,7 @@ impl App {
     }
 
     fn update_hover_block(&mut self) {
-        let hover = if self.drag.is_none() && !self.left_down && self.palette.is_none() && !self.help_open && !self.settings_open {
+        let hover = if self.drag.is_none() && !self.left_down && self.palette.is_none() && !self.help_open && !self.settings_open && self.dirpicker.is_none() {
             let (x, y) = self.pointer;
             self.pane_at(x, y).and_then(|pane| {
                 let hit = self.cell_at(pane, x, y)?;
@@ -2002,6 +2024,263 @@ impl App {
             }
         }
         self.needs_redraw = true;
+    }
+
+    // ---- open directory picker ----
+
+    fn load_dir_picker_entries(picker: &mut DirPickerUi) {
+        match files::list_dirs(&picker.dir) {
+            Ok(entries) => {
+                picker.entries = entries;
+                picker.error = None;
+                let rows = picker.row_count();
+                picker.selected = picker.selected.min(rows.saturating_sub(1));
+            }
+            Err(e) => {
+                picker.entries.clear();
+                picker.selected = 0;
+                picker.error = Some(format!("Cannot read directory: {e}"));
+            }
+        }
+    }
+
+    fn open_dir_picker(&mut self) {
+        let start = self
+            .active_pane_id()
+            .and_then(|p| self.pane_cwd(p))
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| self.launch_dir.clone());
+        let dir = start.canonicalize().unwrap_or(start);
+        let mut picker = DirPickerUi {
+            input: dir.display().to_string(),
+            dir,
+            entries: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            error: None,
+        };
+        Self::load_dir_picker_entries(&mut picker);
+        self.dirpicker = Some(picker);
+        self.palette = None;
+        self.search = None;
+        self.menu = None;
+        self.help_open = false;
+        self.settings_open = false;
+        self.files_open = false;
+        self.todo_open = false;
+        self.git_panel_open = false;
+        self.splash = false;
+        self.needs_redraw = true;
+    }
+
+    fn dir_picker_enter(&mut self, dir: PathBuf) {
+        let dir = dir.canonicalize().unwrap_or(dir);
+        if !dir.is_dir() {
+            if let Some(p) = self.dirpicker.as_mut() {
+                p.error = Some(format!("Not a directory: {}", dir.display()));
+            }
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(p) = self.dirpicker.as_mut() {
+            p.dir = dir;
+            p.input = p.dir.display().to_string();
+            p.entries.clear();
+            p.selected = 0;
+            p.scroll = 0;
+            p.error = None;
+            Self::load_dir_picker_entries(p);
+        }
+        self.needs_redraw = true;
+    }
+
+    fn dir_picker_move(&mut self, delta: i32) {
+        if let Some(p) = self.dirpicker.as_mut() {
+            let rows = p.row_count();
+            p.selected = commands::move_selection(p.selected, rows, delta);
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Re-scope the window to `dir` as its project: save the outgoing
+    /// directory's workspace, close its panes, then restore the chosen
+    /// directory's saved workspace (or start a fresh shell there).
+    fn open_directory(&mut self, dir: PathBuf) {
+        self.dirpicker = None;
+        let canonical = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        if !canonical.is_dir() {
+            self.toast = Some((format!("Not a directory: {}", dir.display()), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        if canonical == self.launch_dir {
+            // Selecting the project already open behaves like the old app:
+            // start another session in it instead of pretending to switch.
+            self.new_tab();
+            self.toast = Some(("Opened a new tab in this directory".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        self.save_workspace();
+        let tabs = std::mem::take(&mut self.tabs);
+        self.active_tab = 0;
+        for tab in tabs {
+            for id in tab.layout.panes() {
+                if let Some(p) = self.panes.remove(&id) {
+                    self.dispose_pane(p);
+                }
+            }
+        }
+        self.git.clear();
+        self.git_query = None;
+        self.git_pending = false;
+        self.search = None;
+        self.palette = None;
+        self.menu = None;
+        self.help_open = false;
+        self.settings_open = false;
+        self.files_open = false;
+        self.todo_open = false;
+        self.todo_dir = None;
+        self.git_panel_open = false;
+        self.splash = false;
+        self.launch_dir = canonical.clone();
+        self.active_workspace = 0;
+        self.stashed_workspaces = vec![None; WORKSPACE_SLOTS];
+        if !self.restore_workspace() {
+            self.new_tab();
+        }
+        let shown = files::display_path(&canonical, dirs::home_dir().as_deref());
+        log::info!("opened directory: {}", canonical.display());
+        self.toast = Some((format!("Opened {shown}"), Instant::now()));
+        self.focus_changed();
+        self.save_workspace();
+        self.needs_redraw = true;
+    }
+
+    fn dir_picker_activate(&mut self, index: usize) {
+        let Some(p) = self.dirpicker.as_ref() else { return };
+        if index >= p.row_count() {
+            return;
+        }
+        if index == 0 {
+            let dir = p.dir.clone();
+            self.open_directory(dir);
+            return;
+        }
+        if index == 1 {
+            let parent = files::parent_dir(&p.dir);
+            match parent {
+                Some(parent) => self.dir_picker_enter(parent),
+                None => {
+                    if let Some(p) = self.dirpicker.as_mut() {
+                        p.error = Some("Already at the filesystem root".to_string());
+                    }
+                    self.needs_redraw = true;
+                }
+            }
+            return;
+        }
+        let Some(entry) = p.entries.get(index - 2).cloned() else { return };
+        self.dir_picker_enter(entry.path);
+    }
+
+    fn dir_picker_submit_input(&mut self) {
+        let Some(p) = self.dirpicker.as_ref() else { return };
+        let typed = p.input.trim().to_string();
+        if typed.is_empty() {
+            if let Some(p) = self.dirpicker.as_mut() {
+                p.error = Some("Enter a directory path".to_string());
+            }
+            self.needs_redraw = true;
+            return;
+        }
+        if typed == p.dir.display().to_string() {
+            let selected = p.selected;
+            self.dir_picker_activate(selected);
+            return;
+        }
+        match files::resolve_dir_input(&typed, &p.dir, dirs::home_dir().as_deref()) {
+            Some(path) => {
+                if path == p.dir {
+                    if let Some(p) = self.dirpicker.as_mut() {
+                        p.input = p.dir.display().to_string();
+                        p.error = None;
+                    }
+                    self.needs_redraw = true;
+                } else {
+                    self.dir_picker_enter(path);
+                }
+            }
+            None => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    p.error = Some(format!("Not a directory: {typed}"));
+                }
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    fn dir_picker_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if self.dirpicker.is_none() {
+            return false;
+        }
+        if let Some(cmd) = keys::shortcut(key, mods) {
+            // The shortcut chord wins over the modal. Ctrl+Shift+O closes the
+            // picker when it is already open (and opens it otherwise).
+            if cmd == Command::OpenDirectory {
+                self.dirpicker = None;
+                self.needs_redraw = true;
+                return true;
+            }
+            self.dirpicker = None;
+            self.needs_redraw = true;
+            return false;
+        }
+        let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
+        if mods.control_key() && !mods.alt_key() && !mods.shift_key() && !mods.super_key() {
+            if let WKey::Character(s) = key {
+                if s.eq_ignore_ascii_case("u") {
+                    if let Some(p) = self.dirpicker.as_mut() {
+                        p.input.clear();
+                        p.error = None;
+                    }
+                    self.needs_redraw = true;
+                    return true;
+                }
+            }
+        }
+        match key {
+            WKey::Named(NamedKey::Escape) if !ctrl_or_alt => {
+                self.dirpicker = None;
+            }
+            WKey::Named(NamedKey::ArrowUp) => self.dir_picker_move(-1),
+            WKey::Named(NamedKey::ArrowDown) => self.dir_picker_move(1),
+            WKey::Named(NamedKey::PageUp) => self.dir_picker_move(-10),
+            WKey::Named(NamedKey::PageDown) => self.dir_picker_move(10),
+            WKey::Named(NamedKey::Enter) if !ctrl_or_alt => self.dir_picker_submit_input(),
+            WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    p.input.pop();
+                    p.error = None;
+                }
+            }
+            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    p.input.push(' ');
+                    p.error = None;
+                }
+            }
+            WKey::Character(s) if !ctrl_or_alt => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    p.input.push_str(s);
+                    p.error = None;
+                }
+            }
+            _ => {}
+        }
+        self.needs_redraw = true;
+        true
     }
 
     fn open_files(&mut self) {
@@ -2512,6 +2791,9 @@ impl App {
             Command::NewTab => {
                 self.new_tab();
             }
+            Command::OpenDirectory => {
+                self.open_dir_picker();
+            }
             Command::NewWindow => {
                 let cwd = self
                     .active_pane_id()
@@ -2819,6 +3101,13 @@ impl App {
         if self.splash {
             self.splash = false;
             self.needs_redraw = true;
+            // Let global shortcuts through on the first press instead of
+            // requiring a throwaway key just to dismiss the welcome screen.
+            if keys::shortcut(&key, mods).is_none() {
+                return;
+            }
+        }
+        if self.dirpicker.is_some() && self.dir_picker_key(&key, mods) {
             return;
         }
         if self.form.is_some() && self.form_key(&key, mods) {
@@ -2992,6 +3281,33 @@ impl App {
                 if self.splash {
                     self.splash = false;
                     self.needs_redraw = true;
+                    return;
+                }
+                if self.dirpicker.is_some() {
+                    if left {
+                        let lay = ui::dir_picker_layout(self.width as f32, self.height as f32, self.scale);
+                        let mut activate = None;
+                        if lay.panel.contains(x, y) {
+                            let row = ui::list_row_at(lay.list.y, lay.list.h, y, self.dirpicker.as_ref().map(|p| p.scroll).unwrap_or(0), lay.row_h);
+                            if y >= lay.list.y && y < lay.list.y + lay.list.h {
+                                if let Some(idx) = row {
+                                    let valid = self.dirpicker.as_ref().map(|p| idx < p.row_count()).unwrap_or(false);
+                                    if valid {
+                                        if let Some(p) = self.dirpicker.as_mut() {
+                                            p.selected = idx;
+                                        }
+                                        activate = Some(idx);
+                                    }
+                                }
+                            }
+                        } else {
+                            self.dirpicker = None;
+                        }
+                        if let Some(idx) = activate {
+                            self.dir_picker_activate(idx);
+                        }
+                        self.needs_redraw = true;
+                    }
                     return;
                 }
                 if self.form.is_some() && left {
@@ -3418,6 +3734,9 @@ impl App {
         if self.splash {
             self.splash = false;
             self.needs_redraw = true;
+            return;
+        }
+        if self.dirpicker.is_some() {
             return;
         }
         let lines = match delta {
@@ -4233,13 +4552,78 @@ impl App {
             let lines = [
                 "Ctrl+Shift+P   Command palette",
                 "Ctrl+Shift+T   New tab        Ctrl+Shift+N   New window",
-                "Ctrl+Shift+D   Split right    Ctrl+Shift+O   File explorer",
-                "Ctrl+Shift+U   Todo.txt       F1             Keyboard shortcuts",
+                "Ctrl+Shift+O   Open folder    Ctrl+Shift+X   File explorer",
+                "Ctrl+Shift+D   Split right    Ctrl+Shift+U   Todo.txt",
+                "F1             Keyboard shortcuts",
             ];
             for (i, line) in lines.iter().enumerate() {
                 renderer.draw_text(x + 24.0 * scale, y + (122.0 + i as f32 * 22.0) * scale, line, 12.0 * scale, 400, theme.chrome_fg.scale_rgb(0.75));
             }
             renderer.draw_text(x + 24.0 * scale, y + h - 34.0 * scale, "Press any key or click to begin", 13.0 * scale, 700, theme.accent);
+        }
+
+        // ---- open directory picker (modal) ----
+        if self.dirpicker.is_some() {
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.55));
+            let lay = ui::dir_picker_layout(self.width as f32, self.height as f32, scale);
+            renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 10.0 * scale, "Open directory", 15.0 * scale, 700, theme.chrome_fg);
+            renderer.fill_rect(DrawRect::new(lay.input.x, lay.input.y, lay.input.w, lay.input.h), theme.bg);
+            renderer.stroke_rect(DrawRect::new(lay.input.x, lay.input.y, lay.input.w, lay.input.h), theme.accent, 1.0 * scale);
+            let footer_y = lay.panel.y + lay.panel.h - 22.0 * scale;
+            if let Some(p) = self.dirpicker.as_mut() {
+                let scroll = ui::palette_scroll(p.selected, p.row_count(), lay.visible, p.scroll);
+                p.scroll = scroll;
+                let (field_text, field_fg) = if p.input.is_empty() {
+                    ("Type a folder path…".to_string(), theme.chrome_fg.scale_rgb(0.5))
+                } else {
+                    (p.input.clone(), theme.chrome_fg)
+                };
+                let shown = truncate_ui(&mut renderer, &field_text, UI_PX * scale, 500, (lay.input.w - 16.0 * scale).max(0.0));
+                renderer.draw_text(lay.input.x + 8.0 * scale, lay.input.y + 6.0 * scale, &shown, UI_PX * scale, 500, field_fg);
+                if !p.input.is_empty() {
+                    let caret_w = renderer.text_width(&shown, UI_PX * scale, 500);
+                    if caret_w + 12.0 * scale < lay.input.w {
+                        renderer.fill_rect(DrawRect::new(lay.input.x + 8.0 * scale + caret_w + 1.0, lay.input.y + 7.0 * scale, 1.5 * scale, 16.0 * scale), theme.accent);
+                    }
+                }
+                for row in 0..lay.visible {
+                    let idx = scroll + row;
+                    if idx >= p.row_count() {
+                        break;
+                    }
+                    let ry = lay.list.y + row as f32 * lay.row_h;
+                    let selected = idx == p.selected;
+                    if selected {
+                        renderer.fill_rect(DrawRect::new(lay.list.x, ry, lay.list.w, lay.row_h - 2.0 * scale), theme.accent.with_alpha(0.22));
+                    }
+                    let (label, fg) = if idx == 0 {
+                        ("Open this folder".to_string(), theme.accent)
+                    } else if idx == 1 {
+                        ("..  parent folder".to_string(), theme.chrome_fg.scale_rgb(0.75))
+                    } else if let Some(entry) = p.entries.get(idx - 2) {
+                        (format!("{}/", entry.name), theme.chrome_fg)
+                    } else {
+                        continue;
+                    };
+                    let max_w = lay.list.w - 26.0 * scale;
+                    let label = truncate_ui(&mut renderer, &label, UI_PX * scale, if selected { 700 } else { 500 }, max_w);
+                    renderer.draw_text(lay.list.x + 10.0 * scale, ry + 4.0 * scale, &label, UI_PX * scale, if selected { 700 } else { 500 }, fg);
+                    if idx == 0 {
+                        let shortcut = "Enter";
+                        let sw = renderer.text_width(shortcut, UI_PX * scale, 400);
+                        renderer.draw_text(lay.list.x + lay.list.w - sw - 10.0 * scale, ry + 4.0 * scale, shortcut, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+                    }
+                }
+                if let Some(err) = &p.error {
+                    let err = truncate_ui(&mut renderer, err, 11.0 * scale, 500, (lay.panel.w - 32.0 * scale).max(0.0));
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, footer_y, &err, 11.0 * scale, 500, Rgba::from_hex("#f38ba8"));
+                } else {
+                    let hint = "Type a path + Enter · Up/Down select · Enter open · Esc cancel";
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, footer_y, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                }
+            }
         }
 
         // ---- context menu (topmost) ----

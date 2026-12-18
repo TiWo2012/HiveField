@@ -313,6 +313,31 @@ pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f
     Box2::new(left_inset + 6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
 }
 
+/// Geometry of the modal Open Directory picker: centered panel, editable
+/// path field and scrolling list of folder rows.
+pub struct DirPickerLayout {
+    pub panel: Box2,
+    pub input: Box2,
+    pub list: Box2,
+    pub row_h: f32,
+    pub visible: usize,
+}
+
+pub fn dir_picker_layout(window_w: f32, window_h: f32, scale: f32) -> DirPickerLayout {
+    let w = (560.0 * scale).min((window_w - 20.0 * scale).max(0.0)).min(window_w);
+    let h = (460.0 * scale).min((window_h - 20.0 * scale).max(0.0)).min(window_h);
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let input = Box2::new(x + 12.0 * scale, y + 40.0 * scale, (w - 24.0 * scale).max(0.0), 30.0 * scale);
+    let list_y = y + 80.0 * scale;
+    let list_h = (y + h - 30.0 * scale - list_y).max(0.0);
+    let list = Box2::new(x + 8.0 * scale, list_y, (w - 16.0 * scale).max(0.0), list_h);
+    let row_h = 26.0 * scale;
+    let visible = ((list.h / row_h).floor() as usize).max(1);
+    DirPickerLayout { panel, input, list, row_h, visible }
+}
+
 /// Lay out special-key buttons left to right from their measured label
 /// widths. Buttons that don't fit are placed off-panel (and never hit).
 pub fn special_keys_layout(area: Box2, text_widths: &[f32], scale: f32) -> Vec<Box2> {
@@ -635,6 +660,30 @@ mod tests {
         assert_eq!(list_row_at(100.0, 200.0, 99.0, 0, 22.0), None);
         assert_eq!(list_row_at(100.0, 200.0, 300.0, 0, 22.0), None);
         assert_eq!(list_row_at(100.0, 200.0, 150.0, 0, 0.0), None);
+    }
+
+    #[test]
+    fn dir_picker_is_centered_with_input_and_scrolling_list_inside_panel() {
+        let l = dir_picker_layout(1100.0, 700.0, 1.0);
+        assert_eq!(l.panel.w, 560.0);
+        assert_eq!(l.panel.h, 460.0);
+        assert_eq!(l.panel.x, 270.0);
+        assert_eq!(l.panel.y, 120.0);
+        assert!(l.input.x >= l.panel.x && l.input.x + l.input.w <= l.panel.x + l.panel.w);
+        assert!(l.list.y > l.input.y + l.input.h);
+        assert!(l.list.y + l.list.h <= l.panel.y + l.panel.h);
+        assert_eq!(l.row_h, 26.0);
+        assert_eq!(l.visible, 13);
+        // Small windows shrink the panel and keep it on-screen.
+        let small = dir_picker_layout(300.0, 200.0, 1.0);
+        assert_eq!(small.panel.x, 10.0);
+        assert_eq!(small.panel.y, 10.0);
+        assert!(small.panel.w <= 300.0 && small.panel.h <= 200.0);
+        assert!(small.panel.x + small.panel.w <= 300.0 && small.panel.y + small.panel.h <= 200.0);
+        // HiDPI scales everything.
+        let hidpi = dir_picker_layout(2200.0, 1400.0, 2.0);
+        assert_eq!(hidpi.panel.w, 1120.0);
+        assert_eq!(hidpi.row_h, 52.0);
     }
 
     #[test]
