@@ -54,18 +54,7 @@ pub fn worktree_path(config_dir: Option<&Path>, repo: &Path, pane_id: PaneId) ->
 /// <path> HEAD`). Cleans up a stale directory at `path` first.
 pub fn create_worktree(repo: &Path, path: &Path) -> Result<(), String> {
     if path.exists() {
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["worktree", "remove", "--force"])
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if path.exists() {
-            std::fs::remove_dir_all(path).map_err(|e| format!("could not clear {}: {e}", path.display()))?;
-        }
+        remove_worktree(repo, path).map_err(|e| format!("could not clear {}: {e}", path.display()))?;
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
@@ -92,14 +81,97 @@ pub fn create_worktree(repo: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve the main worktree root from any directory inside a repository,
+/// including a linked worktree. Returns `None` outside git or when git fails.
+fn main_repo_for(from: &Path) -> Option<PathBuf> {
+    if !from.exists() {
+        return None;
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(from)
+        .args(["rev-parse", "--git-common-dir"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    let raw = PathBuf::from(raw);
+    let common = if raw.is_absolute() { raw } else { from.join(raw) };
+    let common = common.canonicalize().unwrap_or(common);
+    if common.file_name().and_then(|s| s.to_str()) != Some(".git") {
+        return None;
+    }
+    let repo = common.parent()?.to_path_buf();
+    repo.is_dir().then_some(repo)
+}
+
+/// Prefer the target worktree's own link to the main repository so a pane
+/// whose parent worktree was already deleted can still be cleaned up.
+fn resolve_repo(repo: &Path, path: &Path) -> PathBuf {
+    main_repo_for(path)
+        .or_else(|| main_repo_for(repo))
+        .unwrap_or_else(|| repo.to_path_buf())
+}
+
+/// Only directories directly under one of our worktree roots may be
+/// force-deleted, and never if they are really a main repository or contain
+/// the process's current directory.
+fn safe_to_force_delete(path: &Path, repo: &Path) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if (parent_name != "worktrees" && parent_name != TEMP_WORKTREES_DIR) || path.file_name().is_none() {
+        return false;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    // A `.git` directory means this is a main repository, not a linked worktree.
+    if path.join(".git").is_dir() {
+        return false;
+    }
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let repo_canonical = repo.canonicalize().unwrap_or_else(|_| repo.to_path_buf());
+    if canonical == repo_canonical || repo_canonical.starts_with(&canonical) {
+        return false;
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let cwd = cwd.canonicalize().unwrap_or(cwd);
+        if cwd == canonical || cwd.starts_with(&canonical) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Remove a worktree with `--force` and prune empty parent directories.
 /// Returns `Ok(true)` when the worktree had uncommitted changes that were
 /// discarded, `Ok(false)` when it was clean.
 pub fn remove_worktree(repo: &Path, path: &Path) -> Result<bool, String> {
+    let repo = resolve_repo(repo, path);
+    if !path.exists() {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["worktree", "prune"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        cleanup_empty_parent(path);
+        return Ok(false);
+    }
     let dirty = worktree_is_dirty(path);
     let output = Command::new("git")
         .arg("-C")
-        .arg(repo)
+        .arg(&repo)
         .args(["worktree", "remove", "--force"])
         .arg(path)
         .stdin(Stdio::null())
@@ -117,11 +189,15 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<bool, String> {
         }
     };
     if !removed && path.exists() {
-        // Force-delete the directory, then let git prune its bookkeeping.
-        let _ = std::fs::remove_dir_all(path);
+        if !safe_to_force_delete(path, &repo) {
+            return Err(format!("refusing to force-delete {}", path.display()));
+        }
+        // Stale worktree directory (e.g. git bookkeeping was already pruned):
+        // force-delete it, then let git prune its bookkeeping.
+        std::fs::remove_dir_all(path).map_err(|e| format!("could not remove {}: {e}", path.display()))?;
         let _ = Command::new("git")
             .arg("-C")
-            .arg(repo)
+            .arg(&repo)
             .args(["worktree", "prune"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -268,6 +344,99 @@ mod tests {
         let err = create_worktree(&root, &wt).unwrap_err();
         assert!(!err.is_empty());
         assert!(!wt.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn git_available() -> bool {
+        Command::new("git").arg("--version").stdin(Stdio::null()).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    fn init_repo(repo: &Path) -> bool {
+        std::fs::create_dir_all(repo).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        };
+        if !git(&["init", "-q", "-b", "main"]) {
+            return false;
+        }
+        let _ = git(&["config", "user.email", "test@example.com"]);
+        let _ = git(&["config", "user.name", "Test"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        git(&["add", "a.txt"]) && git(&["commit", "-q", "-m", "init"])
+    }
+
+    #[test]
+    fn remove_worktree_uses_target_git_link_when_parent_repo_path_is_gone() {
+        if !git_available() {
+            return;
+        }
+        let root = temp_dir("gone-repo");
+        let repo = root.join("repo");
+        if !init_repo(&repo) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let cfg = root.join("config");
+        let parent = worktree_path(Some(&cfg), &repo, 100);
+        create_worktree(&repo, &parent).expect("parent worktree created");
+        // A worktree created from inside another worktree has that worktree as
+        // its nominal repo. Deleting the parent first must not strand the child.
+        let child = worktree_path(Some(&cfg), &parent, 101);
+        create_worktree(&parent, &child).expect("child worktree created");
+        std::fs::remove_dir_all(&parent).unwrap();
+
+        assert!(!remove_worktree(&parent, &child).expect("child removed"));
+        assert!(!child.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_worktree_refuses_force_deleting_unmanaged_directories() {
+        if !git_available() {
+            return;
+        }
+        let root = temp_dir("unmanaged");
+        let repo = root.join("repo");
+        if !init_repo(&repo) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let dir = root.join("not-a-worktree");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keep.txt"), "keep\n").unwrap();
+        let err = remove_worktree(&repo, &dir).unwrap_err();
+        assert!(err.contains("refusing to force-delete"), "{err}");
+        assert!(dir.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_worktree_cleans_stale_managed_directory() {
+        if !git_available() {
+            return;
+        }
+        let root = temp_dir("stale");
+        let repo = root.join("repo");
+        if !init_repo(&repo) {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let stale = root.join("config").join("worktrees").join("repo-77");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("leftover.txt"), "stale\n").unwrap();
+        assert!(!remove_worktree(&repo, &stale).expect("stale dir removed"));
+        assert!(!stale.exists());
+        // Empty managed parent is pruned too.
+        assert!(!root.join("config").join("worktrees").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

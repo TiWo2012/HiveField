@@ -5360,6 +5360,17 @@ impl App {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        // Tear down Vulkan before the window. The driver's Wayland WSI uses the
+        // wl_surface during swapchain/surface destruction; dropping `window`
+        // first leaves it dangling and segfaults inside libwayland-client.
+        self.renderer = None;
+        self.surface = None;
+        self.window = None;
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
