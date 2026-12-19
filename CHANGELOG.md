@@ -21,6 +21,14 @@ is part of the release tag rather than the app version.
   `default_agent` in `native-settings.json`). New tabs, fresh workspaces and
   Open Directory fallback launches use it instead of always starting a shell.
 
+### Fixed
+
+- Intermittent lag when a terminal streams output: PTY reads now coalesce in
+  a per-pane buffer that hands the UI at most one wake-up per rendered frame,
+  with backpressure when the reader gets ahead (instead of queueing one event
+  per 16 KiB read). Rendering also avoids per-cell glyph-key allocations and
+  per-frame swapchain image queries.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

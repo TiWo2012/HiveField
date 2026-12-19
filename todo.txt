@@ -73,3 +73,4 @@ x 2026-12-18 2026-12-18 open a folder in the native app (Open Directory picker, 
 x 2026-12-19 2026-12-19 fix clipboard paste (Ctrl+Shift+V and Ctrl+V) via Wayland data-control and Ctrl+V binding
 x 2026-12-19 2026-12-19 make the default thing to open configurable (default agent setting for new tabs/fresh workspaces)
 x 2026-12-19 2026-12-19 auto rescale all panes to equal heights and widths
+x 2026-12-19 2026-12-19 fix intermittent UI lag when terminals stream output (coalesced PTY output with frame-paced ack flow control, allocation-free glyph lookups)
