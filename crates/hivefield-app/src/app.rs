@@ -400,6 +400,28 @@ fn build_sidebar_sources(agents: &[Agent], default_agent: Option<&str>, visible:
     out
 }
 
+/// Pick the split direction for a sidebar drag dropped at `(x, y)`: the
+/// nearest of the pane's four edges wins, so the preview follows the pointer
+/// instead of falling back to a right split for most of the pane. The exact
+/// centre splits right.
+fn drop_zone(rect: layout::Rect, x: f32, y: f32) -> (Axis, bool) {
+    let rx = (x - rect.x) / rect.w.max(1.0);
+    let ry = (y - rect.y) / rect.h.max(1.0);
+    let left = rx;
+    let right = 1.0 - rx;
+    let top = ry;
+    let bottom = 1.0 - ry;
+    if right <= left && right <= top && right <= bottom {
+        (Axis::Horizontal, false)
+    } else if left <= top && left <= bottom {
+        (Axis::Horizontal, true)
+    } else if top <= bottom {
+        (Axis::Vertical, true)
+    } else {
+        (Axis::Vertical, false)
+    }
+}
+
 fn pane_label(p: &PaneState) -> String {
     if p.title.trim().is_empty() {
         "shell".to_string()
@@ -659,21 +681,7 @@ impl App {
         }
         let tab = self.tabs.get(self.active_tab)?;
         let (pane, rect) = tab.layout.rects(area).into_iter().find(|(_, r)| r.contains(x, y))?;
-        let rx = (x - rect.x) / rect.w.max(1.0);
-        let ry = (y - rect.y) / rect.h.max(1.0);
-        const EDGE: f32 = 0.30;
-        let (axis, before) = if rx < EDGE {
-            (Axis::Horizontal, true)
-        } else if rx > 1.0 - EDGE {
-            (Axis::Horizontal, false)
-        } else if ry < EDGE {
-            (Axis::Vertical, true)
-        } else if ry > 1.0 - EDGE {
-            (Axis::Vertical, false)
-        } else {
-            // Centre of a pane: split to the right (kitty-style default).
-            (Axis::Horizontal, false)
-        };
+        let (axis, before) = drop_zone(rect, x, y);
         const PLACEHOLDER: PaneId = PaneId::MAX;
         let mut preview = tab.layout.clone();
         if !preview.split_side(pane, PLACEHOLDER, axis, before) {
@@ -6252,6 +6260,22 @@ mod tests {
         assert!(matches!(empty[0].source, SidebarSource::Shell));
         let missing = build_sidebar_sources(&agents, Some("nope"), Some(&[]));
         assert_eq!(missing.len(), 1);
+    }
+
+    #[test]
+    fn sidebar_drop_zone_picks_the_nearest_pane_edge() {
+        let rect = layout::Rect::new(10.0, 20.0, 200.0, 100.0);
+        // Anywhere in the left half splits left, even away from the extreme
+        // edge; the same for the right half, top and bottom.
+        assert_eq!(drop_zone(rect, 89.0, 70.0), (Axis::Horizontal, true));
+        assert_eq!(drop_zone(rect, 110.0, 70.0), (Axis::Horizontal, false));
+        assert_eq!(drop_zone(rect, 189.0, 70.0), (Axis::Horizontal, false));
+        assert_eq!(drop_zone(rect, 110.0, 45.0), (Axis::Vertical, true));
+        assert_eq!(drop_zone(rect, 110.0, 100.0), (Axis::Vertical, false));
+        // The exact centre keeps the right-split fallback.
+        assert_eq!(drop_zone(rect, 110.0, 70.0), (Axis::Horizontal, false));
+        // Degenerate rectangles never divide by zero.
+        let _ = drop_zone(layout::Rect::new(0.0, 0.0, 0.0, 0.0), 0.0, 0.0);
     }
 
     #[test]
