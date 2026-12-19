@@ -1749,7 +1749,16 @@ impl App {
     }
 
     fn paste_clipboard(&mut self) {
-        let Some(text) = self.clipboard().and_then(|cb| cb.get_text().ok()) else { return };
+        let text = match self.clipboard() {
+            Some(cb) => match cb.get_text() {
+                Ok(text) => text,
+                Err(e) => {
+                    log::warn!("clipboard paste failed: {e}");
+                    return;
+                }
+            },
+            None => return,
+        };
         let mut wrote = false;
         for id in self.input_targets() {
             if let Some(pane) = self.panes.get_mut(&id) {
