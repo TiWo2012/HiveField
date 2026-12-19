@@ -68,6 +68,9 @@ pub struct PersistedSettings {
     pub ligatures: bool,
     /// Agent id launched for new tabs/fresh workspaces; `None` runs the shell.
     pub default_agent: Option<String>,
+    /// Agent ids offered in the left sidebar; `None` shows every agent.
+    /// The configured default agent is always shown even when omitted here.
+    pub visible_agents: Option<Vec<String>>,
 }
 
 impl Default for PersistedSettings {
@@ -84,6 +87,7 @@ impl Default for PersistedSettings {
             opacity: DEFAULT_OPACITY,
             ligatures: false,
             default_agent: None,
+            visible_agents: None,
         }
     }
 }
@@ -114,6 +118,16 @@ impl PersistedSettings {
         self.default_agent = self.default_agent.and_then(|id| {
             let id = id.trim();
             (!id.is_empty()).then(|| id.to_string())
+        });
+        self.visible_agents = self.visible_agents.map(|list| {
+            let mut out = Vec::new();
+            for id in list {
+                let id = id.trim();
+                if !id.is_empty() && !out.iter().any(|seen: &String| seen == id) {
+                    out.push(id.to_string());
+                }
+            }
+            out
         });
         self
     }
@@ -188,6 +202,7 @@ mod tests {
             opacity: 0.8,
             ligatures: true,
             default_agent: Some("opencode".into()),
+            visible_agents: Some(vec!["opencode".into(), "codex".into()]),
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
@@ -216,11 +231,18 @@ mod tests {
             opacity: 99.0,
             ligatures: false,
             default_agent: Some("  ".into()),
+            visible_agents: Some(vec![" opencode ".into(), "".into(), "opencode".into(), "codex".into()]),
         }
         .sanitized();
         assert_eq!(
             s,
-            PersistedSettings { line_height: MAX_LINE_HEIGHT, copy_on_select: false, cursor_blink: false, ..PersistedSettings::default() }
+            PersistedSettings {
+                line_height: MAX_LINE_HEIGHT,
+                copy_on_select: false,
+                cursor_blink: false,
+                visible_agents: Some(vec!["opencode".into(), "codex".into()]),
+                ..PersistedSettings::default()
+            }
         );
         let s = PersistedSettings {
             theme: "Nord".into(),
@@ -268,6 +290,7 @@ mod tests {
         assert!(s.cursor_blink);
         assert_eq!(s.opacity, DEFAULT_OPACITY);
         assert_eq!(s.default_agent, None);
+        assert_eq!(s.visible_agents, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

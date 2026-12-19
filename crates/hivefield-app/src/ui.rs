@@ -5,8 +5,12 @@ pub const STATUS_BAR: f32 = 22.0;
 pub const SPECIAL_BAR: f32 = 30.0;
 pub const SIDEBAR_W: f32 = 236.0;
 pub const SIDEBAR_ROW_H: f32 = 30.0;
+pub const SIDEBAR_AGENT_ROW_H: f32 = 28.0;
+#[allow(dead_code)]
 pub const SIDEBAR_HEADER: f32 = 68.0;
 pub const SIDEBAR_FOOTER: f32 = 104.0;
+/// Fraction of the window width that reveals the auto-hidden sidebar.
+pub const SIDEBAR_REVEAL_FRACTION: f32 = 0.10;
 pub const TAB_MIN_W: f32 = 110.0;
 pub const TAB_MAX_W: f32 = 220.0;
 pub const TAB_GAP: f32 = 4.0;
@@ -221,6 +225,8 @@ pub struct SettingsLayout {
     pub desktop_notifications: Box2,
     pub default_agent_prev: Box2,
     pub default_agent_next: Box2,
+    pub tab_general: Box2,
+    pub tab_agents: Box2,
     pub close: Box2,
 }
 
@@ -273,6 +279,7 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let default_agent_prev = Box2::new(minus_x, default_agent_y, btn_w, btn_h);
     let default_agent_next = Box2::new(plus_x, default_agent_y, btn_w, btn_h);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let (tab_general, tab_agents) = settings_tab_boxes(panel, scale);
     SettingsLayout {
         panel,
         theme_rows,
@@ -292,8 +299,65 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
         desktop_notifications,
         default_agent_prev,
         default_agent_next,
+        tab_general,
+        tab_agents,
         close,
     }
+}
+
+/// The General / Agents page tabs in the settings overlay title row.
+pub fn settings_tab_boxes(panel: Box2, scale: f32) -> (Box2, Box2) {
+    let w = 58.0 * scale;
+    let h = 24.0 * scale;
+    let y = panel.y + 8.0 * scale;
+    let agents = Box2::new(panel.x + panel.w - 38.0 * scale - w, y, w, h);
+    let general = Box2::new(agents.x - 6.0 * scale - w, y, w, h);
+    (general, agents)
+}
+
+/// Geometry of the settings overlay's Agents page: default-agent stepper,
+/// two-column visibility checklist and tabs/close controls.
+pub struct AgentsSettingsLayout {
+    pub panel: Box2,
+    pub tab_general: Box2,
+    pub tab_agents: Box2,
+    pub close: Box2,
+    pub default_agent_prev: Box2,
+    pub default_agent_next: Box2,
+    pub agent_rows: Vec<Box2>,
+}
+
+pub const AGENT_SETTINGS_ROW_H: f32 = 26.0;
+
+pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, scale: f32) -> AgentsSettingsLayout {
+    let w = (460.0 * scale).min(window_w - 16.0 * scale);
+    let columns = 2usize;
+    let row_count = agent_count.div_ceil(columns);
+    let h = (124.0 + row_count as f32 * AGENT_SETTINGS_ROW_H) * scale;
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let (tab_general, tab_agents) = settings_tab_boxes(panel, scale);
+    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let btn_w = 30.0 * scale;
+    let btn_h = 24.0 * scale;
+    let default_y = y + 42.0 * scale;
+    let default_agent_next = Box2::new(x + w - 46.0 * scale, default_y, btn_w, btn_h);
+    let default_agent_prev = Box2::new(x + w - 96.0 * scale, default_y, btn_w, btn_h);
+    let col_gap = 8.0 * scale;
+    let col_w = ((w - 32.0 * scale - col_gap) / columns as f32).max(0.0);
+    let mut agent_rows = Vec::with_capacity(agent_count);
+    for i in 0..agent_count {
+        let col = i % columns;
+        let row = i / columns;
+        agent_rows.push(Box2::new(
+            x + 16.0 * scale + col as f32 * (col_w + col_gap),
+            y + (92.0 + row as f32 * AGENT_SETTINGS_ROW_H) * scale,
+            col_w,
+            22.0 * scale,
+        ));
+    }
+    AgentsSettingsLayout { panel, tab_general, tab_agents, close, default_agent_prev, default_agent_next, agent_rows }
 }
 
 /// Left-hand sessions sidebar (below the tab bar, above the bottom bars).
@@ -304,10 +368,39 @@ pub fn sidebar_box(window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
 }
 
 /// Geometry of the scrollable session list inside the sidebar.
+#[allow(dead_code)]
 pub fn sidebar_list_box(sidebar: Box2, scale: f32) -> Box2 {
     let y = sidebar.y + SIDEBAR_HEADER * scale;
     let h = (sidebar.h - (SIDEBAR_HEADER + SIDEBAR_FOOTER) * scale).max(0.0);
     Box2::new(sidebar.x + 4.0 * scale, y, (sidebar.w - 8.0 * scale).max(0.0), h)
+}
+
+/// Layout of the auto-hidden left sidebar: a compact agent drag-source list
+/// on top, then the sessions list, then shortcut hints pinned to the bottom.
+pub struct SidebarLayout {
+    pub agents: Box2,
+    pub sessions: Box2,
+    pub sessions_title_y: f32,
+    pub footer_y: f32,
+}
+
+pub fn sidebar_layout(sidebar: Box2, scale: f32, agent_count: usize) -> SidebarLayout {
+    let title_h = 26.0 * scale;
+    let footer_h = SIDEBAR_FOOTER * scale;
+    let left = sidebar.x + 4.0 * scale;
+    let w = (sidebar.w - 8.0 * scale).max(0.0);
+    let agents_top = sidebar.y + title_h;
+    let usable = (sidebar.h - title_h - footer_h).max(0.0);
+    let row_h = SIDEBAR_AGENT_ROW_H * scale;
+    let max_rows = ((usable * 0.42) / row_h.max(1.0)).floor() as usize;
+    let rows = agent_count.min(max_rows);
+    let agents = Box2::new(left, agents_top, w, rows as f32 * row_h);
+    let sessions_title_y = agents_top + agents.h + 8.0 * scale;
+    let sessions_top = sessions_title_y + 20.0 * scale;
+    let sessions_h = (sidebar.y + sidebar.h - footer_h - sessions_top).max(0.0);
+    let sessions = Box2::new(left, sessions_top, w, sessions_h);
+    let footer_y = (sidebar.y + sidebar.h - footer_h + 4.0 * scale).max(sidebar.y);
+    SidebarLayout { agents, sessions, sessions_title_y, footer_y }
 }
 
 /// Left-hand file explorer panel (between the tab and bottom bars).
@@ -599,6 +692,51 @@ mod tests {
             && inside(l.opacity_plus)
             && inside(l.default_agent_prev)
             && inside(l.default_agent_next)
+    }
+
+    #[test]
+    fn sidebar_layout_puts_agents_above_sessions_and_footer() {
+        let sb = sidebar_box(700.0, 1.0, 0.0);
+        let lay = sidebar_layout(sb, 1.0, 16);
+        assert!(lay.agents.y > sb.y && lay.agents.h > 0.0);
+        assert!(lay.agents.h <= 8.0 * SIDEBAR_AGENT_ROW_H + 0.01);
+        assert!(lay.sessions.y > lay.agents.y + lay.agents.h);
+        assert!(lay.sessions_title_y > lay.agents.y + lay.agents.h);
+        assert!(lay.footer_y > lay.sessions.y + lay.sessions.h);
+        assert!(lay.sessions.y + lay.sessions.h <= lay.footer_y);
+        // Zero agents leaves the sessions list at the top.
+        let empty = sidebar_layout(sb, 1.0, 0);
+        assert_eq!(empty.agents.h, 0.0);
+        assert!(empty.sessions.y < lay.sessions.y);
+        // Tiny windows never underflow.
+        let tiny = sidebar_box(50.0, 1.0, 0.0);
+        let tiny_lay = sidebar_layout(tiny, 1.0, 16);
+        assert!(tiny_lay.agents.h >= 0.0 && tiny_lay.sessions.h >= 0.0);
+        assert_eq!(SIDEBAR_REVEAL_FRACTION, 0.10);
+    }
+
+    #[test]
+    fn agents_settings_layout_fits_rows_tabs_and_controls() {
+        let l = agents_settings_layout(1100.0, 700.0, 15, 1.0);
+        assert_eq!(l.panel.w, 460.0);
+        assert_eq!(l.agent_rows.len(), 15);
+        assert!(l.panel.x >= 0.0 && l.panel.x + l.panel.w <= 1100.0);
+        assert!(l.panel.y >= 0.0 && l.panel.y + l.panel.h <= 700.0);
+        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y >= l.panel.y && b.y + b.h <= l.panel.y + l.panel.h;
+        assert!(inside(l.tab_general) && inside(l.tab_agents) && inside(l.close));
+        assert!(inside(l.default_agent_prev) && inside(l.default_agent_next));
+        for row in &l.agent_rows {
+            assert!(inside(*row));
+        }
+        // Two columns: rows 0 and 1 share a y, rows 0 and 2 share an x.
+        assert_eq!(l.agent_rows[0].y, l.agent_rows[1].y);
+        assert!(l.agent_rows[1].x > l.agent_rows[0].x + l.agent_rows[0].w - 0.01);
+        assert_eq!(l.agent_rows[0].x, l.agent_rows[2].x);
+        assert!(l.agent_rows[2].y > l.agent_rows[0].y);
+        // Tabs line up with the general settings overlay.
+        let g = settings_layout(1100.0, 700.0, 10, 1.0);
+        assert!(g.tab_general.w > 0.0 && g.tab_agents.x > g.tab_general.x);
+        assert!(g.tab_agents.x + g.tab_agents.w <= g.close.x);
     }
 
     #[test]
