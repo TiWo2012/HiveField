@@ -75,3 +75,4 @@ x 2026-12-19 2026-12-19 make the default thing to open configurable (default age
 x 2026-12-19 2026-12-19 auto rescale all panes to equal heights and widths
 x 2026-12-19 2026-12-19 fix intermittent UI lag when terminals stream output (coalesced PTY output with frame-paced ack flow control, allocation-free glyph lookups)
 x 2026-12-19 2026-12-19 add auto-revealed left agent sidebar (default + configurable agents, drag-to-split with size preview, Settings → Agents)
+x 2026-12-19 2026-12-19 fix tab bar sitting above the sidebar instead of beside it

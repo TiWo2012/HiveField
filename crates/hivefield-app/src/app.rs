@@ -700,7 +700,8 @@ impl App {
     }
 
     fn tab_bar_box(&self) -> Box2 {
-        Box2::new(0.0, 0.0, self.width as f32, ui::TOP_BAR * self.scale)
+        let inset = if self.sidebar_visible() { ui::SIDEBAR_W * self.scale } else { 0.0 };
+        ui::tab_bar_box(self.width as f32, self.scale, inset)
     }
 
     fn term_style(&self) -> TerminalStyle {
@@ -4785,7 +4786,7 @@ impl App {
         let theme_label = format!("{}  ·  Ctrl+Shift+P", theme.name);
         let theme_w = renderer.text_width(&theme_label, UI_PX * scale, 400);
         if plus_rect.x + plus_rect.w + theme_w + 24.0 * scale < bar.w {
-            renderer.draw_text(bar.w - theme_w - 12.0 * scale, bar.y + (bar.h - UI_PX * scale * 1.25) / 2.0, &theme_label, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
+            renderer.draw_text(bar.x + bar.w - theme_w - 12.0 * scale, bar.y + (bar.h - UI_PX * scale * 1.25) / 2.0, &theme_label, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
         }
 
         // ---- special-keys bar ----

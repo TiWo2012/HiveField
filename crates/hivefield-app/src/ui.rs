@@ -77,7 +77,7 @@ pub enum TabHit {
 /// are drawn clipped; they still exist in the model.
 pub fn tab_layout(text_widths: &[f32], bar: Box2) -> (Vec<Box2>, Box2) {
     let mut rects = Vec::with_capacity(text_widths.len());
-    let mut x = 8.0;
+    let mut x = bar.x + 8.0;
     let pad = 30.0;
     for text_w in text_widths {
         let w = (text_w + pad).clamp(TAB_MIN_W, TAB_MAX_W);
@@ -360,11 +360,18 @@ pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, 
     AgentsSettingsLayout { panel, tab_general, tab_agents, close, default_agent_prev, default_agent_next, agent_rows }
 }
 
-/// Left-hand sessions sidebar (below the tab bar, above the bottom bars).
+/// Top tab bar, inset to the right of the sidebar when it is visible.
+pub fn tab_bar_box(window_w: f32, scale: f32, left_inset: f32) -> Box2 {
+    let w = window_w.max(0.0);
+    let inset = left_inset.clamp(0.0, w);
+    Box2::new(inset, 0.0, (w - inset).max(0.0), TOP_BAR * scale)
+}
+
+/// Left-hand sessions sidebar, spanning from the top of the window down to
+/// the bottom status/special-keys bars so the tab bar sits beside it.
 pub fn sidebar_box(window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
-    let top = TOP_BAR * scale;
     let bottom = STATUS_BAR * scale + extra_bottom;
-    Box2::new(0.0, top, SIDEBAR_W * scale, (window_h - top - bottom).max(0.0))
+    Box2::new(0.0, 0.0, SIDEBAR_W * scale, (window_h - bottom).max(0.0))
 }
 
 /// Geometry of the scrollable session list inside the sidebar.
@@ -509,6 +516,22 @@ mod tests {
         let c = chrome(100.0, 40.0);
         assert!(c.content.h >= 0.0);
         assert!(c.status_bar.h >= 0.0);
+    }
+
+    #[test]
+    fn tab_bar_sits_next_to_the_sidebar_when_visible() {
+        let sidebar = sidebar_box(700.0, 1.0, 0.0);
+        let bar = tab_bar_box(1000.0, 1.0, sidebar.w);
+        assert_eq!(bar, Box2::new(SIDEBAR_W, 0.0, 1000.0 - SIDEBAR_W, TOP_BAR));
+        assert_eq!(bar.y, sidebar.y);
+        assert_eq!(bar.h, TOP_BAR);
+        // Tabs are laid out relative to the inset bar.
+        let (rects, plus) = tab_layout(&[40.0], bar);
+        assert_eq!(rects[0].x, bar.x + 8.0);
+        assert_eq!(plus.x, rects[0].x + rects[0].w + TAB_GAP);
+        // Without a sidebar the bar fills the window; widths clamp safely.
+        assert_eq!(tab_bar_box(1000.0, 1.0, 0.0), Box2::new(0.0, 0.0, 1000.0, TOP_BAR));
+        assert_eq!(tab_bar_box(100.0, 1.0, 500.0), Box2::new(100.0, 0.0, 0.0, TOP_BAR));
     }
 
     #[test]
@@ -742,10 +765,10 @@ mod tests {
     #[test]
     fn sidebar_geometry_splits_header_list_and_footer() {
         let sidebar = sidebar_box(700.0, 1.0, 0.0);
-        assert_eq!(sidebar, Box2::new(0.0, TOP_BAR, SIDEBAR_W, 700.0 - TOP_BAR - STATUS_BAR));
+        assert_eq!(sidebar, Box2::new(0.0, 0.0, SIDEBAR_W, 700.0 - STATUS_BAR));
         let list = sidebar_list_box(sidebar, 1.0);
         assert_eq!(list.x, 4.0);
-        assert_eq!(list.y, TOP_BAR + SIDEBAR_HEADER);
+        assert_eq!(list.y, SIDEBAR_HEADER);
         assert_eq!(list.y + list.h, sidebar.y + sidebar.h - SIDEBAR_FOOTER);
         // With the special-keys bar open the sidebar ends above both bars.
         let with_bar = sidebar_box(700.0, 1.0, SPECIAL_BAR);
