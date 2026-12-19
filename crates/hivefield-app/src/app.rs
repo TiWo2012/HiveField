@@ -220,6 +220,7 @@ enum MenuAction {
     RerunLastCommand,
     SplitRight,
     SplitDown,
+    BalancePanes,
     ClosePane,
 }
 
@@ -720,6 +721,13 @@ impl App {
         }
     }
 
+    fn balance_panes(&mut self) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        tab.layout.balance();
+        self.focus_changed();
+        self.save_workspace();
+    }
+
     fn close_active_pane(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
         let id = tab.active;
@@ -1071,6 +1079,7 @@ impl App {
             MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command", shortcut: "", enabled: has_block },
             MenuItem { action: MenuAction::SplitRight, label: "Split right", shortcut: "Ctrl+Shift+D", enabled: true },
             MenuItem { action: MenuAction::SplitDown, label: "Split down", shortcut: "Ctrl+Shift+E", enabled: true },
+            MenuItem { action: MenuAction::BalancePanes, label: "Balance panes", shortcut: "Ctrl+Shift+A", enabled: true },
             MenuItem { action: MenuAction::ClosePane, label: "Close pane", shortcut: "Ctrl+Shift+W", enabled: true },
         ];
         self.menu = Some(ContextMenu { anchor: (x, y), items, hover: None });
@@ -1104,6 +1113,7 @@ impl App {
             MenuAction::RerunLastCommand => self.rerun_last_command(),
             MenuAction::SplitRight => self.split_active(Axis::Horizontal),
             MenuAction::SplitDown => self.split_active(Axis::Vertical),
+            MenuAction::BalancePanes => self.balance_panes(),
             MenuAction::ClosePane => self.close_active_pane(),
         }
         let _ = event_loop;
@@ -1646,7 +1656,11 @@ impl App {
         let merged = match self.tabs.get_mut(target_tab) {
             Some(tab) => {
                 let active = tab.active;
-                tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5)
+                let merged = tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5);
+                if merged {
+                    tab.layout.balance();
+                }
+                merged
             }
             None => false,
         };
@@ -2825,6 +2839,10 @@ impl App {
             Command::SplitDown => {
                 self.help_open = false;
                 self.split_active(Axis::Vertical);
+            }
+            Command::BalancePanes => {
+                self.help_open = false;
+                self.balance_panes();
             }
             Command::ClosePane => self.close_active_pane(),
             Command::RenameTab => self.start_rename(self.active_tab),

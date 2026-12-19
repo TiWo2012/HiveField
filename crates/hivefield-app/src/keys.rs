@@ -26,6 +26,7 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
                     'w' => Some(Command::ClosePane),
                     'd' => Some(Command::SplitRight),
                     'e' => Some(Command::SplitDown),
+                    'a' => Some(Command::BalancePanes),
                     'c' => Some(Command::Copy),
                     'v' => Some(Command::Paste),
                     'f' => Some(Command::Find),
@@ -147,6 +148,7 @@ mod tests {
         assert_eq!(shortcut(&ch("n"), ctrl_shift()), Some(Command::NewWindow));
         assert_eq!(shortcut(&ch("d"), ctrl_shift()), Some(Command::SplitRight));
         assert_eq!(shortcut(&ch("E"), ctrl_shift()), Some(Command::SplitDown));
+        assert_eq!(shortcut(&ch("a"), ctrl_shift()), Some(Command::BalancePanes));
         assert_eq!(shortcut(&ch("w"), ctrl_shift()), Some(Command::ClosePane));
         assert_eq!(shortcut(&ch("P"), ctrl_shift()), Some(Command::Palette));
         assert_eq!(shortcut(&ch(","), ctrl_shift()), Some(Command::Settings));

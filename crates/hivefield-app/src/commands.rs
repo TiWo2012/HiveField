@@ -7,6 +7,7 @@ pub enum Command {
     OpenDirectory,
     SplitRight,
     SplitDown,
+    BalancePanes,
     ClosePane,
     RenameTab,
     NextTab,
@@ -56,6 +57,7 @@ impl Command {
         Command::OpenDirectory,
         Command::SplitRight,
         Command::SplitDown,
+        Command::BalancePanes,
         Command::ClosePane,
         Command::RenameTab,
         Command::NextTab,
@@ -114,6 +116,7 @@ impl Command {
             Command::OpenDirectory => "Open directory…",
             Command::SplitRight => "Split right",
             Command::SplitDown => "Split down",
+            Command::BalancePanes => "Balance panes",
             Command::ClosePane => "Close pane",
             Command::RenameTab => "Rename tab",
             Command::NextTab => "Next tab",
@@ -175,6 +178,7 @@ impl Command {
             Command::OpenDirectory => "Ctrl+Shift+O",
             Command::SplitRight => "Ctrl+Shift+D",
             Command::SplitDown => "Ctrl+Shift+E",
+            Command::BalancePanes => "Ctrl+Shift+A",
             Command::ClosePane => "Ctrl+Shift+W",
             Command::RenameTab => "Ctrl+Shift+R",
             Command::NextTab => "Ctrl+Tab",
@@ -253,7 +257,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 54);
+        assert_eq!(Command::ALL.len(), 55);
     }
 
     #[test]
@@ -265,6 +269,8 @@ mod tests {
     #[test]
     fn filter_is_case_insensitive_and_multi_term() {
         assert_eq!(palette_items("SPLIT"), vec![Command::SplitRight, Command::SplitDown]);
+        assert_eq!(palette_items("balance"), vec![Command::BalancePanes]);
+        assert_eq!(palette_items("ctrl+shift+a"), vec![Command::BalancePanes]);
         assert_eq!(palette_items("split right"), vec![Command::SplitRight]);
         assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
         assert_eq!(palette_items("git"), vec![Command::Git, Command::GitStageAll, Command::GitCommit, Command::GitDiscard]);

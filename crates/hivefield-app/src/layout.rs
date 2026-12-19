@@ -142,6 +142,37 @@ impl Layout {
         }
     }
 
+    /// Number of equally-sized cells this subtree spans along `axis`.
+    /// Splits on the same axis add their spans; perpendicular splits share
+    /// the larger span of their children.
+    fn axis_span(&self, axis: Axis) -> usize {
+        match self {
+            Layout::Leaf(_) => 1,
+            Layout::Split { axis: split_axis, first, second, .. } => {
+                let a = first.axis_span(axis);
+                let b = second.axis_span(axis);
+                if *split_axis == axis { a + b } else { a.max(b) }
+            }
+        }
+    }
+
+    /// Rescale every split so sibling subtrees get space proportional to the
+    /// number of panes they contain along the split axis. This makes panes
+    /// share equal widths/heights wherever the topology allows (e.g. three
+    /// panes split successively to the right become three equal columns).
+    pub fn balance(&mut self) {
+        match self {
+            Layout::Leaf(_) => {}
+            Layout::Split { axis, ratio, first, second } => {
+                let a = first.axis_span(*axis).max(1) as f32;
+                let b = second.axis_span(*axis).max(1) as f32;
+                *ratio = (a / (a + b)).clamp(0.05, 0.95);
+                first.balance();
+                second.balance();
+            }
+        }
+    }
+
     /// Compute the pixel rectangle of every pane inside `area`.
     pub fn rects(&self, area: Rect) -> Vec<(PaneId, Rect)> {
         let mut out = Vec::new();
@@ -322,10 +353,13 @@ impl Tab {
         Self { layout: Layout::leaf(id), active: id, name: None }
     }
 
-    /// Split the active pane; the new pane becomes active.
+    /// Split the active pane; the new pane becomes active. The layout is
+    /// rebalanced automatically so every pane keeps an equal share of the
+    /// available space.
     pub fn split_active(&mut self, new_pane: PaneId, axis: Axis) -> bool {
         let ok = self.layout.split(self.active, new_pane, axis);
         if ok {
+            self.layout.balance();
             self.active = new_pane;
         }
         ok
@@ -342,6 +376,7 @@ impl Tab {
             return false;
         };
         self.layout = layout;
+        self.layout.balance();
         if self.active == pane {
             let remaining = self.layout.panes();
             let idx = panes.iter().position(|p| *p == pane).unwrap_or(0);
@@ -495,6 +530,66 @@ mod tests {
         assert_eq!(rects.len(), 2);
         l.drag_divider(tiny, &[], 0.0, 0.0);
         let _ = l.dividers(Rect::new(0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn balance_equalizes_same_axis_columns_and_rows() {
+        let mut l = Layout::leaf(1);
+        l.split(1, 2, Axis::Horizontal);
+        l.split(2, 3, Axis::Horizontal);
+        l.balance();
+        let rects = l.rects(AREA);
+        let widths: Vec<f32> = rects.iter().map(|(_, r)| r.w).collect();
+        let max = widths.iter().cloned().fold(f32::MIN, f32::max);
+        let min = widths.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(max - min <= 2.0, "columns should be equal: {rects:?}");
+
+        let mut v = Layout::leaf(1);
+        v.split(1, 2, Axis::Vertical);
+        v.split(2, 3, Axis::Vertical);
+        v.balance();
+        let rects = v.rects(AREA);
+        let heights: Vec<f32> = rects.iter().map(|(_, r)| r.h).collect();
+        let max = heights.iter().cloned().fold(f32::MIN, f32::max);
+        let min = heights.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(max - min <= 2.0, "rows should be equal: {rects:?}");
+    }
+
+    #[test]
+    fn balance_keeps_mixed_topology_and_equalizes_each_split() {
+        let mut l = Layout::leaf(1);
+        l.split(1, 2, Axis::Horizontal);
+        l.split(2, 3, Axis::Vertical);
+        if let Layout::Split { ratio, .. } = &mut l {
+            *ratio = 0.8;
+        }
+        l.balance();
+        let rects = l.rects(AREA);
+        assert_eq!(rects[0].1.w, rects[1].1.w);
+        assert_eq!(rects[1].1.h, rects[2].1.h);
+    }
+
+    #[test]
+    fn tab_splits_and_closes_rebalance_automatically() {
+        let mut tab = Tab::new(1);
+        assert!(tab.split_active(2, Axis::Horizontal));
+        assert!(tab.split_active(3, Axis::Horizontal));
+        let rects = tab.layout.rects(AREA);
+        let widths: Vec<f32> = rects.iter().map(|(_, r)| r.w).collect();
+        assert!(widths.iter().cloned().fold(f32::MIN, f32::max) - widths.iter().cloned().fold(f32::MAX, f32::min) <= 2.0, "{rects:?}");
+        // Removing a pane rebalances the remaining split.
+        assert!(tab.remove_pane(3));
+        let rects = tab.layout.rects(AREA);
+        assert_eq!(rects[0].1.w, rects[1].1.w);
+        // A dragged ratio is reset by the next split.
+        let mut tab2 = Tab::new(1);
+        tab2.layout.split(1, 2, Axis::Vertical);
+        if let Layout::Split { ratio, .. } = &mut tab2.layout {
+            *ratio = 0.2;
+        }
+        assert!(tab2.split_active(3, Axis::Horizontal));
+        let rects = tab2.layout.rects(AREA);
+        assert_eq!(rects[0].1.h, rects[1].1.h);
     }
 
     #[test]
