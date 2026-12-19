@@ -64,6 +64,17 @@ pub struct CellMetrics {
     pub ascent: f32,
 }
 
+/// Allocation-free key for the hot path: single-character glyphs (nearly all
+/// terminal and UI cells) bypass the `Box<str>` key entirely.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SingleGlyphKey {
+    role: FontRole,
+    ch: char,
+    px10: u32,
+    weight: u16,
+    italic: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MetricsKey {
     role: FontRole,
@@ -80,6 +91,7 @@ pub struct Fonts {
     font_system: FontSystem,
     swash: SwashCache,
     glyphs: HashMap<GlyphKey, Rc<GlyphEntry>>,
+    single: HashMap<SingleGlyphKey, Rc<GlyphEntry>>,
     metrics: HashMap<MetricsKey, CachedMetrics>,
     families: [Option<String>; 2],
 }
@@ -96,6 +108,7 @@ impl Fonts {
             font_system: FontSystem::new(),
             swash: SwashCache::new(),
             glyphs: HashMap::new(),
+            single: HashMap::new(),
             metrics: HashMap::new(),
             families: [None, None],
         }
@@ -107,13 +120,13 @@ impl Fonts {
         let next = family.filter(|f| !f.trim().is_empty()).map(|f| f.to_string());
         if self.families[idx] != next {
             self.families[idx] = next;
-            self.glyphs.clear();
-            self.metrics.clear();
+            self.clear_cache();
         }
     }
 
     pub fn clear_cache(&mut self) {
         self.glyphs.clear();
+        self.single.clear();
         self.metrics.clear();
     }
 
@@ -133,7 +146,7 @@ impl Fonts {
     }
 
     pub fn cached_glyph_count(&self) -> usize {
-        self.glyphs.len()
+        self.glyphs.len() + self.single.len()
     }
 
     fn attrs_for<'a>(family_name: Option<&'a str>, role: FontRole, weight: u16, italic: bool) -> Attrs<'a> {
@@ -163,7 +176,20 @@ impl Fonts {
         italic: bool,
         atlas_full: &mut bool,
     ) -> Rc<GlyphEntry> {
-        let key = GlyphKey { role, text: text.into(), px10: (px * 10.0).round() as u32, weight, italic };
+        let px10 = (px * 10.0).round() as u32;
+        let mut chars = text.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            let single_key = SingleGlyphKey { role, ch, px10, weight, italic };
+            if let Some(entry) = self.single.get(&single_key) {
+                return entry.clone();
+            }
+            let key = GlyphKey { role, text: text.into(), px10, weight, italic };
+            let entry = self.rasterize(atlas, &key, px, atlas_full);
+            let rc = Rc::new(entry);
+            self.single.insert(single_key, rc.clone());
+            return rc;
+        }
+        let key = GlyphKey { role, text: text.into(), px10, weight, italic };
         if let Some(entry) = self.glyphs.get(&key) {
             return entry.clone();
         }

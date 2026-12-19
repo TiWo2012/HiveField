@@ -396,7 +396,14 @@ impl<R: Rhi> Renderer<R> {
 
     /// Draw a terminal view into `rect`. Returns the cell metrics used.
     pub fn draw_terminal(&mut self, term: &Term, rect: Rect, style: &TerminalStyle, view: &TerminalView<'_>) -> crate::fonts::CellMetrics {
-        let theme = view.theme.cloned().unwrap_or_else(Theme::dark);
+        let fallback_theme;
+        let theme = match view.theme {
+            Some(theme) => theme,
+            None => {
+                fallback_theme = Theme::dark();
+                &fallback_theme
+            }
+        };
         let metrics = self.cell_metrics(style);
         let cell_w = metrics.width.max(1.0);
         let cell_h = metrics.height.max(1.0);
@@ -476,14 +483,15 @@ impl<R: Rhi> Renderer<R> {
                     }
                     let blank = matches!(cell.symbol, Symbol::Char(' '));
                     if !blank {
-                        let text: std::borrow::Cow<'_, str> = match &cell.symbol {
-                            Symbol::Empty => std::borrow::Cow::Borrowed(" "),
-                            Symbol::Char(c) => std::borrow::Cow::Owned(c.to_string()),
-                            Symbol::Text(s) => std::borrow::Cow::Borrowed(s.as_ref()),
+                        let mut buf = [0u8; 4];
+                        let text: &str = match &cell.symbol {
+                            Symbol::Empty => " ",
+                            Symbol::Char(c) => c.encode_utf8(&mut buf),
+                            Symbol::Text(s) => s.as_ref(),
                         };
                         let weight = if attrs.bold { style.bold_weight } else { 400 };
                         let italic = attrs.italic || style.italic;
-                        let entry = self.glyph_with_atlas(FontRole::Terminal, text.as_ref(), style.px, weight, italic);
+                        let entry = self.glyph_with_atlas(FontRole::Terminal, text, style.px, weight, italic);
                         for part in &entry.parts {
                             let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
                             let prect = Rect::new(x + part.offset[0], baseline_y + part.offset[1], part.size[0], part.size[1]);
@@ -606,7 +614,11 @@ impl<R: Rhi> Renderer<R> {
                         }
                         let Some(cell) = cells.get(c) else { break };
                         let start = text.len();
-                        text.push_str(&cell.symbol.text());
+                        match &cell.symbol {
+                            Symbol::Empty => text.push(' '),
+                            Symbol::Char(ch) => text.push(*ch),
+                            Symbol::Text(t) => text.push_str(t),
+                        }
                         let end = text.len();
                         byte_map.push((start, end, cfg));
                         prev_col = Some(c);
@@ -616,12 +628,13 @@ impl<R: Rhi> Renderer<R> {
                     if count == 1 && infos[i].0 == col {
                         // Single cell: regular per-cell glyph path.
                         let cell = &cells[col];
-                        let txt = match &cell.symbol {
-                            Symbol::Empty => " ".to_string(),
-                            Symbol::Char(c) => c.to_string(),
-                            Symbol::Text(t) => t.to_string(),
+                        let mut buf = [0u8; 4];
+                        let txt: &str = match &cell.symbol {
+                            Symbol::Empty => " ",
+                            Symbol::Char(ch) => ch.encode_utf8(&mut buf),
+                            Symbol::Text(t) => t.as_ref(),
                         };
-                        let entry = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, weight, italic);
+                        let entry = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, weight, italic);
                         for part in &entry.parts {
                             self.push_part(part, x, baseline_y, fg);
                         }
@@ -634,12 +647,13 @@ impl<R: Rhi> Renderer<R> {
                                 let cell = &cells[c];
                                 let kw = if kattrs.bold { style.bold_weight } else { 400 };
                                 let ki = kattrs.italic || style.italic;
-                                let txt = match &cell.symbol {
-                                    Symbol::Empty => " ".to_string(),
-                                    Symbol::Char(ch) => ch.to_string(),
-                                    Symbol::Text(t) => t.to_string(),
+                                let mut buf = [0u8; 4];
+                                let txt: &str = match &cell.symbol {
+                                    Symbol::Empty => " ",
+                                    Symbol::Char(ch) => ch.encode_utf8(&mut buf),
+                                    Symbol::Text(t) => t.as_ref(),
                                 };
-                                let e = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, kw, ki);
+                                let e = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, kw, ki);
                                 for part in &e.parts {
                                     self.push_part(part, cx, baseline_y, kfg);
                                 }
@@ -660,8 +674,13 @@ impl<R: Rhi> Renderer<R> {
                         // in the run), but never spin without progress.
                         let cell = &cells.get(col);
                         if let Some(cell) = cell {
-                            let txt = cell.symbol.text();
-                            let entry = self.glyph_with_atlas(FontRole::Terminal, &txt, style.px, weight, italic);
+                            let mut buf = [0u8; 4];
+                            let txt: &str = match &cell.symbol {
+                                Symbol::Empty => " ",
+                                Symbol::Char(ch) => ch.encode_utf8(&mut buf),
+                                Symbol::Text(t) => t.as_ref(),
+                            };
+                            let entry = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, weight, italic);
                             for part in &entry.parts {
                                 self.push_part(part, x, baseline_y, fg);
                             }

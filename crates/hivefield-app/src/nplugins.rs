@@ -432,8 +432,14 @@ mod tests {
         let mut out = Vec::new();
         while Instant::now() < deadline {
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(UserEvent::Output { pane: 42, data }) => out.extend_from_slice(&data),
-                Ok(UserEvent::Exit { pane: 42, .. }) => break,
+                Ok(UserEvent::Output { pane: 42 }) => {
+                    out.extend_from_slice(&session.take_output());
+                    session.ack_output();
+                }
+                Ok(UserEvent::Exit { pane: 42, .. }) => {
+                    out.extend_from_slice(&session.take_output());
+                    break;
+                }
                 _ => {}
             }
             if String::from_utf8_lossy(&out).contains("PLUGIN-DONE") {

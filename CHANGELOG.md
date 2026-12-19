@@ -17,6 +17,14 @@ is part of the release tag rather than the app version.
   restoring or starting the chosen directory's workspace. The file explorer
   moved to `Ctrl+Shift+X`.
 
+### Fixed
+
+- Intermittent lag when a terminal streams output: PTY reads now coalesce in
+  a per-pane buffer that hands the UI at most one wake-up per rendered frame,
+  with backpressure when the reader gets ahead (instead of queueing one event
+  per 16 KiB read). Rendering also avoids per-cell glyph-key allocations and
+  per-frame swapchain image queries.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

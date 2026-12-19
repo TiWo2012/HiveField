@@ -3007,6 +3007,25 @@ impl App {
 
     // ---- PTY events ----
 
+    /// Drain the pane's coalesced PTY buffer and feed it to the terminal.
+    /// Called on the per-pane wake-up event; the wake stays unacknowledged
+    /// until the rendered frame completes (see [`Self::ack_pty_output`]).
+    fn drain_pty_output(&mut self, pane: PaneId) {
+        let data = match self.panes.get(&pane) {
+            Some(p) => p.session.take_output(),
+            None => return,
+        };
+        if !data.is_empty() {
+            self.on_pty_output(pane, &data);
+        }
+    }
+
+    fn ack_pty_output(&mut self) {
+        for p in self.panes.values() {
+            p.session.ack_output();
+        }
+    }
+
     fn on_pty_output(&mut self, pane: PaneId, data: &[u8]) {
         let visible_tab = self.tabs.get(self.active_tab).map(|t| t.layout.contains(pane)).unwrap_or(false);
         let Some(p) = self.panes.get_mut(&pane) else { return };
@@ -3076,6 +3095,8 @@ impl App {
     }
 
     fn on_pty_exit(&mut self, pane: PaneId, code: Option<i32>) {
+        // Flush any final bytes that arrived with the exit notification.
+        self.drain_pty_output(pane);
         let active_focused = self.window_focused && self.active_pane_id() == Some(pane);
         let now = Instant::now();
         let mut transition = None;
@@ -3890,6 +3911,18 @@ impl App {
     }
 
     fn render(&mut self) {
+        self.render_frame();
+        // Acknowledge PTY wake-ups only after the frame is on screen. While
+        // output floods, each pane gets at most one queued wake per frame and
+        // the reader thread blocks on a full buffer instead of swamping the
+        // event loop. Minimized windows skip the ack so output stays
+        // backpressured until it can actually be drawn.
+        if self.width > 0 && self.height > 0 {
+            self.ack_pty_output();
+        }
+    }
+
+    fn render_frame(&mut self) {
         let Some(window) = self.window.clone() else { return };
         let size = window.inner_size();
         self.width = size.width;
@@ -5297,7 +5330,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Output { pane, data } => self.on_pty_output(pane, &data),
+            UserEvent::Output { pane } => self.drain_pty_output(pane),
             UserEvent::Exit { pane, code } => self.on_pty_exit(pane, code),
             UserEvent::Git { pane, dir, summary } => {
                 self.git_pending = false;

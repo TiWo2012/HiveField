@@ -26,6 +26,7 @@ pub(crate) struct WindowSurface {
     pub extent: vk::Extent2D,
     pub format_class: FormatClass,
     pub render_pass: vk::RenderPass,
+    pub images: Vec<vk::Image>,
     pub framebuffers: Vec<vk::Framebuffer>,
     pub views: Vec<vk::ImageView>,
     pub slots: Vec<FrameSlot>,
@@ -239,6 +240,7 @@ unsafe fn make_window_surface(backend: &VkBackend, surface: vk::SurfaceKHR, wind
                 extent,
                 format_class,
                 render_pass,
+                images,
                 framebuffers,
                 views,
                 slots,
@@ -487,6 +489,7 @@ unsafe fn recreate_swapchain(backend: &VkBackend, surface: &mut Surface) -> GfxR
             w.framebuffers.push(fb);
         }
         w.swapchain = new_swapchain;
+        w.images = images;
         w.extent = extent;
         w.need_recreate = false;
         surface.width = extent.width;
@@ -779,13 +782,7 @@ fn end_frame_inner(backend: &mut VkBackend, surface: &mut Surface, active: Activ
         }
         // Barrier uses the actual image; fetch it from the swapchain list.
         let (barrier_image, new_layout) = match &surface.kind {
-            SurfaceKind::Window(w) => {
-                let imgs = backend
-                    .swapchain_loader
-                    .get_swapchain_images(w.swapchain)
-                    .map_err(|e| vk_err("vkGetSwapchainImagesKHR", e))?;
-                (imgs[w.image_index as usize], vk::ImageLayout::PRESENT_SRC_KHR)
-            }
+            SurfaceKind::Window(w) => (w.images[w.image_index as usize], vk::ImageLayout::PRESENT_SRC_KHR),
             SurfaceKind::Offscreen(o) => (o.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL),
         };
         let dst_stage = if to_present { vk::PipelineStageFlags::BOTTOM_OF_PIPE } else { vk::PipelineStageFlags::TRANSFER };
