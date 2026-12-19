@@ -187,6 +187,38 @@ struct TabDrag {
     pointer: (f32, f32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarSource {
+    Agent(usize),
+    Shell,
+}
+
+#[derive(Clone, Debug)]
+struct SidebarSourceRow {
+    source: SidebarSource,
+    label: String,
+    is_default: bool,
+}
+
+struct AgentDrag {
+    source: SidebarSource,
+    pointer: (f32, f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AgentDropTarget {
+    pane: PaneId,
+    axis: Axis,
+    before: bool,
+    preview: layout::Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsPage {
+    General,
+    Agents,
+}
+
 struct RenameUi {
     tab: usize,
     text: String,
@@ -256,6 +288,7 @@ pub struct App {
     theme_index: usize,
     search: Option<SearchUi>,
     default_agent: Option<String>,
+    visible_agents: Option<Vec<String>>,
     palette: Option<PaletteUi>,
     dirpicker: Option<DirPickerUi>,
     help_open: bool,
@@ -290,6 +323,7 @@ pub struct App {
     last_git_tick: Instant,
     menu: Option<ContextMenu>,
     settings_open: bool,
+    settings_page: SettingsPage,
     broadcast: bool,
     files_open: bool,
     files_dir: Option<PathBuf>,
@@ -322,7 +356,11 @@ pub struct App {
     tmux_warned: bool,
     plugin_commands: Vec<PluginCommand>,
     sidebar_open: bool,
+    sidebar_hover_open: bool,
     sidebar_scroll: usize,
+    agent_scroll: usize,
+    agent_press: Option<(SidebarSource, (f32, f32))>,
+    agent_drag: Option<AgentDrag>,
     font_families: Vec<String>,
     todo_open: bool,
     todo_dir: Option<PathBuf>,
@@ -332,6 +370,34 @@ pub struct App {
     todo_scroll: usize,
     todo_error: Option<String>,
     notifications: NotificationConfig,
+}
+
+/// Build the drag sources shown in the left sidebar: the configured default
+/// agent first (always visible), then other visible agents in registry order,
+/// and finally the raw shell. `visible == None` means every agent is shown.
+fn build_sidebar_sources(agents: &[Agent], default_agent: Option<&str>, visible: Option<&[String]>) -> Vec<SidebarSourceRow> {
+    let mut out = Vec::new();
+    let mut default_index = None;
+    if let Some(id) = default_agent {
+        if let Some((index, agent)) = agents.iter().enumerate().find(|(_, a)| a.id == id) {
+            default_index = Some(index);
+            out.push(SidebarSourceRow { source: SidebarSource::Agent(index), label: agent.label.clone(), is_default: true });
+        }
+    }
+    for (index, agent) in agents.iter().enumerate() {
+        if Some(index) == default_index {
+            continue;
+        }
+        let shown = match visible {
+            None => true,
+            Some(ids) => ids.iter().any(|id| id == &agent.id),
+        };
+        if shown {
+            out.push(SidebarSourceRow { source: SidebarSource::Agent(index), label: agent.label.clone(), is_default: false });
+        }
+    }
+    out.push(SidebarSourceRow { source: SidebarSource::Shell, label: "Shell".to_string(), is_default: false });
+    out
 }
 
 fn pane_label(p: &PaneState) -> String {
@@ -371,6 +437,7 @@ impl App {
         let ligatures = persisted.ligatures;
         let cursor_blink = persisted.cursor_blink;
         let default_agent = persisted.default_agent.clone();
+        let visible_agents = persisted.visible_agents.clone();
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
@@ -396,6 +463,7 @@ impl App {
             theme_index,
             search: None,
             default_agent,
+            visible_agents,
             palette: None,
             dirpicker: None,
             help_open: false,
@@ -430,6 +498,7 @@ impl App {
             last_git_tick: Instant::now(),
             menu: None,
             settings_open: false,
+            settings_page: SettingsPage::General,
             broadcast: false,
             files_open: false,
             files_dir: None,
@@ -462,7 +531,11 @@ impl App {
             tmux_warned: false,
             plugin_commands,
             sidebar_open: false,
+            sidebar_hover_open: false,
             sidebar_scroll: 0,
+            agent_scroll: 0,
+            agent_press: None,
+            agent_drag: None,
             font_families: Vec::new(),
             todo_open: false,
             todo_dir: None,
@@ -491,6 +564,124 @@ impl App {
         } else {
             0.0
         }
+    }
+
+    /// The sidebar is visible when pinned (Ctrl+Shift+L) or when the pointer
+    /// is inside the left-edge reveal strip / the revealed sidebar itself.
+    fn sidebar_visible(&self) -> bool {
+        self.sidebar_open || self.sidebar_hover_open
+    }
+
+    fn sidebar_sources(&self) -> Vec<SidebarSourceRow> {
+        build_sidebar_sources(&self.agents, self.default_agent.as_deref(), self.visible_agents.as_deref())
+    }
+
+    fn agent_is_visible(&self, id: &str) -> bool {
+        match &self.visible_agents {
+            None => true,
+            Some(ids) => ids.iter().any(|v| v == id),
+        }
+    }
+
+    fn toggle_visible_agent(&mut self, id: &str) {
+        let mut ids: Vec<String> = if let Some(ids) = &self.visible_agents {
+            ids.clone()
+        } else {
+            self.agents.iter().map(|a| a.id.clone()).collect()
+        };
+        if let Some(pos) = ids.iter().position(|v| v == id) {
+            ids.remove(pos);
+        } else {
+            // Keep registry order so the sidebar stays in a stable order.
+            let mut next = ids;
+            next.push(id.to_string());
+            ids = self.agents.iter().filter(|a| next.iter().any(|v| v == &a.id)).map(|a| a.id.clone()).collect();
+        }
+        self.visible_agents = Some(ids);
+        self.agent_scroll = self.agent_scroll.min(self.sidebar_sources().len().saturating_sub(1));
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn source_label(&self, source: SidebarSource) -> String {
+        match source {
+            SidebarSource::Agent(index) => self.agents.get(index).map(|a| a.label.clone()).unwrap_or_else(|| "Agent".to_string()),
+            SidebarSource::Shell => "Shell".to_string(),
+        }
+    }
+
+    /// Recompute the transient edge-revealed sidebar state from the pointer.
+    fn update_sidebar_hover(&mut self) -> bool {
+        if self.sidebar_open {
+            let changed = self.sidebar_hover_open;
+            self.sidebar_hover_open = false;
+            return changed;
+        }
+        let (x, y) = self.pointer;
+        let in_edge = self.width > 0
+            && self.height > 0
+            && x >= 0.0
+            && x <= self.width as f32 * ui::SIDEBAR_REVEAL_FRACTION
+            && y >= 0.0
+            && y <= self.height as f32;
+        let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
+        let inside = self.sidebar_hover_open && sb.contains(x, y);
+        let modal = self.splash
+            || self.palette.is_some()
+            || self.help_open
+            || self.settings_open
+            || self.dirpicker.is_some()
+            || self.form.is_some()
+            || self.rename.is_some();
+        // While dragging an agent, don't pop the sidebar back open over the
+        // workspace drop target.
+        let reveal_edge = in_edge && self.agent_drag.is_none();
+        let should = !modal && (reveal_edge || inside);
+        if should != self.sidebar_hover_open {
+            self.sidebar_hover_open = should;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Split target and preview rectangle for dropping an agent at `(x, y)`.
+    fn agent_drop_target(&self, x: f32, y: f32) -> Option<AgentDropTarget> {
+        if self.sidebar_visible() {
+            let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
+            if sb.contains(x, y) {
+                return None;
+            }
+        }
+        let area = self.content_rect();
+        if !area.contains(x, y) {
+            return None;
+        }
+        let tab = self.tabs.get(self.active_tab)?;
+        let (pane, rect) = tab.layout.rects(area).into_iter().find(|(_, r)| r.contains(x, y))?;
+        let rx = (x - rect.x) / rect.w.max(1.0);
+        let ry = (y - rect.y) / rect.h.max(1.0);
+        const EDGE: f32 = 0.30;
+        let (axis, before) = if rx < EDGE {
+            (Axis::Horizontal, true)
+        } else if rx > 1.0 - EDGE {
+            (Axis::Horizontal, false)
+        } else if ry < EDGE {
+            (Axis::Vertical, true)
+        } else if ry > 1.0 - EDGE {
+            (Axis::Vertical, false)
+        } else {
+            // Centre of a pane: split to the right (kitty-style default).
+            (Axis::Horizontal, false)
+        };
+        const PLACEHOLDER: PaneId = PaneId::MAX;
+        let mut preview = tab.layout.clone();
+        if !preview.split_side(pane, PLACEHOLDER, axis, before) {
+            return None;
+        }
+        preview.balance();
+        let preview = preview.rects(area).into_iter().find(|(id, _)| *id == PLACEHOLDER)?.1;
+        Some(AgentDropTarget { pane, axis, before, preview })
     }
 
     fn content_rect(&self) -> layout::Rect {
@@ -703,6 +894,23 @@ impl App {
         }
     }
 
+    fn new_shell_tab(&mut self) {
+        let (cols, rows) = self.default_grid();
+        match self.spawn_pane(cols, rows, None) {
+            Ok(id) => {
+                self.tabs.push(Tab::new(id));
+                self.active_tab = self.tabs.len() - 1;
+                self.focus_changed();
+                self.save_workspace();
+            }
+            Err(e) => {
+                log::error!("could not start shell: {e}");
+                self.toast = Some((format!("Could not start shell: {e}"), Instant::now()));
+            }
+        }
+        self.needs_redraw = true;
+    }
+
     fn split_active(&mut self, axis: Axis) {
         let Some(tab) = self.tabs.get(self.active_tab) else { return };
         let area = self.content_rect();
@@ -843,6 +1051,7 @@ impl App {
             opacity: self.opacity,
             ligatures: self.ligatures,
             default_agent: self.default_agent.clone(),
+            visible_agents: self.visible_agents.clone(),
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -1424,7 +1633,10 @@ impl App {
         self.notifications = notify::load_notifications(&dir);
         self.plugin_commands = nplugins::load_plugins(Some(&dir));
         self.persistent = tmux::load_settings(&dir).persistent;
-        self.default_agent = config::load_settings(&dir).default_agent;
+        let settings = config::load_settings(&dir);
+        self.default_agent = settings.default_agent;
+        self.visible_agents = settings.visible_agents;
+        self.agent_scroll = self.agent_scroll.min(self.sidebar_sources().len().saturating_sub(1));
         if self.files_open {
             self.refresh_files();
         }
@@ -1634,19 +1846,88 @@ impl App {
         rows
     }
 
-    fn click_sidebar(&mut self, y: f32, list: Box2) {
-        let rows = self.sidebar_rows();
-        let row_h = ui::SIDEBAR_ROW_H * self.scale;
-        let Some(idx) = ui::list_row_at(list.y, list.h, y, self.sidebar_scroll, row_h) else { return };
-        let Some(row) = rows.get(idx) else { return };
-        if let Some(tab) = self.tabs.get_mut(row.tab) {
-            tab.active = row.pane;
+    fn click_sidebar(&mut self, x: f32, y: f32, sb: Box2) {
+        let sources = self.sidebar_sources();
+        let lay = ui::sidebar_layout(sb, self.scale, sources.len());
+        if lay.agents.contains(x, y) {
+            let row_h = ui::SIDEBAR_AGENT_ROW_H * self.scale;
+            if let Some(idx) = ui::list_row_at(lay.agents.y, lay.agents.h, y, self.agent_scroll, row_h) {
+                if let Some(row) = sources.get(idx) {
+                    self.agent_press = Some((row.source, (x, y)));
+                    self.needs_redraw = true;
+                }
+            }
+            return;
         }
-        self.active_tab = row.tab;
-        if let Some(p) = self.panes.get_mut(&row.pane) {
-            p.has_activity = false;
+        if lay.sessions.contains(x, y) {
+            let rows = self.sidebar_rows();
+            let row_h = ui::SIDEBAR_ROW_H * self.scale;
+            let Some(idx) = ui::list_row_at(lay.sessions.y, lay.sessions.h, y, self.sidebar_scroll, row_h) else { return };
+            let Some(row) = rows.get(idx) else { return };
+            if let Some(tab) = self.tabs.get_mut(row.tab) {
+                tab.active = row.pane;
+            }
+            self.active_tab = row.tab;
+            if let Some(p) = self.panes.get_mut(&row.pane) {
+                p.has_activity = false;
+            }
+            self.focus_changed();
         }
-        self.focus_changed();
+    }
+
+    fn launch_sidebar_source(&mut self, source: SidebarSource) {
+        match source {
+            SidebarSource::Agent(index) => self.launch_agent(index, None),
+            SidebarSource::Shell => self.new_shell_tab(),
+        }
+    }
+
+    /// Drop a dragged sidebar source onto a pane edge (or centre) to split
+    /// that pane and launch the agent there.
+    fn drop_agent_drag(&mut self, drag: AgentDrag, x: f32, y: f32) {
+        let Some(target) = self.agent_drop_target(x, y) else {
+            self.toast = Some(("Drop on a pane to launch in the workspace".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        let base_cwd = self
+            .pane_cwd(target.pane)
+            .filter(|d| d.is_dir())
+            .or_else(|| self.active_pane_id().and_then(|p| self.pane_cwd(p)).filter(|d| d.is_dir()))
+            .unwrap_or_else(|| self.launch_dir.clone());
+        let (cols, rows) = self.grid_for_rect(target.preview);
+        let spawned = match drag.source {
+            SidebarSource::Agent(index) => match self.agents.get(index).cloned() {
+                Some(agent) => self.spawn_agent_pane(&agent, cols, rows, &base_cwd),
+                None => Err("agent is no longer available".to_string()),
+            },
+            SidebarSource::Shell => self.spawn_pane(cols, rows, Some(base_cwd)),
+        };
+        match spawned {
+            Ok(id) => {
+                let mut inserted = false;
+                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                    if tab.layout.split_side(target.pane, id, target.axis, target.before) {
+                        tab.layout.balance();
+                        tab.active = id;
+                        inserted = true;
+                    }
+                }
+                if inserted {
+                    self.focus_changed();
+                    self.save_workspace();
+                } else {
+                    if let Some(p) = self.panes.remove(&id) {
+                        self.dispose_pane(p);
+                    }
+                    self.toast = Some(("Could not place the new pane".to_string(), Instant::now()));
+                }
+            }
+            Err(e) => {
+                self.toast = Some((format!("Could not start {}: {e}", self.source_label(drag.source)), Instant::now()));
+            }
+        }
+        self.needs_redraw = true;
     }
 
     /// Finish a tab drag: if released over the terminal content, merge the
@@ -1691,7 +1972,14 @@ impl App {
     }
 
     fn update_hover_block(&mut self) {
-        let hover = if self.drag.is_none() && !self.left_down && self.palette.is_none() && !self.help_open && !self.settings_open && self.dirpicker.is_none() {
+        let hover = if self.drag.is_none()
+            && self.agent_drag.is_none()
+            && !self.left_down
+            && self.palette.is_none()
+            && !self.help_open
+            && !self.settings_open
+            && self.dirpicker.is_none()
+        {
             let (x, y) = self.pointer;
             self.pane_at(x, y).and_then(|pane| {
                 let hit = self.cell_at(pane, x, y)?;
@@ -1712,6 +2000,8 @@ impl App {
         self.hover_block = None;
         self.tab_drag = None;
         self.tab_press = None;
+        self.agent_press = None;
+        self.agent_drag = None;
         self.search = None;
         self.drag = None;
         self.needs_redraw = true;
@@ -2947,6 +3237,8 @@ impl App {
             Command::Settings => {
                 self.settings_open = !self.settings_open;
                 if self.settings_open {
+                    self.settings_page = SettingsPage::General;
+                    self.sidebar_hover_open = false;
                     self.palette = None;
                     self.search = None;
                     self.help_open = false;
@@ -2999,7 +3291,9 @@ impl App {
             Command::RerunLastCommand => self.rerun_last_command(),
             Command::Sidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                self.sidebar_hover_open = false;
                 self.sidebar_scroll = 0;
+                self.agent_scroll = 0;
                 self.needs_redraw = true;
             }
             Command::SpecialKeys => {
@@ -3378,6 +3672,9 @@ impl App {
         match state {
             ElementState::Pressed => {
                 self.left_down = left;
+                if left {
+                    self.agent_press = None;
+                }
                 if self.splash {
                     self.splash = false;
                     self.needs_redraw = true;
@@ -3434,85 +3731,128 @@ impl App {
                     // what's under the pointer.
                 }
                 if self.settings_open && left {
-                    let lay = ui::settings_layout(self.width as f32, self.height as f32, Theme::all().len(), self.scale);
-                    if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
-                        self.settings_open = false;
-                        self.needs_redraw = true;
-                        return;
+                    match self.settings_page {
+                        SettingsPage::General => {
+                            let lay = ui::settings_layout(self.width as f32, self.height as f32, Theme::all().len(), self.scale);
+                            if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
+                                self.settings_open = false;
+                                self.needs_redraw = true;
+                                return;
+                            }
+                            if lay.tab_agents.contains(x, y) {
+                                self.settings_page = SettingsPage::Agents;
+                                self.needs_redraw = true;
+                                return;
+                            }
+                            if lay.tab_general.contains(x, y) {
+                                return;
+                            }
+                            if let Some(idx) = lay.theme_rows.iter().position(|r| r.contains(x, y)) {
+                                self.apply_theme_index(idx);
+                                return;
+                            }
+                            if lay.font_minus.contains(x, y) {
+                                self.change_font_size(-1.0);
+                                return;
+                            }
+                            if lay.font_plus.contains(x, y) {
+                                self.change_font_size(1.0);
+                                return;
+                            }
+                            if lay.font_family_minus.contains(x, y) {
+                                self.cycle_font_family(-1);
+                                return;
+                            }
+                            if lay.font_family_plus.contains(x, y) {
+                                self.cycle_font_family(1);
+                                return;
+                            }
+                            if lay.line_minus.contains(x, y) {
+                                self.change_line_height(-0.1);
+                                return;
+                            }
+                            if lay.line_plus.contains(x, y) {
+                                self.change_line_height(0.1);
+                                return;
+                            }
+                            if lay.bold_prev.contains(x, y) {
+                                self.change_bold_weight(-1);
+                                return;
+                            }
+                            if lay.bold_next.contains(x, y) {
+                                self.change_bold_weight(1);
+                                return;
+                            }
+                            if lay.copy_on_select.contains(x, y) {
+                                let next = !self.copy_on_select;
+                                self.set_copy_on_select(next);
+                                return;
+                            }
+                            if lay.cursor_blink.contains(x, y) {
+                                let next = !self.cursor_blink;
+                                self.set_cursor_blink(next);
+                                return;
+                            }
+                            if lay.opacity_minus.contains(x, y) {
+                                self.change_opacity(-0.05);
+                                return;
+                            }
+                            if lay.opacity_plus.contains(x, y) {
+                                self.change_opacity(0.05);
+                                return;
+                            }
+                            if lay.ligatures.contains(x, y) {
+                                let next = !self.ligatures;
+                                self.set_ligatures(next);
+                                return;
+                            }
+                            if lay.desktop_notifications.contains(x, y) {
+                                let next = !self.notifications.desktop;
+                                self.set_desktop_notifications(next);
+                                return;
+                            }
+                            if lay.default_agent_prev.contains(x, y) {
+                                self.cycle_default_agent(-1);
+                                return;
+                            }
+                            if lay.default_agent_next.contains(x, y) {
+                                self.cycle_default_agent(1);
+                                return;
+                            }
+                            return;
+                        }
+                        SettingsPage::Agents => {
+                            let lay = ui::agents_settings_layout(self.width as f32, self.height as f32, self.agents.len(), self.scale);
+                            if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
+                                self.settings_open = false;
+                                self.needs_redraw = true;
+                                return;
+                            }
+                            if lay.tab_general.contains(x, y) {
+                                self.settings_page = SettingsPage::General;
+                                self.needs_redraw = true;
+                                return;
+                            }
+                            if lay.tab_agents.contains(x, y) {
+                                return;
+                            }
+                            if lay.default_agent_prev.contains(x, y) {
+                                self.cycle_default_agent(-1);
+                                return;
+                            }
+                            if lay.default_agent_next.contains(x, y) {
+                                self.cycle_default_agent(1);
+                                return;
+                            }
+                            if let Some(idx) = lay.agent_rows.iter().position(|r| r.contains(x, y)) {
+                                if let Some(id) = self.agents.get(idx).map(|a| a.id.clone()) {
+                                    self.toggle_visible_agent(&id);
+                                }
+                                return;
+                            }
+                            return;
+                        }
                     }
-                    if let Some(idx) = lay.theme_rows.iter().position(|r| r.contains(x, y)) {
-                        self.apply_theme_index(idx);
-                        return;
-                    }
-                    if lay.font_minus.contains(x, y) {
-                        self.change_font_size(-1.0);
-                        return;
-                    }
-                    if lay.font_plus.contains(x, y) {
-                        self.change_font_size(1.0);
-                        return;
-                    }
-                    if lay.font_family_minus.contains(x, y) {
-                        self.cycle_font_family(-1);
-                        return;
-                    }
-                    if lay.font_family_plus.contains(x, y) {
-                        self.cycle_font_family(1);
-                        return;
-                    }
-                    if lay.line_minus.contains(x, y) {
-                        self.change_line_height(-0.1);
-                        return;
-                    }
-                    if lay.line_plus.contains(x, y) {
-                        self.change_line_height(0.1);
-                        return;
-                    }
-                    if lay.bold_prev.contains(x, y) {
-                        self.change_bold_weight(-1);
-                        return;
-                    }
-                    if lay.bold_next.contains(x, y) {
-                        self.change_bold_weight(1);
-                        return;
-                    }
-                    if lay.copy_on_select.contains(x, y) {
-                        let next = !self.copy_on_select;
-                        self.set_copy_on_select(next);
-                        return;
-                    }
-                    if lay.cursor_blink.contains(x, y) {
-                        let next = !self.cursor_blink;
-                        self.set_cursor_blink(next);
-                        return;
-                    }
-                    if lay.opacity_minus.contains(x, y) {
-                        self.change_opacity(-0.05);
-                        return;
-                    }
-                    if lay.opacity_plus.contains(x, y) {
-                        self.change_opacity(0.05);
-                        return;
-                    }
-                    if lay.ligatures.contains(x, y) {
-                        let next = !self.ligatures;
-                        self.set_ligatures(next);
-                        return;
-                    }
-                    if lay.desktop_notifications.contains(x, y) {
-                        let next = !self.notifications.desktop;
-                        self.set_desktop_notifications(next);
-                        return;
-                    }
-                    if lay.default_agent_prev.contains(x, y) {
-                        self.cycle_default_agent(-1);
-                        return;
-                    }
-                    if lay.default_agent_next.contains(x, y) {
-                        self.cycle_default_agent(1);
-                        return;
-                    }
-                    return;
                 }
                 if self.todo_open && left {
                     let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
@@ -3622,11 +3962,12 @@ impl App {
                     }
                     return;
                 }
-                if self.sidebar_open && left {
+                if self.sidebar_visible() {
                     let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
                     if sb.contains(x, y) {
-                        let list = ui::sidebar_list_box(sb, self.scale);
-                        self.click_sidebar(y, list);
+                        if left {
+                            self.click_sidebar(x, y, sb);
+                        }
                         return;
                     }
                 }
@@ -3737,6 +4078,17 @@ impl App {
                 self.left_down = false;
                 self.tab_press = None;
                 if left {
+                    if let Some(drag) = self.agent_drag.take() {
+                        self.drop_agent_drag(drag, x, y);
+                        return;
+                    }
+                    if let Some((source, start)) = self.agent_press.take() {
+                        let moved = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
+                        if moved <= 8.0 * self.scale {
+                            self.launch_sidebar_source(source);
+                        }
+                        return;
+                    }
                     if let Some(drag) = self.tab_drag.take() {
                         self.drop_tab_drag(drag, x, y);
                         return;
@@ -3779,13 +4131,29 @@ impl App {
 
     fn on_cursor_moved(&mut self, x: f32, y: f32) {
         self.pointer = (x, y);
+        if self.update_sidebar_hover() {
+            self.needs_redraw = true;
+        }
         if self.left_down {
+            if let Some((source, start)) = self.agent_press {
+                let moved = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
+                if self.agent_drag.is_none() && moved > 8.0 * self.scale {
+                    self.agent_press = None;
+                    self.agent_drag = Some(AgentDrag { source, pointer: (x, y) });
+                    self.needs_redraw = true;
+                }
+            }
             if let Some((from, target, start)) = self.tab_press {
                 let moved = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
                 if self.tab_drag.is_none() && moved > 8.0 * self.scale {
                     self.tab_drag = Some(TabDrag { from, target, pointer: (x, y) });
                 }
             }
+        }
+        if let Some(drag) = self.agent_drag.as_mut() {
+            drag.pointer = (x, y);
+            self.needs_redraw = true;
+            return;
         }
         if let Some(drag) = self.tab_drag.as_mut() {
             drag.pointer = (x, y);
@@ -3855,6 +4223,27 @@ impl App {
             return;
         }
         let (x, y) = self.pointer;
+        if self.sidebar_visible() {
+            let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
+            if sb.contains(x, y) {
+                let sources = self.sidebar_sources();
+                let lay = ui::sidebar_layout(sb, self.scale, sources.len());
+                let step = if lines > 0.0 { -1 } else { 1 };
+                if lay.agents.contains(x, y) {
+                    let row_h = ui::SIDEBAR_AGENT_ROW_H * self.scale;
+                    let visible = ((lay.agents.h / row_h.max(1.0)).floor() as usize).max(1);
+                    let max = sources.len().saturating_sub(visible);
+                    self.agent_scroll = (self.agent_scroll as isize + step).clamp(0, max as isize) as usize;
+                } else if lay.sessions.contains(x, y) {
+                    let row_h = ui::SIDEBAR_ROW_H * self.scale;
+                    let visible = ((lay.sessions.h / row_h.max(1.0)).floor() as usize).max(1);
+                    let max = self.sidebar_rows().len().saturating_sub(visible);
+                    self.sidebar_scroll = (self.sidebar_scroll as isize + step).clamp(0, max as isize) as usize;
+                }
+                self.needs_redraw = true;
+                return;
+            }
+        }
         let Some(pane) = self.pane_at(x, y) else { return };
         let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
         if mouse_mode != hivefield_term::MouseMode::None {
@@ -4089,38 +4478,136 @@ impl App {
             renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.chrome_bg);
         }
 
-        // ---- sessions sidebar ----
-        if self.sidebar_open {
+        // ---- left sidebar: agent drag sources + sessions ----
+        if self.sidebar_visible() {
             let sb = ui::sidebar_box(self.height as f32, scale, self.extra_bottom());
+            let sources = self.sidebar_sources();
+            let lay = ui::sidebar_layout(sb, scale, sources.len());
             renderer.fill_rect(DrawRect::new(sb.x, sb.y, sb.w, sb.h), theme.chrome_bg);
             renderer.fill_rect(DrawRect::new(sb.x + sb.w - 1.0 * scale, sb.y, 1.0 * scale, sb.h), theme.border);
-            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 10.0 * scale, "Sessions", 14.0 * scale, 700, theme.chrome_fg);
-            let ws = format!("Workspace {}/{}", self.active_workspace + 1, WORKSPACE_SLOTS);
-            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 30.0 * scale, &ws, 12.0 * scale, 600, theme.accent);
-            let cwd = files::display_path(&self.launch_dir, dirs::home_dir().as_deref());
-            let cwd = truncate_ui(&mut renderer, &cwd, 11.5 * scale, 400, sb.w - 24.0 * scale);
-            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 47.0 * scale, &cwd, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
-            renderer.fill_rect(DrawRect::new(sb.x + 8.0 * scale, sb.y + (ui::SIDEBAR_HEADER - 8.0) * scale, sb.w - 16.0 * scale, 1.0 * scale), theme.border);
-            let list = ui::sidebar_list_box(sb, scale);
+
+            // Agent drag sources: default agent first, then configured agents.
+            renderer.draw_text(sb.x + 12.0 * scale, sb.y + 6.0 * scale, "New session", 14.0 * scale, 700, theme.chrome_fg);
+            let agent_row_h = ui::SIDEBAR_AGENT_ROW_H * scale;
+            let agent_visible = ((lay.agents.h / agent_row_h.max(1.0)).floor() as usize).max(1);
+            self.agent_scroll = self.agent_scroll.min(sources.len().saturating_sub(agent_visible));
+            let active_source = self
+                .agent_drag
+                .as_ref()
+                .map(|d| d.source)
+                .or_else(|| self.agent_press.as_ref().map(|(source, _)| *source));
+            for (i, row) in sources.iter().enumerate().skip(self.agent_scroll).take(agent_visible) {
+                let ry = lay.agents.y + (i - self.agent_scroll) as f32 * agent_row_h;
+                let is_active = active_source == Some(row.source);
+                if is_active {
+                    renderer.fill_rect(
+                        DrawRect::new(lay.agents.x + 2.0 * scale, ry, lay.agents.w - 4.0 * scale, agent_row_h - 2.0 * scale),
+                        theme.accent.with_alpha(0.28),
+                    );
+                } else if row.is_default {
+                    renderer.fill_rect(
+                        DrawRect::new(lay.agents.x + 2.0 * scale, ry, lay.agents.w - 4.0 * scale, agent_row_h - 2.0 * scale),
+                        theme.accent.with_alpha(0.12),
+                    );
+                }
+                let glyph = if row.is_default {
+                    "★"
+                } else if matches!(row.source, SidebarSource::Shell) {
+                    "›"
+                } else {
+                    "◆"
+                };
+                let glyph_fg = if row.is_default { theme.accent } else { theme.chrome_fg.scale_rgb(0.6) };
+                renderer.draw_text(lay.agents.x + 8.0 * scale, ry + 6.0 * scale, glyph, 12.0 * scale, 700, glyph_fg);
+                let reserve = if row.is_default { 54.0 * scale } else { 0.0 };
+                let label = truncate_ui(
+                    &mut renderer,
+                    &row.label,
+                    12.5 * scale,
+                    if row.is_default { 700 } else { 500 },
+                    (lay.agents.w - 30.0 * scale - reserve).max(0.0),
+                );
+                renderer.draw_text(
+                    lay.agents.x + 24.0 * scale,
+                    ry + 6.0 * scale,
+                    &label,
+                    12.5 * scale,
+                    if row.is_default { 700 } else { 500 },
+                    theme.chrome_fg,
+                );
+                if row.is_default {
+                    let badge = "default";
+                    let bw = renderer.text_width(badge, 10.0 * scale, 600);
+                    renderer.draw_text(
+                        lay.agents.x + lay.agents.w - bw - 8.0 * scale,
+                        ry + 8.0 * scale,
+                        badge,
+                        10.0 * scale,
+                        600,
+                        theme.accent,
+                    );
+                }
+            }
+
+            // Divider and sessions section header.
+            renderer.fill_rect(
+                DrawRect::new(sb.x + 8.0 * scale, lay.sessions_title_y - 5.0 * scale, (sb.w - 16.0 * scale).max(0.0), 1.0 * scale),
+                theme.border,
+            );
+            renderer.draw_text(lay.sessions.x + 8.0 * scale, lay.sessions_title_y, "Sessions", 13.0 * scale, 700, theme.chrome_fg);
+            let ws = format!("WS {}/{}", self.active_workspace + 1, WORKSPACE_SLOTS);
+            let wsw = renderer.text_width(&ws, 11.0 * scale, 600);
+            renderer.draw_text(
+                lay.sessions.x + lay.sessions.w - wsw - 6.0 * scale,
+                lay.sessions_title_y + 1.0 * scale,
+                &ws,
+                11.0 * scale,
+                600,
+                theme.accent,
+            );
+
             let rows = self.sidebar_rows();
             let row_h = ui::SIDEBAR_ROW_H * scale;
-            let visible = ((list.h / row_h).floor() as usize).max(1);
+            let visible = ((lay.sessions.h / row_h.max(1.0)).floor() as usize).max(1);
             self.sidebar_scroll = self.sidebar_scroll.min(rows.len().saturating_sub(visible));
             if rows.is_empty() {
-                renderer.draw_text(list.x + 8.0 * scale, list.y + 6.0 * scale, "(no sessions)", 12.0 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+                renderer.draw_text(
+                    lay.sessions.x + 8.0 * scale,
+                    lay.sessions.y + 6.0 * scale,
+                    "(no sessions)",
+                    12.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.6),
+                );
             }
             for (i, row) in rows.iter().enumerate().skip(self.sidebar_scroll).take(visible) {
-                let ry = list.y + (i - self.sidebar_scroll) as f32 * row_h;
+                let ry = lay.sessions.y + (i - self.sidebar_scroll) as f32 * row_h;
                 if row.active {
-                    renderer.fill_rect(DrawRect::new(list.x, ry, list.w, row_h - 2.0 * scale), theme.accent.with_alpha(0.22));
+                    renderer.fill_rect(
+                        DrawRect::new(lay.sessions.x, ry, lay.sessions.w, row_h - 2.0 * scale),
+                        theme.accent.with_alpha(0.22),
+                    );
                 }
                 let prefix = if row.active { "▸ " } else { "  " };
                 let title = format!("{prefix}{}", row.title);
                 let fg = if row.exited { theme.chrome_fg.scale_rgb(0.55) } else { theme.chrome_fg };
-                let title = truncate_ui(&mut renderer, &title, 12.5 * scale, if row.active { 700 } else { 500 }, list.w - 104.0 * scale);
-                renderer.draw_text(list.x + 8.0 * scale, ry + 6.0 * scale, &title, 12.5 * scale, if row.active { 700 } else { 500 }, fg);
+                let title = truncate_ui(
+                    &mut renderer,
+                    &title,
+                    12.5 * scale,
+                    if row.active { 700 } else { 500 },
+                    lay.sessions.w - 104.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.sessions.x + 8.0 * scale,
+                    ry + 6.0 * scale,
+                    &title,
+                    12.5 * scale,
+                    if row.active { 700 } else { 500 },
+                    fg,
+                );
                 if row.activity {
-                    renderer.draw_text(list.x + list.w - 20.0 * scale, ry + 6.0 * scale, "●", 10.0 * scale, 700, theme.accent);
+                    renderer.draw_text(lay.sessions.x + lay.sessions.w - 20.0 * scale, ry + 6.0 * scale, "●", 10.0 * scale, 700, theme.accent);
                 }
                 let state_color = match row.state {
                     AgentState::Working => theme.accent,
@@ -4130,21 +4617,76 @@ impl App {
                 };
                 let state_text = row.state.label();
                 let state_w = renderer.text_width(state_text, 10.5 * scale, 600);
-                let right_edge = list.x + list.w - 22.0 * scale - if row.activity { 8.0 * scale } else { 0.0 };
+                let right_edge = lay.sessions.x + lay.sessions.w - 22.0 * scale - if row.activity { 8.0 * scale } else { 0.0 };
                 renderer.draw_text(right_edge - state_w, ry + 8.0 * scale, state_text, 10.5 * scale, 600, state_color);
                 let detail_w = renderer.text_width(&row.detail, 10.5 * scale, 400);
-                renderer.draw_text(right_edge - state_w - detail_w - 6.0 * scale, ry + 8.0 * scale, &row.detail, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                renderer.draw_text(
+                    right_edge - state_w - detail_w - 6.0 * scale,
+                    ry + 8.0 * scale,
+                    &row.detail,
+                    10.5 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.5),
+                );
             }
+
             let hints = [
-                "Ctrl+Shift+P  commands",
+                "Drag an agent into the workspace",
+                "Ctrl+Shift+L  pin sidebar",
                 "Ctrl+Shift+T  new tab",
-                "Ctrl+Shift+D  split right",
+                "Ctrl+Shift+P  commands",
                 "Ctrl+Shift+F  find",
-                "Ctrl+Shift+L  hide sidebar",
             ];
             for (i, hint) in hints.iter().enumerate() {
-                renderer.draw_text(sb.x + 12.0 * scale, sb.y + sb.h - 94.0 * scale + i as f32 * 16.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                renderer.draw_text(
+                    sb.x + 12.0 * scale,
+                    lay.footer_y + i as f32 * 16.0 * scale,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
+        }
+
+        // ---- agent drag preview overlay ----
+        if let Some(drag) = self.agent_drag.as_ref() {
+            let (px, py) = drag.pointer;
+            if let Some(target) = self.agent_drop_target(px, py) {
+                let r = target.preview;
+                renderer.fill_rect(DrawRect::new(r.x, r.y, r.w, r.h), theme.accent.with_alpha(0.18));
+                renderer.stroke_rect(DrawRect::new(r.x, r.y, r.w, r.h), theme.accent, 2.0 * scale);
+                let direction = match (target.axis, target.before) {
+                    (Axis::Horizontal, true) => "Split left",
+                    (Axis::Horizontal, false) => "Split right",
+                    (Axis::Vertical, true) => "Split up",
+                    (Axis::Vertical, false) => "Split down",
+                };
+                let label = format!("{direction} · {:.0} × {:.0} px", r.w, r.h);
+                let label = truncate_ui(&mut renderer, &label, 12.0 * scale, 700, (r.w - 28.0 * scale).max(0.0));
+                let lw = renderer.text_width(&label, 12.0 * scale, 700);
+                let bx = r.x + 8.0 * scale;
+                let by = r.y + 8.0 * scale;
+                renderer.fill_rect(
+                    DrawRect::new(bx - 6.0 * scale, by - 4.0 * scale, lw + 12.0 * scale, 24.0 * scale),
+                    theme.chrome_bg.with_alpha(0.94),
+                );
+                renderer.stroke_rect(
+                    DrawRect::new(bx - 6.0 * scale, by - 4.0 * scale, lw + 12.0 * scale, 24.0 * scale),
+                    theme.accent,
+                    1.0 * scale,
+                );
+                renderer.draw_text(bx, by + 1.0 * scale, &label, 12.0 * scale, 700, theme.accent);
+            }
+            let label = format!("+ {}", self.source_label(drag.source));
+            let tw = renderer.text_width(&label, 12.5 * scale, 600);
+            let bw = tw + 20.0 * scale;
+            let bh = 26.0 * scale;
+            let gx = ((px + 14.0 * scale).min(self.width as f32 - bw - 4.0 * scale)).max(4.0 * scale);
+            let gy = ((py + 14.0 * scale).min(self.height as f32 - bh - 4.0 * scale)).max(4.0 * scale);
+            renderer.fill_rect(DrawRect::new(gx, gy, bw, bh), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(gx, gy, bw, bh), theme.accent, 1.0 * scale);
+            renderer.draw_text(gx + 10.0 * scale, gy + 5.0 * scale, &label, 12.5 * scale, 600, theme.chrome_fg);
         }
 
         // ---- file explorer ----
@@ -4434,85 +4976,212 @@ impl App {
 
         // ---- settings overlay ----
         if self.settings_open {
-            let themes = Theme::all();
-            let lay = ui::settings_layout(self.width as f32, self.height as f32, themes.len(), scale);
             renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
-            renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
-            renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
-            renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
-            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 38.0 * scale, "Theme", UI_PX * scale, 700, theme.chrome_fg.scale_rgb(0.7));
-            for (i, row) in lay.theme_rows.iter().enumerate() {
-                let current = i == self.theme_index;
-                if current {
-                    renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.22));
+            match self.settings_page {
+                SettingsPage::General => {
+                    let themes = Theme::all();
+                    let lay = ui::settings_layout(self.width as f32, self.height as f32, themes.len(), scale);
+                    renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
+                    renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
+                    for (rect, label, active) in [
+                        (&lay.tab_general, "General", true),
+                        (&lay.tab_agents, "Agents", false),
+                    ] {
+                        if active {
+                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.24));
+                            renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent, 1.0 * scale);
+                        } else {
+                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                        }
+                        let tw = renderer.text_width(label, 12.0 * scale, 600);
+                        renderer.draw_text(
+                            rect.x + (rect.w - tw) / 2.0,
+                            rect.y + 4.0 * scale,
+                            label,
+                            12.0 * scale,
+                            600,
+                            if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) },
+                        );
+                    }
+                    renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 38.0 * scale, "Theme", UI_PX * scale, 700, theme.chrome_fg.scale_rgb(0.7));
+                    for (i, row) in lay.theme_rows.iter().enumerate() {
+                        let current = i == self.theme_index;
+                        if current {
+                            renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.22));
+                        }
+                        let label = format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
+                        renderer.draw_text(
+                            row.x + 8.0 * scale,
+                            row.y + 4.0 * scale,
+                            &label,
+                            UI_PX * scale,
+                            if current { 700 } else { 500 },
+                            theme.chrome_fg,
+                        );
+                    }
+                    let font_y = lay.font_minus.y;
+                    let font_label = format!("Font size: {:.0} px", self.font_size);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
+                    for (rect, glyph) in [
+                        (&lay.font_minus, "−"),
+                        (&lay.font_plus, "+"),
+                        (&lay.font_family_minus, "‹"),
+                        (&lay.font_family_plus, "›"),
+                        (&lay.line_minus, "−"),
+                        (&lay.line_plus, "+"),
+                        (&lay.bold_prev, "‹"),
+                        (&lay.bold_next, "›"),
+                        (&lay.opacity_minus, "−"),
+                        (&lay.opacity_plus, "+"),
+                        (&lay.default_agent_prev, "‹"),
+                        (&lay.default_agent_next, "›"),
+                    ] {
+                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                        let gw = renderer.text_width(glyph, 15.0 * scale, 700);
+                        renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
+                    }
+                    let family_y = lay.font_family_minus.y;
+                    let family_label = format!("Font: {}", self.font_family_label());
+                    let family_label = truncate_ui(&mut renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
+                    let line_y = lay.line_minus.y;
+                    let line_label = format!("Line height: {:.2}", self.line_height);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, line_y + 3.0 * scale, &line_label, UI_PX * scale, 500, theme.chrome_fg);
+                    let bold_y = lay.bold_prev.y;
+                    let bold_label = format!("Bold weight: {}", self.bold_weight);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, bold_y + 3.0 * scale, &bold_label, UI_PX * scale, 500, theme.chrome_fg);
+                    for (rect, label, checked) in [
+                        (&lay.copy_on_select, "Copy on select", self.copy_on_select),
+                        (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
+                        (&lay.ligatures, "Font ligatures", self.ligatures),
+                        (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
+                    ] {
+                        renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
+                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                        if checked {
+                            renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                        }
+                    }
+                    let default_agent_y = lay.default_agent_prev.y;
+                    let default_agent_label = format!("New tab opens: {}", self.default_agent_label());
+                    let default_agent_label = truncate_ui(&mut renderer, &default_agent_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
+                    renderer.draw_text(
+                        lay.panel.x + 16.0 * scale,
+                        default_agent_y + 3.0 * scale,
+                        &default_agent_label,
+                        UI_PX * scale,
+                        500,
+                        theme.chrome_fg,
+                    );
+                    let opacity_y = lay.opacity_minus.y;
+                    let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
+                    let hint = if self.options.transparent {
+                        format!(
+                            "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  transparent window  ·  Esc close",
+                            self.zoom * 100.0
+                        )
+                    } else {
+                        format!(
+                            "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  --transparent for desktop alpha  ·  Esc close",
+                            self.zoom * 100.0
+                        )
+                    };
+                    let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
+                    renderer.draw_text(
+                        lay.panel.x + 16.0 * scale,
+                        lay.default_agent_prev.y + 34.0 * scale,
+                        &hint,
+                        11.5 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.6),
+                    );
                 }
-                let label = format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
-                renderer.draw_text(row.x + 8.0 * scale, row.y + 4.0 * scale, &label, UI_PX * scale, if current { 700 } else { 500 }, theme.chrome_fg);
-            }
-            let font_y = lay.font_minus.y;
-            let font_label = format!("Font size: {:.0} px", self.font_size);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
-            for (rect, glyph) in [
-                (&lay.font_minus, "−"),
-                (&lay.font_plus, "+"),
-                (&lay.font_family_minus, "‹"),
-                (&lay.font_family_plus, "›"),
-                (&lay.line_minus, "−"),
-                (&lay.line_plus, "+"),
-                (&lay.bold_prev, "‹"),
-                (&lay.bold_next, "›"),
-                (&lay.opacity_minus, "−"),
-                (&lay.opacity_plus, "+"),
-                (&lay.default_agent_prev, "‹"),
-                (&lay.default_agent_next, "›"),
-            ] {
-                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                let gw = renderer.text_width(glyph, 15.0 * scale, 700);
-                renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
-            }
-            let family_y = lay.font_family_minus.y;
-            let family_label = format!("Font: {}", self.font_family_label());
-            let family_label = truncate_ui(&mut renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
-            let line_y = lay.line_minus.y;
-            let line_label = format!("Line height: {:.2}", self.line_height);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, line_y + 3.0 * scale, &line_label, UI_PX * scale, 500, theme.chrome_fg);
-            let bold_y = lay.bold_prev.y;
-            let bold_label = format!("Bold weight: {}", self.bold_weight);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, bold_y + 3.0 * scale, &bold_label, UI_PX * scale, 500, theme.chrome_fg);
-            for (rect, label, checked) in [
-                (&lay.copy_on_select, "Copy on select", self.copy_on_select),
-                (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
-                (&lay.ligatures, "Font ligatures", self.ligatures),
-                (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
-            ] {
-                renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
-                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                if checked {
-                    renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                SettingsPage::Agents => {
+                    let lay = ui::agents_settings_layout(self.width as f32, self.height as f32, self.agents.len(), scale);
+                    renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
+                    renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
+                    for (rect, label, active) in [
+                        (&lay.tab_general, "General", false),
+                        (&lay.tab_agents, "Agents", true),
+                    ] {
+                        if active {
+                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.24));
+                            renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent, 1.0 * scale);
+                        } else {
+                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                        }
+                        let tw = renderer.text_width(label, 12.0 * scale, 600);
+                        renderer.draw_text(
+                            rect.x + (rect.w - tw) / 2.0,
+                            rect.y + 4.0 * scale,
+                            label,
+                            12.0 * scale,
+                            600,
+                            if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) },
+                        );
+                    }
+                    renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
+                    let default_y = lay.default_agent_prev.y;
+                    let default_label = format!("Default agent: {}", self.default_agent_label());
+                    let default_label = truncate_ui(&mut renderer, &default_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, default_y + 3.0 * scale, &default_label, UI_PX * scale, 500, theme.chrome_fg);
+                    for (rect, glyph) in [(&lay.default_agent_prev, "‹"), (&lay.default_agent_next, "›")] {
+                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+                        let gw = renderer.text_width(glyph, 15.0 * scale, 700);
+                        renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
+                    }
+                    renderer.draw_text(
+                        lay.panel.x + 16.0 * scale,
+                        lay.panel.y + 72.0 * scale,
+                        "Show in sidebar — click an agent to toggle it",
+                        11.5 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                    let default_id = self.default_agent.as_deref();
+                    for (i, agent) in self.agents.iter().enumerate() {
+                        let Some(row) = lay.agent_rows.get(i) else { break };
+                        let is_default = default_id == Some(agent.id.as_str());
+                        let visible = self.agent_is_visible(&agent.id) || is_default;
+                        renderer.stroke_rect(DrawRect::new(row.x, row.y, 16.0 * scale, 16.0 * scale), theme.border, 1.0 * scale);
+                        if visible {
+                            renderer.draw_text(row.x + 2.0 * scale, row.y - 1.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                        }
+                        let prefix = if is_default { "★ " } else { "" };
+                        let label = format!("{prefix}{}", agent.label);
+                        let label = truncate_ui(
+                            &mut renderer,
+                            &label,
+                            12.5 * scale,
+                            if is_default { 700 } else { 500 },
+                            (row.w - 24.0 * scale).max(0.0),
+                        );
+                        let fg = if visible { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.45) };
+                        renderer.draw_text(
+                            row.x + 22.0 * scale,
+                            row.y - 1.0 * scale,
+                            &label,
+                            12.5 * scale,
+                            if is_default { 700 } else { 500 },
+                            fg,
+                        );
+                    }
+                    let hint = "Custom agents: native-agents.json · Default agent stays visible · Esc close";
+                    let hint = truncate_ui(&mut renderer, hint, 11.0 * scale, 400, lay.panel.w - 32.0 * scale);
+                    renderer.draw_text(
+                        lay.panel.x + 16.0 * scale,
+                        lay.panel.y + lay.panel.h - 22.0 * scale,
+                        &hint,
+                        11.0 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.55),
+                    );
                 }
             }
-            let default_agent_y = lay.default_agent_prev.y;
-            let default_agent_label = format!("New tab opens: {}", self.default_agent_label());
-            let default_agent_label = truncate_ui(&mut renderer, &default_agent_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, default_agent_y + 3.0 * scale, &default_agent_label, UI_PX * scale, 500, theme.chrome_fg);
-            let opacity_y = lay.opacity_minus.y;
-            let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
-            let hint = if self.options.transparent {
-                format!(
-                    "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  transparent window  ·  Esc close",
-                    self.zoom * 100.0
-                )
-            } else {
-                format!(
-                    "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  --transparent for desktop alpha  ·  Esc close",
-                    self.zoom * 100.0
-                )
-            };
-            let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.default_agent_prev.y + 34.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
         }
 
         // ---- todo.txt panel ----
@@ -5420,6 +6089,12 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Ime(Ime::Commit(text)) => self.on_ime_commit(&text),
             WindowEvent::DroppedFile(path) => self.on_dropped_file(&path),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x as f32, position.y as f32),
+            WindowEvent::CursorLeft { .. } => {
+                if self.sidebar_hover_open && !self.sidebar_open {
+                    self.sidebar_hover_open = false;
+                    self.needs_redraw = true;
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => self.on_mouse_input(state, button, event_loop),
             WindowEvent::MouseWheel { delta, .. } => self.on_mouse_wheel(delta),
             WindowEvent::Focused(focused) => {
@@ -5552,6 +6227,31 @@ mod tests {
             .enumerate()
             .map(|(_i, e)| MenuItem { action: MenuAction::Copy, label: "x", shortcut: "", enabled: *e })
             .collect()
+    }
+
+    #[test]
+    fn sidebar_sources_put_default_first_then_visible_agents_and_shell() {
+        let agents = agents::builtin_agents();
+        let all = build_sidebar_sources(&agents, Some("claude"), None);
+        assert_eq!(all[0].label, "Claude Code");
+        assert!(all[0].is_default);
+        assert!(matches!(all[0].source, SidebarSource::Agent(_)));
+        assert_eq!(all.len(), agents.len() + 1, "every agent plus shell");
+        assert!(matches!(all.last().unwrap().source, SidebarSource::Shell));
+        assert!(!all[1].is_default);
+        assert!(all.iter().skip(1).all(|r| r.label != "Claude Code"));
+        let visible = vec!["codex".to_string(), "aider".to_string()];
+        let some = build_sidebar_sources(&agents, Some("claude"), Some(&visible));
+        let labels: Vec<&str> = some.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Claude Code", "Codex", "Aider", "Shell"]);
+        let none = build_sidebar_sources(&agents, None, Some(&visible));
+        let labels: Vec<&str> = none.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["Codex", "Aider", "Shell"]);
+        let empty = build_sidebar_sources(&agents, None, Some(&[]));
+        assert_eq!(empty.len(), 1);
+        assert!(matches!(empty[0].source, SidebarSource::Shell));
+        let missing = build_sidebar_sources(&agents, Some("nope"), Some(&[]));
+        assert_eq!(missing.len(), 1);
     }
 
     #[test]

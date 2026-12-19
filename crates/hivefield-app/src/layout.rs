@@ -84,6 +84,25 @@ impl Layout {
         }
     }
 
+    /// Split the leaf `target` along `axis`, placing `new` before or after
+    /// it. Used when dropping an agent on a pane edge (left/above = before).
+    pub fn split_side(&mut self, target: PaneId, new: PaneId, axis: Axis, before: bool) -> bool {
+        match self {
+            Layout::Leaf(p) if *p == target => {
+                let old = Layout::Leaf(*p);
+                let (first, second) = if before {
+                    (Box::new(Layout::Leaf(new)), Box::new(old))
+                } else {
+                    (Box::new(old), Box::new(Layout::Leaf(new)))
+                };
+                *self = Layout::Split { axis, ratio: 0.5, first, second };
+                true
+            }
+            Layout::Leaf(_) => false,
+            Layout::Split { first, second, .. } => first.split_side(target, new, axis, before) || second.split_side(target, new, axis, before),
+        }
+    }
+
     /// Merge `other` into this tree by splitting the leaf `target` along
     /// `axis`, with `other` placed after the target. Used when dragging a tab
     /// into a pane to turn it into a split.
@@ -590,6 +609,24 @@ mod tests {
         assert!(tab2.split_active(3, Axis::Horizontal));
         let rects = tab2.layout.rects(AREA);
         assert_eq!(rects[0].1.h, rects[1].1.h);
+    }
+
+    #[test]
+    fn split_side_places_new_pane_before_or_after_the_target() {
+        let mut l = Layout::leaf(1);
+        assert!(l.split_side(1, 2, Axis::Horizontal, true));
+        let rects = l.rects(Rect::new(0.0, 0.0, 100.0, 40.0));
+        assert_eq!(rects[0].0, 2, "new pane sits before the target");
+        assert_eq!(rects[1].0, 1);
+        assert!(rects[0].1.x < rects[1].1.x);
+
+        let mut l = Layout::leaf(1);
+        assert!(l.split_side(1, 2, Axis::Vertical, false));
+        let rects = l.rects(Rect::new(0.0, 0.0, 100.0, 40.0));
+        assert_eq!(rects[0].0, 1);
+        assert_eq!(rects[1].0, 2);
+        assert!(rects[1].1.y > rects[0].1.y);
+        assert!(!l.split_side(99, 3, Axis::Horizontal, false));
     }
 
     #[test]
