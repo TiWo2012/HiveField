@@ -33,6 +33,7 @@ use crate::notify::{self, NotificationConfig};
 use crate::nplugins::{self, PluginCommand};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::snippets::{self, Snippet};
+use crate::splash::{self, SplashHit, SplashLayout};
 use crate::tmux;
 use crate::todo;
 use crate::updater;
@@ -339,6 +340,11 @@ pub struct App {
     ligatures: bool,
     ntfy_prompt: Option<(bool, String)>, // (editing server?, text)
     splash: bool,
+    splash_recents: Vec<workspace_store::RecentProject>,
+    splash_has_saved: bool,
+    splash_scroll: f32,
+    splash_drag_over: bool,
+    splash_layout: Option<SplashLayout>,
     form: Option<FormUi>,
     left_down: bool,
     tab_press: Option<(usize, usize, (f32, f32))>,
@@ -536,6 +542,11 @@ impl App {
             ligatures,
             ntfy_prompt: None,
             splash: true,
+            splash_recents: Vec::new(),
+            splash_has_saved: false,
+            splash_scroll: 0.0,
+            splash_drag_over: false,
+            splash_layout: None,
             form: None,
             left_down: false,
             tab_press: None,
@@ -1110,6 +1121,8 @@ impl App {
             active_tab: active.active_tab,
             workspaces,
             active_workspace: self.active_workspace,
+            cwd: Some(self.launch_dir.to_string_lossy().into_owned()),
+            last_opened: workspace_store::now_ms(),
         }
     }
 
@@ -1218,6 +1231,166 @@ impl App {
         if let Err(e) = workspace_store::save_workspace(&path, &snapshot) {
             log::warn!("could not save workspace: {e}");
         }
+    }
+
+    // ---- splash / welcome screen ----
+
+    fn refresh_splash(&mut self) {
+        self.splash_recents = self.config_dir.as_deref().map(workspace_store::list_recent).unwrap_or_default();
+        self.splash_has_saved = self
+            .workspace_file()
+            .and_then(|p| workspace_store::load_workspace(&p))
+            .is_some();
+    }
+
+    fn splash_recent_projects(&self) -> Vec<workspace_store::RecentProject> {
+        self.splash_recents
+            .iter()
+            .filter(|p| std::path::Path::new(&p.cwd) != self.launch_dir.as_path())
+            .cloned()
+            .collect()
+    }
+
+    /// Quick-start session buttons for the current directory: visible agents
+    /// in registry order plus the raw shell, capped at four like the old app.
+    fn splash_quick_sources(&self) -> Vec<(SidebarSource, String)> {
+        let mut out: Vec<(SidebarSource, String)> = self
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| self.agent_is_visible(&a.id))
+            .map(|(i, a)| (SidebarSource::Agent(i), a.label.clone()))
+            .collect();
+        out.push((SidebarSource::Shell, "Shell".to_string()));
+        out.truncate(4);
+        out
+    }
+
+    /// Dismiss the splash and restore the saved workspace (if any); with no
+    /// saved layout, start the configured default session in the launch dir.
+    fn splash_continue(&mut self) {
+        self.splash = false;
+        self.splash_drag_over = false;
+        let restored = !self.options.no_restore && self.restore_workspace();
+        if restored {
+            self.save_workspace();
+            self.focus_changed();
+        } else {
+            self.new_tab();
+        }
+        self.needs_redraw = true;
+    }
+
+    fn splash_skip(&mut self) {
+        self.splash = false;
+        self.splash_drag_over = false;
+        if self.tabs.is_empty() {
+            self.new_tab();
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Dismiss the splash and start the chosen quick session in this project.
+    fn splash_launch_source(&mut self, source: SidebarSource) {
+        self.splash = false;
+        self.splash_drag_over = false;
+        let cwd = self.launch_dir.clone();
+        let (cols, rows) = self.default_grid();
+        let spawned = match source {
+            SidebarSource::Agent(index) => match self.agents.get(index).cloned() {
+                Some(agent) => self.spawn_agent_pane(&agent, cols, rows, &cwd),
+                None => Err("agent is no longer available".to_string()),
+            },
+            SidebarSource::Shell => self.spawn_pane(cols, rows, Some(cwd)),
+        };
+        match spawned {
+            Ok(id) => {
+                self.tabs.push(Tab::new(id));
+                self.active_tab = self.tabs.len() - 1;
+                self.focus_changed();
+                self.save_workspace();
+            }
+            Err(e) => {
+                log::warn!("could not start session from splash: {e}");
+                self.toast = Some((format!("Could not start session: {e}"), Instant::now()));
+                self.splash = true;
+                self.refresh_splash();
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Open a recent project from the splash, switching the window's project.
+    fn splash_open_project(&mut self, cwd: String) {
+        let dir = PathBuf::from(cwd);
+        if !dir.is_dir() {
+            self.refresh_splash();
+            self.needs_redraw = true;
+            return;
+        }
+        self.splash = false;
+        self.splash_drag_over = false;
+        self.open_directory(dir);
+    }
+
+    /// Forget a recent project by deleting its saved workspace.
+    fn splash_forget_project(&mut self, cwd: &str) {
+        if let Some(dir) = self.config_dir.as_deref() {
+            if let Err(e) = workspace_store::remove_workspace(dir, std::path::Path::new(cwd)) {
+                log::warn!("could not forget project {cwd}: {e}");
+                self.toast = Some((format!("Could not forget project: {e}"), Instant::now()));
+            }
+        }
+        self.refresh_splash();
+        self.needs_redraw = true;
+    }
+
+    /// A file/folder dropped onto the welcome screen dismisses it and
+    /// continues: restore the saved layout and land the path in the shell, or
+    /// (with nothing saved here) make a dropped folder the new project dir.
+    fn splash_drop(&mut self, path: &std::path::Path) {
+        self.splash = false;
+        self.splash_drag_over = false;
+        let restored = !self.options.no_restore && self.restore_workspace();
+        if restored {
+            self.save_workspace();
+            self.on_dropped_file(path);
+        } else if path.is_dir() {
+            self.open_directory(path.to_path_buf());
+        } else {
+            self.new_tab();
+            self.on_dropped_file(path);
+        }
+        self.focus_changed();
+        self.needs_redraw = true;
+    }
+
+    fn splash_click(&mut self, x: f32, y: f32) {
+        let Some(hit) = self.splash_layout.as_ref().and_then(|l| l.hit(x, y)) else { return };
+        match hit {
+            SplashHit::Resume => self.splash_continue(),
+            SplashHit::Quick(i) => {
+                if let Some((source, _)) = self.splash_quick_sources().get(i).cloned() {
+                    self.splash_launch_source(source);
+                }
+            }
+            SplashHit::Recent(i) => {
+                let recents = self.splash_recent_projects();
+                if let Some(project) = recents.get(i) {
+                    if project.exists {
+                        self.splash_open_project(project.cwd.clone());
+                    }
+                }
+            }
+            SplashHit::Forget(i) => {
+                let recents = self.splash_recent_projects();
+                if let Some(project) = recents.get(i) {
+                    self.splash_forget_project(&project.cwd);
+                }
+            }
+            SplashHit::Skip => self.splash_skip(),
+        }
+        self.needs_redraw = true;
     }
 
     // ---- git summary ----
@@ -1813,6 +1986,10 @@ impl App {
     }
 
     fn on_dropped_file(&mut self, path: &std::path::Path) {
+        if self.splash {
+            self.splash_drop(path);
+            return;
+        }
         let text = files::shell_quote(&path.to_string_lossy());
         let Some(id) = self.active_pane_id() else { return };
         if let Some(pane) = self.panes.get_mut(&id) {
@@ -3501,13 +3678,26 @@ impl App {
         let mods = self.modifiers;
         let key = event.logical_key.clone();
         if self.splash {
-            self.splash = false;
-            self.needs_redraw = true;
-            // Let global shortcuts through on the first press instead of
-            // requiring a throwaway key just to dismiss the welcome screen.
+            let plain = !mods.control_key() && !mods.alt_key() && !mods.super_key();
+            match &key {
+                WKey::Named(NamedKey::Enter) | WKey::Named(NamedKey::Space) if plain => {
+                    self.splash_continue();
+                    return;
+                }
+                WKey::Named(NamedKey::Escape) if plain => {
+                    self.splash_skip();
+                    return;
+                }
+                _ => {}
+            }
+            // Let global shortcuts through instead of requiring a throwaway
+            // key just to dismiss the welcome screen.
             if keys::shortcut(&key, mods).is_none() {
                 return;
             }
+            self.splash = false;
+            self.splash_drag_over = false;
+            self.needs_redraw = true;
         }
         if self.dirpicker.is_some() && self.dir_picker_key(&key, mods) {
             return;
@@ -3684,7 +3874,10 @@ impl App {
                     self.agent_press = None;
                 }
                 if self.splash {
-                    self.splash = false;
+                    if left {
+                        self.left_down = false;
+                        self.splash_click(x, y);
+                    }
                     self.needs_redraw = true;
                     return;
                 }
@@ -4139,6 +4332,11 @@ impl App {
 
     fn on_cursor_moved(&mut self, x: f32, y: f32) {
         self.pointer = (x, y);
+        if self.splash {
+            // Hover states on the welcome screen follow the pointer.
+            self.needs_redraw = true;
+            return;
+        }
         if self.update_sidebar_hover() {
             self.needs_redraw = true;
         }
@@ -4216,7 +4414,16 @@ impl App {
 
     fn on_mouse_wheel(&mut self, delta: MouseScrollDelta) {
         if self.splash {
-            self.splash = false;
+            let lines = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 24.0,
+            };
+            if lines == 0.0 {
+                return;
+            }
+            let max = self.splash_layout.as_ref().map(|l| l.max_scroll).unwrap_or(0.0);
+            let step = if lines > 0.0 { -1.0 } else { 1.0 } * 64.0 * self.scale;
+            self.splash_scroll = (self.splash_scroll + step).clamp(0.0, max);
             self.needs_redraw = true;
             return;
         }
@@ -4403,6 +4610,251 @@ impl App {
         // backpressured until it can actually be drawn.
         if self.width > 0 && self.height > 0 {
             self.ack_pty_output();
+        }
+    }
+
+    fn render_splash(&mut self, renderer: &mut Renderer<VkBackend>, theme: &Theme, draw_theme: &Theme, scale: f32) {
+        let w = self.width as f32;
+        let h = self.height as f32;
+        renderer.fill_rect(DrawRect::new(0.0, 0.0, w, h), draw_theme.bg);
+
+        let subtext = theme.chrome_fg.scale_rgb(0.66);
+        let card_bg = theme.chrome_bg;
+        let red = theme.palette[1];
+
+        let quick_sources = self.splash_quick_sources();
+        let quick_labels: Vec<String> = quick_sources
+            .iter()
+            .map(|(source, label)| match source {
+                SidebarSource::Agent(_) => format!("◆ {label}"),
+                SidebarSource::Shell => format!("› {label}"),
+            })
+            .collect();
+        let quick_widths: Vec<f32> = quick_labels.iter().map(|s| renderer.text_width(s, 13.0 * scale, 600)).collect();
+        let recents = self.splash_recent_projects();
+        let skip_label = "Skip — open a fresh session here";
+        let skip_w = renderer.text_width(skip_label, 12.0 * scale, 500);
+        let mut layout = SplashLayout::compute(w, h, scale, &quick_widths, recents.len(), skip_w, self.splash_scroll);
+        if layout.max_scroll <= 0.0 {
+            self.splash_scroll = 0.0;
+        } else if self.splash_scroll > layout.max_scroll {
+            self.splash_scroll = layout.max_scroll;
+            layout = SplashLayout::compute(w, h, scale, &quick_widths, recents.len(), skip_w, self.splash_scroll);
+        }
+        self.splash_layout = Some(layout.clone());
+        let hover = layout.hit(self.pointer.0, self.pointer.1);
+        let heading_color = theme.chrome_fg.scale_rgb(0.55);
+
+        if self.splash_drag_over {
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, w, h), theme.accent.with_alpha(0.08));
+            renderer.stroke_rect(
+                DrawRect::new(layout.inner.x, 16.0 * scale, layout.inner.w, (h - 32.0 * scale).max(0.0)),
+                theme.accent,
+                1.5 * scale,
+            );
+        }
+
+        // Brand row: logo tile + title/tagline.
+        let logo_bg = theme.accent.with_alpha(0.18).over(card_bg);
+        renderer.fill_rect(DrawRect::new(layout.logo.x, layout.logo.y, layout.logo.w, layout.logo.h), logo_bg);
+        renderer.stroke_rect(
+            DrawRect::new(layout.logo.x, layout.logo.y, layout.logo.w, layout.logo.h),
+            theme.accent.with_alpha(0.55).over(card_bg),
+            1.0 * scale,
+        );
+        let glyph = "✦";
+        let gw = renderer.text_width(glyph, 24.0 * scale, 700);
+        renderer.draw_text(
+            layout.logo.x + (layout.logo.w - gw) / 2.0,
+            layout.logo.y + (layout.logo.h - 24.0 * scale * 1.25) / 2.0,
+            glyph,
+            24.0 * scale,
+            700,
+            theme.accent,
+        );
+        let bx = layout.logo.x + layout.logo.w + 16.0 * scale;
+        renderer.draw_text(bx, layout.logo.y + 1.0 * scale, "hiveField", 20.0 * scale, 700, theme.chrome_fg);
+        renderer.draw_text(bx, layout.logo.y + 28.0 * scale, "Pick a project to get started.", 13.0 * scale, 500, subtext);
+
+        // Continue section.
+        renderer.draw_text(layout.inner.x, layout.resume.y - 23.0 * scale, "CONTINUE", 11.0 * scale, 700, heading_color);
+        let resume_hover = hover == Some(SplashHit::Resume);
+        let resume_bg = theme.accent.with_alpha(if resume_hover { 0.26 } else { 0.14 }).over(card_bg);
+        renderer.fill_rect(
+            DrawRect::new(layout.resume.x, layout.resume.y, layout.resume.w, layout.resume.h),
+            resume_bg,
+        );
+        renderer.stroke_rect(
+            DrawRect::new(layout.resume.x, layout.resume.y, layout.resume.w, layout.resume.h),
+            theme.accent,
+            1.0 * scale,
+        );
+        let resume_label = if self.splash_has_saved { "Continue latest session" } else { "Start a session here" };
+        renderer.draw_text(
+            layout.resume.x + 16.0 * scale,
+            layout.resume.y + (layout.resume.h - 14.0 * scale * 1.3) / 2.0,
+            resume_label,
+            14.0 * scale,
+            700,
+            theme.chrome_fg,
+        );
+        let arrow = "→";
+        let aw = renderer.text_width(arrow, 16.0 * scale, 700);
+        renderer.draw_text(
+            layout.resume.x + layout.resume.w - aw - 16.0 * scale,
+            layout.resume.y + (layout.resume.h - 16.0 * scale * 1.25) / 2.0,
+            arrow,
+            16.0 * scale,
+            700,
+            theme.accent,
+        );
+        let cwd_display = files::display_path(&self.launch_dir, dirs::home_dir().as_deref());
+        let resume_hint = if self.splash_has_saved {
+            format!("Resumes the last layout for {cwd_display}.")
+        } else {
+            format!("No saved session for {cwd_display} yet — starts fresh.")
+        };
+        let resume_hint = truncate_ui(renderer, &resume_hint, 11.0 * scale, 500, layout.inner.w);
+        renderer.draw_text(layout.inner.x, layout.resume.y + layout.resume.h + 6.0 * scale, &resume_hint, 11.0 * scale, 500, subtext);
+
+        // Current directory card + quick-start session buttons.
+        renderer.draw_text(layout.inner.x, layout.cwd_card.y - 23.0 * scale, "CURRENT DIRECTORY", 11.0 * scale, 700, heading_color);
+        let card = layout.cwd_card;
+        renderer.fill_rect(DrawRect::new(card.x, card.y, card.w, card.h), card_bg);
+        renderer.stroke_rect(DrawRect::new(card.x, card.y, card.w, card.h), theme.border, 1.0 * scale);
+        let cwd_text = self.launch_dir.to_string_lossy();
+        let cwd_name = splash::short_label(&cwd_text);
+        renderer.draw_text(card.x + 14.0 * scale, card.y + 14.0 * scale, &cwd_name, 15.0 * scale, 700, theme.chrome_fg);
+        let cwd_path = truncate_ui(renderer, &cwd_display, 12.0 * scale, 500, (card.w - 28.0 * scale).max(0.0));
+        renderer.draw_text(card.x + 14.0 * scale, card.y + 41.0 * scale, &cwd_path, 12.0 * scale, 500, subtext);
+        for (i, label) in quick_labels.iter().enumerate() {
+            let Some(b) = layout.quick.get(i) else { break };
+            let hovered = hover == Some(SplashHit::Quick(i));
+            let primary = i == 0;
+            let (fill, border, fg, weight) = if primary {
+                (theme.accent, theme.accent, theme.bg, 700)
+            } else if hovered {
+                (theme.accent.with_alpha(0.22).over(card_bg), theme.accent, theme.chrome_fg, 600)
+            } else {
+                (theme.border, theme.border, theme.chrome_fg, 500)
+            };
+            renderer.fill_rect(DrawRect::new(b.x, b.y, b.w, b.h), fill);
+            renderer.stroke_rect(DrawRect::new(b.x, b.y, b.w, b.h), border, 1.0 * scale);
+            let shown = truncate_ui(renderer, label, 13.0 * scale, weight, (b.w - 16.0 * scale).max(0.0));
+            let lw = renderer.text_width(&shown, 13.0 * scale, weight);
+            renderer.draw_text(
+                b.x + (b.w - lw) / 2.0,
+                b.y + (b.h - 13.0 * scale * 1.3) / 2.0,
+                &shown,
+                13.0 * scale,
+                weight,
+                fg,
+            );
+        }
+
+        // Recent projects section.
+        let recent_heading_y = layout.recent_top - 23.0 * scale;
+        renderer.draw_text(layout.inner.x, recent_heading_y, "RECENT PROJECTS", 11.0 * scale, 700, heading_color);
+        let rh_w = renderer.text_width("RECENT PROJECTS", 11.0 * scale, 700);
+        renderer.draw_text(
+            layout.inner.x + rh_w + 8.0 * scale,
+            recent_heading_y + 0.5 * scale,
+            "directories with a saved workspace",
+            11.0 * scale,
+            500,
+            heading_color.scale_rgb(0.85),
+        );
+        if recents.is_empty() {
+            let empty = "No recent projects yet — start in the current directory and your layout will be saved here.";
+            let empty = truncate_ui(renderer, empty, 12.0 * scale, 500, layout.inner.w);
+            renderer.draw_text(layout.inner.x, layout.recent_top, &empty, 12.0 * scale, 500, subtext);
+        } else {
+            let now = workspace_store::now_ms();
+            let home = dirs::home_dir();
+            for (i, project) in recents.iter().enumerate() {
+                let Some(row) = layout.recent_rows.get(i) else { break };
+                let Some(fb) = layout.forget.get(i) else { break };
+                let row_hover = project.exists && hover == Some(SplashHit::Recent(i));
+                let forget_hover = hover == Some(SplashHit::Forget(i));
+                let fill = if row_hover { theme.accent.with_alpha(0.10).over(card_bg) } else { card_bg };
+                let border = if row_hover { theme.accent.with_alpha(0.65).over(theme.bg) } else { theme.border };
+                renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), fill);
+                renderer.stroke_rect(DrawRect::new(row.x, row.y, row.w, row.h), border, 1.0 * scale);
+                let faded = if project.exists { 1.0 } else { 0.55 };
+                let icon_color = if project.exists { theme.accent } else { red.scale_rgb(faded) };
+                renderer.draw_text(row.x + 14.0 * scale, row.y + 15.0 * scale, "◆", 14.0 * scale, 700, icon_color);
+                let mx = row.x + 38.0 * scale;
+                let max_w = (fb.x - mx - 8.0 * scale).max(0.0);
+                let name = splash::short_label(&project.cwd);
+                let name = truncate_ui(renderer, &name, 13.0 * scale, 600, max_w);
+                renderer.draw_text(
+                    mx,
+                    row.y + 8.0 * scale,
+                    &name,
+                    13.0 * scale,
+                    if row_hover { 700 } else { 600 },
+                    if project.exists { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(faded) },
+                );
+                let shown_cwd = files::display_path(std::path::Path::new(&project.cwd), home.as_deref());
+                let detail = if project.exists {
+                    format!("{shown_cwd} · {}", splash::time_ago(project.last_opened, now))
+                } else {
+                    format!("{shown_cwd} · missing")
+                };
+                let detail = truncate_ui(renderer, &detail, 11.0 * scale, 500, max_w);
+                renderer.draw_text(
+                    mx,
+                    row.y + 29.0 * scale,
+                    &detail,
+                    11.0 * scale,
+                    500,
+                    if project.exists { subtext } else { subtext.scale_rgb(faded) },
+                );
+                if forget_hover {
+                    renderer.fill_rect(DrawRect::new(fb.x, fb.y, fb.w, fb.h), red);
+                }
+                let xw = renderer.text_width("✕", 12.0 * scale, 600);
+                renderer.draw_text(
+                    fb.x + (fb.w - xw) / 2.0,
+                    fb.y + (fb.h - 12.0 * scale * 1.3) / 2.0,
+                    "✕",
+                    12.0 * scale,
+                    600,
+                    if forget_hover { theme.bg } else { theme.chrome_fg.scale_rgb(0.5) },
+                );
+            }
+        }
+
+        // Skip link, underlined to match the old splash's text-link style.
+        let skip_hover = hover == Some(SplashHit::Skip);
+        let skip_color = if skip_hover { theme.accent } else { theme.chrome_fg.scale_rgb(0.72) };
+        renderer.draw_text(layout.skip.x + 4.0 * scale, layout.skip.y + 6.0 * scale, skip_label, 12.0 * scale, 500, skip_color);
+        renderer.fill_rect(
+            DrawRect::new(
+                layout.skip.x + 4.0 * scale,
+                layout.skip.y + 6.0 * scale + 12.0 * scale * 1.35,
+                skip_w,
+                1.0 * scale,
+            ),
+            if skip_hover { theme.accent } else { theme.border },
+        );
+
+        if self.splash_drag_over {
+            let msg = "Drop to continue";
+            let tw = renderer.text_width(msg, 14.0 * scale, 700);
+            let bw = tw + 36.0 * scale;
+            let bh = 38.0 * scale;
+            let bx = (w - bw) / 2.0;
+            let by = (h - bh) / 2.0;
+            renderer.fill_rect(DrawRect::new(bx, by, bw, bh), theme.accent);
+            renderer.draw_text(
+                bx + (bw - tw) / 2.0,
+                by + (bh - 14.0 * scale * 1.3) / 2.0,
+                msg,
+                14.0 * scale,
+                700,
+                theme.bg,
+            );
         }
     }
 
@@ -5336,33 +5788,9 @@ impl App {
             renderer.draw_text(x + 16.0 * scale, y + h - 24.0 * scale, "Tab/Enter next · Enter on last field submits · Esc cancels", 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
         }
 
-        // ---- splash overlay ----
+        // ---- splash / welcome overlay ----
         if self.splash {
-            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.55));
-            let w = (520.0 * scale).min(self.width as f32 - 20.0 * scale);
-            let h = (300.0 * scale).min(self.height as f32 - 20.0 * scale);
-            let x = ((self.width as f32 - w) / 2.0).floor();
-            let y = ((self.height as f32 - h) / 2.0).floor();
-            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
-            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
-            renderer.draw_text(x + 24.0 * scale, y + 18.0 * scale, "hiveField", 28.0 * scale, 700, theme.accent);
-            let sub = format!("Native Vulkan terminal  ·  v{}", env!("CARGO_PKG_VERSION"));
-            renderer.draw_text(x + 24.0 * scale, y + 58.0 * scale, &sub, 13.0 * scale, 500, theme.chrome_fg.scale_rgb(0.8));
-            let cwd = files::display_path(&self.launch_dir, dirs::home_dir().as_deref());
-            let cwd = truncate_ui(&mut renderer, &cwd, UI_PX * scale, 500, w - 48.0 * scale);
-            renderer.draw_text(x + 24.0 * scale, y + 82.0 * scale, &cwd, UI_PX * scale, 500, theme.chrome_fg);
-            renderer.fill_rect(DrawRect::new(x + 20.0 * scale, y + 106.0 * scale, w - 40.0 * scale, 1.0 * scale), theme.border);
-            let lines = [
-                "Ctrl+Shift+P   Command palette",
-                "Ctrl+Shift+T   New tab        Ctrl+Shift+N   New window",
-                "Ctrl+Shift+O   Open folder    Ctrl+Shift+X   File explorer",
-                "Ctrl+Shift+D   Split right    Ctrl+Shift+U   Todo.txt",
-                "F1             Keyboard shortcuts",
-            ];
-            for (i, line) in lines.iter().enumerate() {
-                renderer.draw_text(x + 24.0 * scale, y + (122.0 + i as f32 * 22.0) * scale, line, 12.0 * scale, 400, theme.chrome_fg.scale_rgb(0.75));
-            }
-            renderer.draw_text(x + 24.0 * scale, y + h - 34.0 * scale, "Press any key or click to begin", 13.0 * scale, 700, theme.accent);
+            self.render_splash(&mut renderer, &theme, &draw_theme, scale);
         }
 
         // ---- open directory picker (modal) ----
@@ -5516,10 +5944,16 @@ impl App {
         self.width = size.width;
         self.height = size.height;
         self.scale = scale;
-        if !self.options.no_restore && self.restore_workspace() {
+        self.refresh_splash();
+        if self.options.no_restore {
             self.splash = false;
-        } else {
             self.new_tab();
+        } else {
+            // Every launch opens on the welcome screen; the saved layout is
+            // restored (or a fresh session started) when the user continues.
+            self.splash = true;
+            self.splash_drag_over = false;
+            self.splash_scroll = 0.0;
         }
         self.start_control_api();
         self.needs_redraw = true;
@@ -6095,6 +6529,18 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => self.on_ime_commit(&text),
+            WindowEvent::HoveredFile(_) => {
+                if self.splash && !self.splash_drag_over {
+                    self.splash_drag_over = true;
+                    self.needs_redraw = true;
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if self.splash_drag_over {
+                    self.splash_drag_over = false;
+                    self.needs_redraw = true;
+                }
+            }
             WindowEvent::DroppedFile(path) => self.on_dropped_file(&path),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x as f32, position.y as f32),
             WindowEvent::CursorLeft { .. } => {

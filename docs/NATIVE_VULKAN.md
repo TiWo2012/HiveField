@@ -258,7 +258,7 @@ Test coverage today (≈220 tests):
 | Right-click context menu also offers Copy last command output / Rerun last command when an OSC 133 block is available; thin separators are drawn under each visible OSC 133 command-end mark in the grid | works |
 | Drag a tab from the tab bar into a pane half to merge it as a split (indicator overlay while dragging, axis from the nearer content half) | works |
 | Command-block hover highlight: hovering a line inside an OSC 133 block tints the whole block in the grid | works |
-| Splash welcome screen on a fresh launch (no restored workspace): app name/version, directory, shortcut hints; any key or click dismisses it | works |
+| Splash welcome screen on every launch before auto-resume: continue-latest button, quick-start visible agents + shell in the current directory, recent projects with last-opened time and ✕ forget, skip link, Enter/Space continue, Esc skip, scroll for long lists; dropping a folder/file dismisses it and continues (dropped folder becomes the project when nothing is saved here) | works |
 | Palette "Set ntfy server…" edits the ntfy server inline; "Reload configuration files" re-reads snippets, agents, environments, notifications, plugins, tmux settings and refreshes open panels without restarting | works |
 | Environment editor forms: palette "Add Docker environment…" / "Add SSH environment…" prompts for the profile fields and appends to `native-environments.json`; "remove env <name>" removes a profile | works (advanced flags still edited in the JSON file) |
 | Git write actions: palette "Git: stage all changes", "Git: commit…" (message prompt), "Git: discard tracked changes…" (requires typing yes); run in the active pane's directory, then refresh the git panel and toast the result | works |

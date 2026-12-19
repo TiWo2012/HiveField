@@ -16,6 +16,7 @@ mod notify;
 mod nplugins;
 mod session;
 mod snippets;
+mod splash;
 mod tmux;
 mod todo;
 mod ui;

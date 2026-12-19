@@ -52,6 +52,14 @@ pub struct SavedWorkspace {
     pub workspaces: Vec<SavedSlot>,
     #[serde(default)]
     pub active_workspace: usize,
+    /// Canonical launch directory this workspace belongs to (used to build
+    /// the recent-projects list on the splash screen). Older files lack it;
+    /// `list_recent` recovers those from pane cwds and the filename hash.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Epoch milliseconds when the project was last opened/saved.
+    #[serde(default)]
+    pub last_opened: u64,
 }
 
 impl SavedWorkspace {
@@ -200,6 +208,91 @@ pub fn save_workspace(path: &Path, workspace: &SavedWorkspace) -> std::io::Resul
     std::fs::rename(&tmp, path)
 }
 
+/// Epoch milliseconds since the Unix epoch (used for `last_opened` stamps).
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// One entry in the recent-projects list shown on the welcome/splash screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentProject {
+    pub cwd: String,
+    pub last_opened: u64,
+    pub exists: bool,
+}
+
+/// Derive the launch directory for an older workspace file that predates the
+/// `cwd` field: walk up from each saved pane cwd until a directory's hash
+/// matches the filename key.
+fn infer_workspace_cwd(key: &str, ws: &SavedWorkspace) -> Option<String> {
+    let mut candidates: Vec<&str> = Vec::new();
+    for tab in &ws.tabs {
+        candidates.extend(tab.panes.iter().flatten().map(String::as_str));
+    }
+    for slot in &ws.workspaces {
+        for tab in &slot.tabs {
+            candidates.extend(tab.panes.iter().flatten().map(String::as_str));
+        }
+    }
+    for pane_cwd in candidates {
+        let mut cur = Path::new(pane_cwd);
+        loop {
+            if workspace_key(cur) == key {
+                return Some(cur.to_string_lossy().into_owned());
+            }
+            match cur.parent() {
+                Some(parent) => cur = parent,
+                None => break,
+            }
+        }
+    }
+    None
+}
+
+/// List every stored workspace as a recent project, most recently opened
+/// first. Missing directories stay listed (the splash greys them out) so the
+/// user can forget them.
+pub fn list_recent(config_dir: &Path) -> Vec<RecentProject> {
+    let Ok(entries) = std::fs::read_dir(config_dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<RecentProject> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        let Some(key) = name.strip_prefix("native-workspace-").and_then(|s| s.strip_suffix(".json")) else {
+            continue;
+        };
+        let Some(ws) = load_workspace(&path) else { continue };
+        let cwd = ws
+            .cwd
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| infer_workspace_cwd(key, &ws));
+        let Some(cwd) = cwd else { continue };
+        if out.iter().any(|p| p.cwd == cwd) {
+            continue;
+        }
+        let exists = Path::new(&cwd).is_dir();
+        out.push(RecentProject { cwd, last_opened: ws.last_opened, exists });
+    }
+    out.sort_by(|a, b| b.last_opened.cmp(&a.last_opened).then_with(|| a.cwd.cmp(&b.cwd)));
+    out
+}
+
+/// Forget a project by deleting its saved workspace file (idempotent).
+pub fn remove_workspace(config_dir: &Path, cwd: &Path) -> std::io::Result<()> {
+    let path = workspace_path(config_dir, cwd);
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +316,8 @@ mod tests {
             active_tab: 1,
             workspaces: Vec::new(),
             active_workspace: 0,
+            cwd: None,
+            last_opened: 0,
         }
     }
 
@@ -376,4 +471,43 @@ mod tests {
         assert_eq!(loaded.active_tab, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn recent_projects_sort_by_last_opened_and_recover_legacy_cwd() {
+        let dir = std::env::temp_dir().join(format!("hivefield-ws-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("project-a");
+        let b = dir.join("project-b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let ws = |cwd: Option<&str>, opened: u64| SavedWorkspace {
+            cwd: cwd.map(str::to_string),
+            last_opened: opened,
+            ..sample()
+        };
+        save_workspace(&workspace_path(&dir, &a), &ws(Some(a.to_str().unwrap()), 100)).unwrap();
+        save_workspace(&workspace_path(&dir, &b), &ws(Some(b.to_str().unwrap()), 200)).unwrap();
+        let recent = list_recent(&dir);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].cwd, b.to_str().unwrap());
+        assert_eq!(recent[0].last_opened, 200);
+        assert!(recent[0].exists);
+        assert_eq!(recent[1].cwd, a.to_str().unwrap());
+        // A legacy file without cwd recovers the directory matching its filename key.
+        let mut legacy = ws(None, 50);
+        legacy.tabs[0].panes = vec![Some(dir.join("project-a/sub").to_string_lossy().into_owned()), None];
+        save_workspace(&workspace_path(&dir, &a), &legacy).unwrap();
+        let recent = list_recent(&dir);
+        assert_eq!(recent.iter().find(|p| p.cwd == a.to_str().unwrap()).unwrap().last_opened, 50);
+        // Missing directories stay listed but are flagged.
+        std::fs::remove_dir_all(&b).unwrap();
+        assert!(!list_recent(&dir).iter().find(|p| p.cwd == b.to_str().unwrap()).unwrap().exists);
+        // Forgetting removes the workspace file and the recent entry.
+        remove_workspace(&dir, &a).unwrap();
+        assert!(list_recent(&dir).iter().all(|p| p.cwd != a.to_str().unwrap()));
+        remove_workspace(&dir, &a).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
