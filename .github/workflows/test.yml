@@ -20,7 +20,7 @@ jobs:
     name: Version + asset contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -35,7 +35,7 @@ jobs:
     name: Native (Linux, software Vulkan)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -75,7 +75,7 @@ jobs:
     name: Native (macOS, MoltenVK)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -97,7 +97,7 @@ jobs:
     name: Native (Windows, build + test compile)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
