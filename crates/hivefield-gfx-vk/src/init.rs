@@ -6,7 +6,9 @@ use ash::vk;
 use hivefield_gfx::{
     DeviceCandidate, DeviceInfo, DeviceKind, GfxError, GfxResult, WindowTarget, select_device,
 };
-use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use raw_window_handle::RawWindowHandle;
+#[cfg(target_os = "linux")]
+use raw_window_handle::RawDisplayHandle;
 
 use crate::{VkBackend, VkOptions, vk_err};
 
@@ -307,6 +309,9 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         }
     }
 
+    #[cfg(target_os = "macos")]
+    let macos_surface_loader = ash::mvk::macos_surface::Instance::new(&entry, &instance);
+
     let backend = VkBackend {
         entry,
         instance,
@@ -340,7 +345,7 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         xcb_conns,
         active: None,
         #[cfg(target_os = "macos")]
-        macos_surface_loader: ash::mvk::macos_surface::Instance::new(&entry, &instance),
+        macos_surface_loader,
         debug_utils,
     };
     Ok(backend)
@@ -480,15 +485,15 @@ pub(crate) unsafe fn create_window_surface(
                 let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
                 let loader = ash::khr::win32_surface::Instance::new(entry, instance);
                 let info = vk::Win32SurfaceCreateInfoKHR::default()
-                    .hinstance(hinstance)
-                    .hwnd(w.hwnd.get() as *mut c_void);
+                    .hinstance(hinstance as isize)
+                    .hwnd(w.hwnd.get() as isize);
                 loader.create_win32_surface(&info, None).map_err(|e| vk_err("vkCreateWin32SurfaceKHR", e))
             }
             #[cfg(target_os = "macos")]
             (_, RawWindowHandle::AppKit(w)) => {
                 let loader = ash::mvk::macos_surface::Instance::new(entry, instance);
-                let info = vk::MacOSSurfaceCreateInfoMVK::default().p_view(w.ns_view.as_ptr());
-                loader.create_macos_surface(&info, None).map_err(|e| vk_err("vkCreateMacOSSurfaceMVK", e))
+                let info = vk::MacOSSurfaceCreateInfoMVK::default().view(w.ns_view.as_ptr());
+                loader.create_mac_os_surface(&info, None).map_err(|e| vk_err("vkCreateMacOSSurfaceMVK", e))
             }
             _ => {
                 let _ = extent;

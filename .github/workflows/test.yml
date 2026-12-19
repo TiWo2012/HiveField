@@ -52,7 +52,14 @@ jobs:
         with:
           workspaces: .
       - name: Locate software Vulkan ICD (lavapipe)
-        run: echo "HF_CPU_ICD=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json | head -1)" >> "$GITHUB_ENV"
+        run: |
+          icd="$(find /usr/share/vulkan/icd.d /etc/vulkan/icd.d \
+            -name 'lvp_icd*.json' 2>/dev/null | head -1)"
+          if [ -z "$icd" ]; then
+            echo "lavapipe ICD not found" >&2
+            exit 1
+          fi
+          echo "HF_CPU_ICD=$icd" >> "$GITHUB_ENV"
       - name: Run workspace tests
         env:
           VK_ICD_FILENAMES: ${{ env.HF_CPU_ICD }}
