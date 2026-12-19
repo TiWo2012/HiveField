@@ -255,6 +255,7 @@ pub struct App {
     zoom: f32,
     theme_index: usize,
     search: Option<SearchUi>,
+    default_agent: Option<String>,
     palette: Option<PaletteUi>,
     dirpicker: Option<DirPickerUi>,
     help_open: bool,
@@ -369,6 +370,7 @@ impl App {
         let copy_on_select = persisted.copy_on_select;
         let ligatures = persisted.ligatures;
         let cursor_blink = persisted.cursor_blink;
+        let default_agent = persisted.default_agent.clone();
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
@@ -393,6 +395,7 @@ impl App {
             zoom,
             theme_index,
             search: None,
+            default_agent,
             palette: None,
             dirpicker: None,
             help_open: false,
@@ -681,7 +684,15 @@ impl App {
 
     fn new_tab(&mut self) {
         let (cols, rows) = self.default_grid();
-        match self.spawn_pane(cols, rows, None) {
+        let agent = self
+            .default_agent
+            .clone()
+            .and_then(|id| self.agents.iter().find(|a| a.id == id).cloned());
+        let spawned = match agent {
+            Some(agent) => self.spawn_agent_pane(&agent, cols, rows, &self.launch_dir.clone()),
+            None => self.spawn_pane(cols, rows, None),
+        };
+        match spawned {
             Ok(id) => {
                 self.tabs.push(Tab::new(id));
                 self.active_tab = self.tabs.len() - 1;
@@ -831,6 +842,7 @@ impl App {
             cursor_blink: self.cursor_blink,
             opacity: self.opacity,
             ligatures: self.ligatures,
+            default_agent: self.default_agent.clone(),
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -1412,6 +1424,7 @@ impl App {
         self.notifications = notify::load_notifications(&dir);
         self.plugin_commands = nplugins::load_plugins(Some(&dir));
         self.persistent = tmux::load_settings(&dir).persistent;
+        self.default_agent = config::load_settings(&dir).default_agent;
         if self.files_open {
             self.refresh_files();
         }
@@ -1763,7 +1776,16 @@ impl App {
     }
 
     fn paste_clipboard(&mut self) {
-        let Some(text) = self.clipboard().and_then(|cb| cb.get_text().ok()) else { return };
+        let text = match self.clipboard() {
+            Some(cb) => match cb.get_text() {
+                Ok(text) => text,
+                Err(e) => {
+                    log::warn!("clipboard paste failed: {e}");
+                    return;
+                }
+            },
+            None => return,
+        };
         let mut wrote = false;
         for id in self.input_targets() {
             if let Some(pane) = self.panes.get_mut(&id) {
@@ -1908,39 +1930,83 @@ impl App {
         }
     }
 
-    fn launch_agent(&mut self, index: usize, axis: Option<Axis>) {
-        let Some(agent) = self.agents.get(index).cloned() else { return };
-        let editor = std::env::var("EDITOR").ok().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| {
+    fn default_agent_label(&self) -> String {
+        match &self.default_agent {
+            None => "Shell".to_string(),
+            Some(id) => self
+                .agents
+                .iter()
+                .find(|a| &a.id == id)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| format!("{id} (missing)")),
+        }
+    }
+
+    fn cycle_default_agent(&mut self, delta: i32) {
+        let mut options: Vec<Option<String>> = vec![None];
+        options.extend(self.agents.iter().map(|a| Some(a.id.clone())));
+        let current = options.iter().position(|o| o == &self.default_agent).unwrap_or(0) as i32;
+        let next = (current + delta).rem_euclid(options.len() as i32) as usize;
+        self.default_agent = options.into_iter().nth(next).flatten();
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
+    fn editor_command() -> String {
+        std::env::var("EDITOR").ok().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| {
             if cfg!(windows) {
                 "notepad".to_string()
             } else {
                 "vi".to_string()
             }
-        });
-        let (program, args) = agents::resolve_program(&agent, &editor);
+        })
+    }
+
+    /// Spawn one pane running `agent`, creating its throwaway worktree when
+    /// configured. Does not attach the pane to a tab; callers do that.
+    fn spawn_agent_pane(
+        &mut self,
+        agent: &Agent,
+        cols: usize,
+        rows: usize,
+        base_cwd: &std::path::Path,
+    ) -> Result<PaneId, String> {
+        let (cwd, wt_info, launch_toast) = self.prepare_agent_worktree(agent, base_cwd);
+        let editor = Self::editor_command();
+        let (program, args) = agents::resolve_program(agent, &editor);
+        match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, agent.label.clone()) {
+            Ok(id) => {
+                self.attach_worktree(id, wt_info);
+                if let Some(msg) = launch_toast {
+                    self.toast = Some((msg, Instant::now()));
+                }
+                Ok(id)
+            }
+            Err(e) => {
+                self.discard_failed_worktree(wt_info.as_ref());
+                Err(e)
+            }
+        }
+    }
+
+    fn launch_agent(&mut self, index: usize, axis: Option<Axis>) {
+        let Some(agent) = self.agents.get(index).cloned() else { return };
         let base_cwd = self
             .active_pane_id()
             .and_then(|p| self.pane_cwd(p))
             .filter(|d| d.is_dir())
             .unwrap_or_else(|| self.launch_dir.clone());
-        let title = agent.label.clone();
         match axis {
             None => {
-                let (cwd, wt_info, launch_toast) = self.prepare_agent_worktree(&agent, &base_cwd);
                 let (cols, rows) = self.default_grid();
-                match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
+                match self.spawn_agent_pane(&agent, cols, rows, &base_cwd) {
                     Ok(id) => {
-                        self.attach_worktree(id, wt_info);
-                        if let Some(msg) = launch_toast {
-                            self.toast = Some((msg, Instant::now()));
-                        }
                         self.tabs.push(Tab::new(id));
                         self.active_tab = self.tabs.len() - 1;
                         self.focus_changed();
                         self.save_workspace();
                     }
                     Err(e) => {
-                        self.discard_failed_worktree(wt_info.as_ref());
                         log::warn!("could not start {}: {e}", agent.id);
                         self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
                     }
@@ -1955,10 +2021,8 @@ impl App {
                     Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
                 };
                 let (cols, rows) = self.grid_for_rect(new_rect);
-                let (cwd, wt_info, launch_toast) = self.prepare_agent_worktree(&agent, &base_cwd);
-                match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, title) {
+                match self.spawn_agent_pane(&agent, cols, rows, &base_cwd) {
                     Ok(id) => {
-                        self.attach_worktree(id, wt_info);
                         let mut split_ok = false;
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                             split_ok = tab.split_active(id, axis);
@@ -1968,14 +2032,11 @@ impl App {
                             if let Some(p) = removed {
                                 self.dispose_pane(p);
                             }
-                        } else if let Some(msg) = launch_toast {
-                            self.toast = Some((msg, Instant::now()));
                         }
                         self.focus_changed();
                         self.save_workspace();
                     }
                     Err(e) => {
-                        self.discard_failed_worktree(wt_info.as_ref());
                         log::warn!("could not start {}: {e}", agent.id);
                         self.toast = Some((format!("Could not start {}: {e}", agent.label), Instant::now()));
                     }
@@ -3422,6 +3483,14 @@ impl App {
                         self.set_desktop_notifications(next);
                         return;
                     }
+                    if lay.default_agent_prev.contains(x, y) {
+                        self.cycle_default_agent(-1);
+                        return;
+                    }
+                    if lay.default_agent_next.contains(x, y) {
+                        self.cycle_default_agent(1);
+                        return;
+                    }
                     return;
                 }
                 if self.todo_open && left {
@@ -4362,6 +4431,8 @@ impl App {
                 (&lay.bold_next, "›"),
                 (&lay.opacity_minus, "−"),
                 (&lay.opacity_plus, "+"),
+                (&lay.default_agent_prev, "‹"),
+                (&lay.default_agent_next, "›"),
             ] {
                 renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                 let gw = renderer.text_width(glyph, 15.0 * scale, 700);
@@ -4389,6 +4460,10 @@ impl App {
                     renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
                 }
             }
+            let default_agent_y = lay.default_agent_prev.y;
+            let default_agent_label = format!("New tab opens: {}", self.default_agent_label());
+            let default_agent_label = truncate_ui(&mut renderer, &default_agent_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
+            renderer.draw_text(lay.panel.x + 16.0 * scale, default_agent_y + 3.0 * scale, &default_agent_label, UI_PX * scale, 500, theme.chrome_fg);
             let opacity_y = lay.opacity_minus.y;
             let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
             renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
@@ -4404,7 +4479,7 @@ impl App {
                 )
             };
             let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.desktop_notifications.y + 34.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+            renderer.draw_text(lay.panel.x + 16.0 * scale, lay.default_agent_prev.y + 34.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
         }
 
         // ---- todo.txt panel ----

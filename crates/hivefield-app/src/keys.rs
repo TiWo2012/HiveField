@@ -69,6 +69,9 @@ pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
                 if let Some(digit) = c.to_digit(10) {
                     return Some(Command::Workspace(if digit == 0 { 10 } else { digit as u8 }));
                 }
+                if c.eq_ignore_ascii_case(&'v') {
+                    return Some(Command::Paste);
+                }
             }
         }
     }
@@ -181,6 +184,10 @@ mod tests {
         }
         // Ctrl+Shift+digit is not a workspace switch.
         assert_eq!(shortcut(&ch("1"), ctrl_shift()), None);
+        // Plain Ctrl+V also pastes; Shift and Alt variants do not.
+        assert_eq!(shortcut(&ch("v"), ModifiersState::CONTROL), Some(Command::Paste));
+        assert_eq!(shortcut(&ch("V"), ModifiersState::CONTROL), Some(Command::Paste));
+        assert_eq!(shortcut(&ch("v"), ModifiersState::CONTROL | ModifiersState::ALT), None);
         // Multi-character key events don't match.
         assert_eq!(shortcut(&ch("12"), ModifiersState::CONTROL), None);
         assert_eq!(shortcut(&WKey::Named(NamedKey::Tab), ctrl_shift()), Some(Command::PrevTab));

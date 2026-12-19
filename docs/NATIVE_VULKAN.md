@@ -45,8 +45,9 @@ stages under `<config>/dev.hivefield.terminal/updates/<version>/`) and
 `<config>/dev.hivefield.terminal/plugins/<dir>/plugin.json`; see
 [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md).
 
-Theme, zoom and font choice persist in
-`<config dir>/dev.hivefield.terminal/native-settings.json`. The tab/split
+Theme, zoom, font choice and the default agent persist in
+`<config dir>/dev.hivefield.terminal/native-settings.json` (`default_agent`
+holds an agent id; omit or `null` for a plain shell). The tab/split
 layout and each pane's working directory are saved per launch directory
 (`native-workspace-<hash>.json`) whenever the layout changes and on exit, and
 restored on the next launch from that directory (disable with `--no-restore`).
@@ -237,7 +238,7 @@ Test coverage today (≈220 tests):
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
 | Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
 | Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
-| Settings overlay extras: font ligatures toggle (renderer ligature shaping), desktop-notifications toggle (writes `native-notifications.json`); palette "Set ntfy topic…" edits the ntfy topic inline | works |
+| Settings overlay extras: font ligatures toggle (renderer ligature shaping), desktop-notifications toggle (writes `native-notifications.json`), default-agent picker (cycles Shell and every agent for new tabs/fresh workspaces, persisted as `default_agent`); palette "Set ntfy topic…" edits the ntfy topic inline | works |
 | Background opacity (0.4–1.0, persisted): scales terminal background alpha on the window clear (opaque black by default; `--transparent` for compositor alpha) | works |
 | 10 built-in themes (Hive Dark/Light, Nord, Gruvbox, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light) | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
@@ -249,7 +250,7 @@ Test coverage today (≈220 tests):
 | Prompt snippets: `snippets.json` in the config dir (`[{"name","text"}]`), offered in the palette as `Snippet: <name>` (filter `snippet <words>`); inserting writes the text to the active pane or all panes while broadcasting | works |
 | OSC 133 prompt marks: collected per pane (`A`/`B`/`C`/`D` with absolute line, column and exit code), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
 | Command blocks from OSC 133: palette "Copy last command output", "Copy last command", "Rerun last command" (rerun writes the command + CR to the active pane only, even while broadcast is on) | works (palette actions only, no block overlay) |
-| Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch | works (no worktree isolation yet) |
+| Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch; a configurable default agent (Settings → "New tab opens" or `native-settings.json` `default_agent`) is used by new tabs, fresh workspaces and Open Directory fallback | works (no worktree isolation yet) |
 | Persistent tmux sessions: `native-sessions.json` `{"persistent": true}` runs shell/agent/env panes through `tmux new-session -A -s hivefield-<dir>-<hash>` (deterministic name from cwd/workspace/pane), re-attaches on restore, kills the session on pane close, palette "Toggle persistent tmux sessions" flips + persists the flag; falls back to plain PTYs with a toast when tmux is missing | works |
 | Execution environments: `native-environments.json` Docker/SSH profiles (image, dockerArgs, root, privileged, hostNetwork, x11, mountCwd; host, user, port, identityFile, remoteDir, sshArgs), palette `env <name>` → "Env: <name> (new tab)/(split right)" launches the default shell through the builder, titled with the profile; Docker force-removes its container on pane close | works (config-file profiles only; no profile editor UI) |
 | Agent awareness & notifications: per-pane output classification (`starting`/`working`/`waiting`/`idle`/`exited`) shown in the sidebar; background transitions fire desktop notifications (`notify-send`/`osascript`/PowerShell) and optional ntfy push from `native-notifications.json`; agent sessions with `worktree` get a throwaway git worktree removed on close | works |
