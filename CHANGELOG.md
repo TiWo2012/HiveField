@@ -16,6 +16,10 @@ is part of the release tag rather than the app version.
   choosing a folder switches the window's project, saving the old workspace and
   restoring or starting the chosen directory's workspace. The file explorer
   moved to `Ctrl+Shift+X`.
+- Configurable **default agent** for the native app: Settings → "New tab
+  opens" cycles `Shell` and every built-in/custom agent (also persisted as
+  `default_agent` in `native-settings.json`). New tabs, fresh workspaces and
+  Open Directory fallback launches use it instead of always starting a shell.
 
 ## [0.2.0] - 2026-11-30
 

@@ -70,3 +70,4 @@ x 2026-12-14 2026-12-14 fix terminal text rendering black (CSP blocked xterm DOM
 x 2026-12-14 2026-12-14 skip the startup update check in dev builds (bun run tauri dev)
 x 2026-12-14 2026-12-14 native Vulkan renderer + app (crates/hivefield-gfx, gfx-vk, term, render, app): custom backend-agnostic RHI with Vulkan/MoltenVK backend, VT core, 2D renderer, native terminal app (no xterm)
 x 2026-12-18 2026-12-18 open a folder in the native app (Open Directory picker, Ctrl+Shift+O; file explorer moves to Ctrl+Shift+X)
+x 2026-12-19 2026-12-19 make the default thing to open configurable (default agent setting for new tabs/fresh workspaces)
