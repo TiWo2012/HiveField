@@ -66,6 +66,8 @@ pub struct PersistedSettings {
     pub cursor_blink: bool,
     pub opacity: f32,
     pub ligatures: bool,
+    /// Agent id launched for new tabs/fresh workspaces; `None` runs the shell.
+    pub default_agent: Option<String>,
 }
 
 impl Default for PersistedSettings {
@@ -81,6 +83,7 @@ impl Default for PersistedSettings {
             cursor_blink: true,
             opacity: DEFAULT_OPACITY,
             ligatures: false,
+            default_agent: None,
         }
     }
 }
@@ -108,6 +111,10 @@ impl PersistedSettings {
             self.bold_weight = DEFAULT_BOLD_WEIGHT;
         }
         self.opacity = clamp_opacity(self.opacity);
+        self.default_agent = self.default_agent.and_then(|id| {
+            let id = id.trim();
+            (!id.is_empty()).then(|| id.to_string())
+        });
         self
     }
 }
@@ -180,6 +187,7 @@ mod tests {
             cursor_blink: false,
             opacity: 0.8,
             ligatures: true,
+            default_agent: Some("opencode".into()),
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
@@ -207,6 +215,7 @@ mod tests {
             cursor_blink: false,
             opacity: 99.0,
             ligatures: false,
+            default_agent: Some("  ".into()),
         }
         .sanitized();
         assert_eq!(
@@ -220,6 +229,7 @@ mod tests {
             font_size: 999.0,
             line_height: f32::NAN,
             bold_weight: 600,
+            default_agent: Some(" codex ".into()),
             ..PersistedSettings::default()
         }
         .sanitized();
@@ -227,6 +237,7 @@ mod tests {
         assert_eq!(s.font_size, DEFAULT_FONT_PX);
         assert_eq!(s.line_height, DEFAULT_LINE_HEIGHT);
         assert_eq!(s.bold_weight, 600);
+        assert_eq!(s.default_agent.as_deref(), Some("codex"));
         // Boundaries stay valid.
         let s = PersistedSettings {
             theme: "Nord".into(),
@@ -256,6 +267,7 @@ mod tests {
         assert!(s.copy_on_select);
         assert!(s.cursor_blink);
         assert_eq!(s.opacity, DEFAULT_OPACITY);
+        assert_eq!(s.default_agent, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
