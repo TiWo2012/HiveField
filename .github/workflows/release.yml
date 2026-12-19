@@ -70,7 +70,7 @@ jobs:
           cp target/release/hivefield asset/hivefield
           cp assets/icons/icon.png asset/hivefield.png
           tar -czf "hivefield-linux-x86_64.tar.gz" -C asset hivefield hivefield.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: asset-linux
           path: hivefield-linux-x86_64.tar.gz
@@ -99,7 +99,7 @@ jobs:
           cp assets/icons/hivefield.icns asset/hivefield.icns
           tar -czf "hivefield-macos-arm64.tar.gz" -C asset \
             hivefield libMoltenVK.dylib libvulkan.dylib MoltenVK_icd.json hivefield.icns
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: asset-macos
           path: hivefield-macos-arm64.tar.gz
@@ -117,7 +117,7 @@ jobs:
         run: cargo build --release -p hivefield-app
       - name: Package
         run: Copy-Item target/release/hivefield.exe hivefield-windows-x86_64.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: asset-windows
           path: hivefield-windows-x86_64.exe
