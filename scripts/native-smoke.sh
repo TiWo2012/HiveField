@@ -85,10 +85,14 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
         exit 1
     fi
     snap() { ffmpeg -loglevel error -f x11grab -video_size 1100x700 -i "$DISPLAY" -frames:v 1 -y "$out/$1"; }
-    snap before.png
+    snap splash.png
     xdotool windowfocus "$win"
-    xdotool mousemove 300 300 click 1
-    sleep 0.3
+    # Dismiss the welcome screen via its Continue button (centred column on
+    # the default 1100x700 window): no saved layout yet, so this starts a
+    # fresh session in the launch directory.
+    xdotool mousemove 550 166 click 1
+    sleep 0.8
+    snap before.png
     xdotool type --delay 30 "echo smoke-\$\$; seq 1 120"
     xdotool key Return
     sleep 1.0
@@ -118,16 +122,16 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     # Click the third theme row (Nord), the font-family next button, then the
     # ligature and desktop-notification checkboxes.
     # Coordinates assume 10 themes on an 1100x700 window at scale 1:
-    # panel height = 60 + 10*24 + 16 + 9*30 + 30 = 616, top = 42,
-    # theme rows start at top+60 with a 24px step (row 3 centre = 161),
-    # font-family row = top + 60 + 240 + 16 + 30 = 388 (button centre 400),
-    # option checkboxes end at ligatures (580) and notifications (610);
-    # plus-x = panel.x(320) + 460 - 46 + 15 = 749.
+    # panel height = 60 + 10*24 + 16 + 10*30 + 30 = 646, top = 27,
+    # theme rows start at top+60 with a 24px step (row 3 centre = 146),
+    # font-family row = top + 60 + 240 + 16 + 30 = 373 (button centre 385),
+    # option checkboxes sit below the font rows: ligatures centre = 565,
+    # notifications centre = 595; plus-x = panel.x(320) + 460 - 46 + 15 = 749.
     click() { xdotool mousemove "$1" "$2"; sleep 0.15; xdotool click 1; sleep 0.35; }
-    click 550 161
-    click 749 400
-    click 749 580
-    click 749 610
+    click 550 146
+    click 749 385
+    click 749 565
+    click 749 595
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+x; sleep 0.6
@@ -200,6 +204,12 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     pid2=$!
     sleep 3
     kill -0 "$pid2" 2>/dev/null || { echo "native-smoke: second launch died" >&2; cat "$out/app2.log" >&2; exit 1; }
+    snap relaunch_splash.png
+    win2=$(xdotool search --onlyvisible --name "hiveField" | head -1)
+    xdotool windowfocus "$win2"
+    # Continue from the welcome screen restores the saved workspace.
+    xdotool key Return
+    sleep 1.0
     snap restored.png
     kill "$pid2" 2>/dev/null
     wait "$pid2" 2>/dev/null
