@@ -299,6 +299,7 @@ pub struct App {
     default_agent: Option<String>,
     visible_agents: Option<Vec<String>>,
     worktree_base_dir: String,
+    auto_balance_panes: bool,
     palette: Option<PaletteUi>,
     dirpicker: Option<DirPickerUi>,
     help_open: bool,
@@ -479,6 +480,7 @@ impl App {
         let default_agent = persisted.default_agent.clone();
         let visible_agents = persisted.visible_agents.clone();
         let worktree_base_dir = persisted.worktree_base_dir.clone();
+        let auto_balance_panes = persisted.auto_balance_panes;
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
@@ -506,6 +508,7 @@ impl App {
             default_agent,
             visible_agents,
             worktree_base_dir,
+            auto_balance_panes,
             palette: None,
             dirpicker: None,
             help_open: false,
@@ -713,7 +716,9 @@ impl App {
         if !preview.split_side(pane, PLACEHOLDER, axis, before) {
             return None;
         }
-        preview.balance();
+        if self.auto_balance_panes {
+            preview.balance();
+        }
         let preview = preview.rects(area).into_iter().find(|(id, _)| *id == PLACEHOLDER)?.1;
         Some(AgentDropTarget { pane, axis, before, preview })
     }
@@ -965,7 +970,7 @@ impl App {
         match self.spawn_pane(cols, rows, None) {
             Ok(id) => {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                    if !tab.split_active(id, axis) {
+                    if !tab.split_active(id, axis, self.auto_balance_panes) {
                         if let Some(p) = self.panes.remove(&id) {
                             self.dispose_pane(p);
                         }
@@ -989,7 +994,7 @@ impl App {
     fn close_active_pane(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
         let id = tab.active;
-        let tab_stays = tab.remove_pane(id);
+        let tab_stays = tab.remove_pane(id, self.auto_balance_panes);
         if let Some(p) = self.panes.remove(&id) {
             self.dispose_pane(p);
         }
@@ -1095,6 +1100,7 @@ impl App {
             default_agent: self.default_agent.clone(),
             visible_agents: self.visible_agents.clone(),
             worktree_base_dir: self.worktree_base_dir.clone(),
+            auto_balance_panes: self.auto_balance_panes,
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -1593,6 +1599,12 @@ impl App {
         self.needs_redraw = true;
     }
 
+    fn set_auto_balance_panes(&mut self, value: bool) {
+        self.auto_balance_panes = value;
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
     fn set_ligatures(&mut self, value: bool) {
         self.ligatures = value;
         self.persist_settings();
@@ -1849,6 +1861,7 @@ impl App {
         self.default_agent = settings.default_agent;
         self.visible_agents = settings.visible_agents;
         self.worktree_base_dir = settings.worktree_base_dir;
+        self.auto_balance_panes = settings.auto_balance_panes;
         self.agent_scroll = self.agent_scroll.min(self.sidebar_sources().len().saturating_sub(1));
         if self.files_open {
             self.refresh_files();
@@ -2176,7 +2189,9 @@ impl App {
                 let mut inserted = false;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if tab.layout.split_side(target.pane, id, target.axis, target.before) {
-                        tab.layout.balance();
+                        if self.auto_balance_panes {
+                            tab.layout.balance();
+                        }
                         tab.active = id;
                         inserted = true;
                     }
@@ -2219,7 +2234,7 @@ impl App {
             Some(tab) => {
                 let active = tab.active;
                 let merged = tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5);
-                if merged {
+                if merged && self.auto_balance_panes {
                     tab.layout.balance();
                 }
                 merged
@@ -2585,7 +2600,7 @@ impl App {
                     Ok(id) => {
                         let mut split_ok = false;
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            split_ok = tab.split_active(id, axis);
+                            split_ok = tab.split_active(id, axis, self.auto_balance_panes);
                         }
                         if !split_ok {
                             let removed = self.panes.remove(&id);
@@ -2642,7 +2657,7 @@ impl App {
                 match self.spawn_pane_ex(cols, rows, Some(cwd), None, Vec::new(), title, Some(&profile)) {
                     Ok(id) => {
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            if !tab.split_active(id, axis) {
+                            if !tab.split_active(id, axis, self.auto_balance_panes) {
                                 if let Some(mut p) = self.panes.remove(&id) {
                                     terminate_pane(&mut p);
                                 }
@@ -4112,6 +4127,11 @@ impl App {
                             if lay.desktop_notifications.contains(x, y) {
                                 let next = !self.notifications.desktop;
                                 self.set_desktop_notifications(next);
+                                return;
+                            }
+                            if lay.auto_balance_panes.contains(x, y) {
+                                let next = !self.auto_balance_panes;
+                                self.set_auto_balance_panes(next);
                                 return;
                             }
                             if lay.default_agent_prev.contains(x, y) {
@@ -5647,6 +5667,7 @@ impl App {
                         (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
                         (&lay.ligatures, "Font ligatures", self.ligatures),
                         (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
+                        (&lay.auto_balance_panes, "Auto-balance panes", self.auto_balance_panes),
                     ] {
                         renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
                         renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
@@ -6453,7 +6474,7 @@ impl App {
 
     fn api_close_pane_id(&mut self, id: PaneId) -> bool {
         let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return false };
-        let tab_stays = self.tabs[tab_index].remove_pane(id);
+        let tab_stays = self.tabs[tab_index].remove_pane(id, self.auto_balance_panes);
         if let Some(mut p) = self.panes.remove(&id) {
             p.session.kill();
         }

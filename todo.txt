@@ -84,3 +84,4 @@ x 2026-12-20 2026-12-20 fix pane rendering going mostly blank until refresh when
 x 2026-12-20 2026-12-20 keep native agent worktrees under the configurable worktree base dir (default /tmp) instead of the app config dir
 x 2026-12-20 2026-12-20 add mouse copy in terminals (Shift+drag bypasses mouse reporting; copy on drag, double-click word and triple-click line)
 x 2026-12-20 2026-12-20 rework agent worktrees to /tmp/<repo>-<HHMM>-<DD>-<adjective>-<animal> names, checking for existing paths
+x 2026-12-20 2026-12-20 add an option to disable the auto pane balance

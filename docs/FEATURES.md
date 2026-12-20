@@ -141,8 +141,10 @@ shell. The remote `cd` path is shell-quoted for the remote login shell.
 - `Ctrl+Shift+A` — **balance panes**: every split is rescaled so panes get
   equal widths and heights (sibling subtrees share space according to how many
   panes they span). Splitting, closing, or merging panes rebalances
-  automatically, and the pane topology (which pane sits beside/below which) is
-  preserved. Also in the command palette and pane/tab context menus
+  automatically (disable with **Settings → General → Auto-balance panes** or
+  `auto_balance_panes: false` in `native-settings.json`), and the pane topology
+  (which pane sits beside/below which) is preserved. Also in the command
+  palette and pane/tab context menus
 - Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
 - `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
 - `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the

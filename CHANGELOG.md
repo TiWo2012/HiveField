@@ -20,6 +20,10 @@ is part of the release tag rather than the app version.
   opens" cycles `Shell` and every built-in/custom agent (also persisted as
   `default_agent` in `native-settings.json`). New tabs, fresh workspaces and
   Open Directory fallback launches use it instead of always starting a shell.
+- **Auto-balance panes** can be disabled in Settings → General (or with
+  `auto_balance_panes: false` in `native-settings.json`), keeping manual split
+  ratios when splitting, closing, merging or drag-placing panes. The explicit
+  **Balance panes** action (`Ctrl+Shift+A`) still balances on demand.
 
 ### Fixed
 

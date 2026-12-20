@@ -45,9 +45,11 @@ stages under `<config>/dev.hivefield.terminal/updates/<version>/`) and
 `<config>/dev.hivefield.terminal/plugins/<dir>/plugin.json`; see
 [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md).
 
-Theme, zoom, font choice and the default agent persist in
+Theme, zoom, font choice, the default agent and pane layout options persist in
 `<config dir>/dev.hivefield.terminal/native-settings.json` (`default_agent`
-holds an agent id; omit or `null` for a plain shell). The tab/split
+holds an agent id; omit or `null` for a plain shell; `auto_balance_panes`
+defaults to `true` and can be set to `false` to keep manual split ratios when
+splitting or closing panes, also available as Settings → General). The tab/split
 layout and each pane's working directory are saved per launch directory
 (`native-workspace-<hash>.json`) whenever the layout changes and on exit, and
 restored on the next launch from that directory (disable with `--no-restore`).
