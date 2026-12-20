@@ -21,8 +21,8 @@
     shortcut is (re)written on every install/update so it always points at
     the current install location (mirror of updater.rs
     register_start_menu_shortcut). A second "hiveField Demo" shortcut seeds a
-    throwaway demo project and runs `hivefield --demo`, which opens it with a
-    host compatibility report.
+    throwaway demo project and runs `hivefield --demo`, which opens the sample
+    project directory.
 
     Environment overrides:
         HF_VERSION        release tag to install, e.g. "v0.2.0" (default: latest)
@@ -85,9 +85,8 @@ function New-StartMenuShortcut {
 }
 
 # Create/refresh the "hiveField Demo" Start Menu shortcut and seed its sample
-# project directory. The shortcut runs `hivefield --demo`, which opens the
-# throwaway project plus a host compatibility report. Best-effort, like the
-# normal shortcut.
+# project directory. The shortcut runs `hivefield --demo`, which opens the app
+# in that sample project. Best-effort, like the normal shortcut.
 function New-DemoShortcut {
     param([string]$ExePath)
     if ($env:HF_NO_DEMO -eq '1') {
@@ -107,8 +106,8 @@ function New-DemoShortcut {
 # hiveField demo project
 
 This throwaway project is created by the hiveField installer. Launch
-"hiveField Demo" (or run `hivefield --demo`) to open it with a compatibility
-report. Edit or delete it at any time; the next demo launch recreates it.
+"hiveField Demo" (or run `hivefield --demo`) to open the app in this
+directory. Edit or delete it at any time; the next demo launch recreates it.
 '@ | Set-Content -Path $readme -Encoding UTF8
         }
         if ($env:HF_NO_SHORTCUT -eq '1') { Write-Host 'Demo project ready (shortcut skipped).'; return }
@@ -201,7 +200,7 @@ try {
 
 # Verify the download against the release's published SHA-256 before it is
 # installed. A missing checksums.txt, a missing entry, or a digest mismatch is
-# fatal (see docs/INFRA_PLAN.md §5); an unverified binary is never installed.
+# fatal (see docs/INSTALL.md); an unverified binary is never installed.
 Write-Step "Verifying SHA-256 checksum for $asset..."
 $checksumsFile = Join-Path $tmpDir 'checksums.txt'
 $checksumsUrl = "$downloadBase/v$version/checksums.txt"

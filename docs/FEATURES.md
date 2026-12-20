@@ -1,484 +1,405 @@
 # Feature Reference
 
-> **Note:** this reference describes the former Tauri/xterm.js frontend, which
-> was replaced by the native Vulkan app. See [NATIVE_VULKAN.md](NATIVE_VULKAN.md)
-> for the current feature matrix; the behaviours below were the parity target.
-
-Detailed guide to everything hiveField Terminal can do. For install and
-updating instructions see [INSTALL.md](INSTALL.md), for the code layout and
-IPC commands see [ARCHITECTURE.md](ARCHITECTURE.md), and for building from
-source see [DEVELOPMENT.md](DEVELOPMENT.md).
-
-- [Sessions & Agents](#sessions--agents)
-- [Execution Environments](#execution-environments)
-- [Inline Images](#inline-images)
-- [Tabs, Splits & Navigation](#tabs-splits--navigation)
-- [Command Blocks](#command-blocks)
-- [Workspaces & Persistence](#workspaces--persistence)
-- [Sidebar & Session Info](#sidebar--session-info)
-- [Multiple Windows](#multiple-windows)
-- [Search, Copy & Paste](#search-copy--paste)
-- [Notifications & Terminal Bell](#notifications--terminal-bell)
-- [Appearance & Themes](#appearance--themes)
-- [Prompt Snippets](#prompt-snippets)
-- [Drag & Drop](#drag--drop)
-- [Keybindings](#keybindings)
-- [Keybind reference](#keybind-reference)
-- [Configuration](#configuration)
-- [Diagnostics](#diagnostics)
-- [Logs](#logs)
-
----
+This is the feature guide for the native hiveField Terminal application
+(`crates/hivefield-app`). It describes what the current build does, not the
+removed Tauri/xterm.js app. Architecture and testing live in
+[NATIVE_VULKAN.md](NATIVE_VULKAN.md), installation in
+[INSTALL.md](INSTALL.md), the control API in [API.md](API.md), plugins in
+[NATIVE_PLUGINS.md](NATIVE_PLUGINS.md), and updating in
+[NATIVE_UPDATER.md](NATIVE_UPDATER.md).
 
 ## Sessions & Agents
 
-- **Real PTY sessions** — your default `$SHELL` runs in a PTY, one per tab/pane
-- **Coding-agent launcher** — drag an agent from the sidebar into the terminal
-  area to open it as a split; `Ctrl+Shift+T` opens a new tab with the default
-  agent
-- **Built-in agents** — opencode, pi, Codex, GitHub Copilot, Claude Code,
-  Gemini CLI, Aider, Cursor, Amp, Qwen Code, Goose, Crush, Cody, OpenHands,
-  an Editor mode that runs `$EDITOR`, and a todotxt mode for task management
-- **Raw shell sessions** — plain terminal with no agent auto-run, always available
-- **Broadcast input** (`Ctrl+Shift+B`) — mirror every keystroke and paste from
-  the active pane into every other visible pane in the workspace. Background
-  workspaces are never included. A status bar below the terminal area shows
-  the toggle and the active session while it is on
-- **Custom agents** — define your own in **Settings → Agents** with a name and
-  full command line (e.g. `opencode --model gpt-5`); they appear in the
-  sidebar, palette, and context menu just like built-ins
-- **Agent awareness** — output is classified as starting, working, waiting for
-  input, idle, or exited. A waiting agent shows a pulsing ✋ in the sidebar and
-  a `?` on its background tab, and can fire a desktop/ntfy notification. The
-  same state is exposed by `GET /v1/agents`
-- **Profiles** — **Settings → Profiles** overrides an individual agent's
-  command, extra arguments, worktree policy, and startup prompt, and saves
-  whole-application settings bundles (theme, agents, keybinds, …) that apply
-  in one click
-- **Isolated worktrees** — every agent session gets its own throwaway git
-  worktree under the **Worktree base dir** setting (default `/tmp`), so
-  parallel agents never share a checkout. Raw terms and the Editor agent run
-  in the launch directory instead. Closing a tab force-deletes the worktree
-- **Editor agent** — `$EDITOR` resolved at spawn (honors `.bashrc`/`.zshrc`
-  profiles, falls back to `vi`/`notepad`), and runs in the launch directory
-  so edited files are never swallowed by a throwaway worktree
-- **todotxt panel** — a custom renderer for `todo.txt` with checkbox toggles,
-  tag highlighting, external-edit polling, and a **Dispatch open tasks…**
-  action that sends each task to its own independent agent session. Badges
-  show which agent owns a task and whether it is working, waiting, or idle
+- **Real PTY sessions** — every pane runs a real shell (`$SHELL`, `/bin/sh`
+  on Unix, or the `--shell <PROGRAM>` override) in a PTY. The `PATH` of the
+  user's login+interactive shell is resolved once at startup and put ahead of
+  the inherited PATH so GUI launches find tools installed in shell profiles.
+- **Raw shell sessions** — plain shell panes with no agent program; also the
+  fallback when the configured default agent is `Shell`.
+- **Coding-agent launcher** — built-in agents (ids): `opencode`, `pi`
+  (label "pi agent"), `codex` ("Codex"), `copilot` ("Copilot"), `claude`
+  ("Claude Code"), `gemini` ("Gemini CLI"), `aider`, `cursor` ("Cursor
+  Agent"), `amp`, `qwen` ("Qwen Code"), `goose`, `crush`, `cody`,
+  `openhands`, and `editor` ("Editor", runs `$EDITOR` at spawn with `vi` /
+  `notepad` fallback).
+- **Custom agents** — `native-agents.json` holds
+  `[{ "id", "label"?, "command", "args"?, "worktree"? }]`. A custom entry
+  whose id matches a built-in replaces it; new ids are appended. A custom
+  agent without `worktree` defaults to `true`.
+- **Default agent** — Settings → General or Settings → Agents cycles the
+  session launched for new tabs, fresh workspaces, `Skip` on the splash screen
+  and Open Directory fallback, persisted as `default_agent` (`null` means
+  Shell). The Agents page also toggles which agents are shown in the sidebar
+  and splash quick-start list; the default agent always stays visible.
+- **Launchers** — the palette lists `agent <name>` as **New tab: `<label>`**
+  and **Split right: `<label>`**; the left sidebar lists draggable agent
+  sources (default first, then visible agents, then Shell) and clicking a
+  source opens it as a new tab.
+- **Isolated worktrees** — any agent whose `worktree` is true launched inside
+  a git repository starts in a throwaway detached worktree under the
+  **Worktree base dir** setting (default `/tmp`), named
+  `<repo>-<HHMM>-<DD>-<adjective>-<animal>` directly in that directory
+  (`~` expands). Existing paths are never reused: the adjective/animal pair is
+  re-rolled until the path is free. Raw shells and Editor skip worktree
+  creation. Closing the pane force-removes the worktree; if it had uncommitted
+  changes they are discarded and reported in a toast/log. Outside git (or if
+  `git worktree add` fails) the agent starts in the current directory and a
+  toast explains why.
+- **Agent awareness** — output is classified heuristically as `starting`,
+  `working`, `waiting`, `idle` or `exited`. The state is shown in the sessions
+  sidebar; background panes transitioning `working→waiting`, `working→exited`
+  or `waiting→exited` fire configured desktop/ntfy notifications. Output merely
+  settling to idle does not notify.
+- **Editor agent** — `$EDITOR` is resolved at spawn; a value like `code --wait`
+  keeps its arguments, followed by any agent `args`; runs in the pane's
+  current directory (no throwaway worktree).
+- **Exit banner** — when a pane's process exits, the active tab shows
+  `(exited)` and the pane shows `Process exited with code N — press Enter to
+  restart`; Enter respawns a shell in the pane's directory.
 
 ## Execution Environments
 
-By default a session runs your local `$SHELL` in the session's worktree. The
-**Environments** tab in Settings (and the *Default environment* selector) can
-instead route sessions through saved **Docker** or **SSH** profiles.
+`native-environments.json` defines `{ "profiles": [...] }` with Docker or SSH
+profiles. The palette offers `Add Docker environment…`, `Add SSH environment…`
+(basic forms) and `remove env <name>`; advanced fields are edited in the JSON
+file. Profiles appear as **Env: `<name>` (new tab)** and **Env: `<name>`
+(split right)** in the palette.
 
-- **Docker (one container per session)** — each session runs
-  `docker run --rm -it --init`, gets its own hostname and container name, and
-  bind-mounts the session's worktree at `/workspace`. Closing the pane
-  force-removes the container, so parallel agent workers never share a
-  filesystem or processes.
-  - **Run as root** passes `--user 0:0` (on by default), giving the agent root
-    inside its own disposable container. Files it creates in the mounted
-    worktree are owned by root on the host, so turn this off for agents that
-    should edit your checkout as your user.
-  - **Privileged (machine-like)** passes `--privileged`; **Host network**
-    passes `--network host`. Together these approximate a throwaway machine
-    (load modules, mount filesystems, run nested Docker). They weaken the
-    isolation boundary — use them only for containers you would trust with
-    the host.
-  - **X11 forwarding** mounts `/tmp/.X11-unix` plus `DISPLAY`/`XAUTHORITY`
-    (when present) so GUI tools work inside the container. You may need
-    `xhost +local:docker` on the host.
-  - **Extra docker run args** are inserted before the image; quotes are
-    honored (e.g. `--cap-add=SYS_ADMIN -e FOO=bar`).
-- **SSH (remote host)** — runs `ssh -tt` to the configured host, with optional
-  user, port, identity file, extra options, and a remote directory to `cd`
-  into. **X11 forwarding** adds `ssh -X`. SSH sessions skip the local
-  throwaway worktree (its path does not exist remotely) and use the remote
-  directory instead.
-- **Per-agent routing** — assign a profile to individual agents (or leave
-  *Use default*), so e.g. opencode runs in a root container while another
-  agent runs locally. The default environment applies to everything else.
+- **Docker** (`kind: "docker"`) — each pane runs
+  `docker run --rm -it --init --name hivefield-<pane>-<slug> --hostname
+  hivefield-<pane>` with the session's directory bind-mounted at the same path
+  and set as `-w` (`mountCwd` defaults true). Options: `image` (default
+  `ubuntu:24.04`), `dockerArgs` (array or quoted string inserted before the
+  image), `root` (`--user 0:0`), `privileged` (`--privileged`),
+  `hostNetwork` (`--network host`), `x11` (forwards `DISPLAY`, mounts
+  `/tmp/.X11-unix` and `XAUTHORITY` when present). Closing the pane runs
+  `docker rm -f` on the container. Inside the container it runs
+  `/bin/sh -lc 'exec "${SHELL:-sh}" -l'`.
+- **SSH** (`kind: "ssh"`) — runs `ssh -tt` with optional `user`, `port`,
+  `identityFile` (`-i`), `sshArgs`, `x11` (`-X`), and `remoteDir` (the remote
+  command `cd -- '<quoted dir>' && exec "${SHELL:-sh}" -l`). `host` is
+  required. SSH skips local worktree creation.
+- Values are passed as separate process arguments; extra args are split with
+  single/double quotes and backslash escapes, never through a local shell.
 
-Environment values (image, host, extra args) are user-owned settings; the
-backend passes them as separate process arguments, never through a local
-shell. The remote `cd` path is shell-quoted for the remote login shell.
+## Inline Images (Kitty graphics)
 
-## Inline Images
+The terminal core parses kitty APC graphics (`ESC _ G … ESC \`): direct
+base64 data (`t=d`), transmit (`a=t`), transmit-and-display (`a=T`), put
+(`a=p`), query (`a=q`), and chunked transfers (`m=1`/`m=0`). Data formats are
+raw RGB/RGBA (with `s`/`v` dimensions) and PNG (`f=100`). New placements anchor
+at the cursor cell and can size themselves in cells with `c`/`r`.
 
-- **Kitty graphics protocol** — terminals understand kitty's APC image
-  sequences (`ESC _ G … ESC \`), so tools like `kitty +kitten icat`,
-  `chafa --format kitty`, and programs that render plots inline show real
-  images instead of escape-sequence garbage
-- Direct transmission of RGB, RGBA and PNG data, including chunked transfers;
-  placement options (`a=p`) for positioning, scaling (`c`/`r`), offsets,
-  z-order and `C=1` (don't move the cursor) are honored
-- Images are anchored to their buffer line, so they scroll with the
-  scrollback, and are re-laid out on resize/font changes
-- File and shared-memory transmission are rejected (`ENOTSUP`) on purpose:
-  a terminal escape sequence must not be able to read arbitrary local files
-- Sixel and iTerm2 inline-image protocols are not implemented (kitty only)
+Not implemented: file or shared-memory transmission, placement offsets,
+z-order composition, source crop, image deletion (`a=d`), Sixel and iTerm2
+image protocols. Unsupported actions return an error response; malformed data
+returns `EBADIMAGE` / `ENOIMAGE`.
 
 ## Tabs, Splits & Navigation
 
-- **Tabbed & split-pane interface** via [dockview](https://dockview.dev)
-- `Ctrl+Shift+T` — new tab with the default agent (a plain shell when no
-  default agent is configured)
-- **Drag a tab** out of the tab bar to split it into its own pane group
-- **Drag tabs between groups**, drag splitter handles to resize
-- `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` — move focus left/down/up/right
-  (vim-style); if no pane exists in that direction the key passes through to
-  the shell (so `Ctrl+L` still clears the screen)
-- `Ctrl+Tab` / `Ctrl+Shift+Tab` — cycle to the next/previous tab (panel) in
-  the workspace, wrapping around; panels cycle in layout order (group by
-  group, then left to right within a group)
-- `Ctrl+F` — **fullscreen** the active split or tab: its group fills the whole
-  terminal area (other splits/tabs hide); press again to restore the layout
-- `Ctrl+Shift+M` — **maximize** the active pane (tmux `Ctrl-b z` / iTerm
-  Zoom); press again to restore the layout. Also available from the pane and
-  tab context menus and the command palette
-- `Ctrl+Shift+A` — **balance panes**: every split is rescaled so panes get
-  equal widths and heights (sibling subtrees share space according to how many
-  panes they span). Splitting, closing, or merging panes rebalances
-  automatically (disable with **Settings → General → Auto-balance panes** or
-  `auto_balance_panes: false` in `native-settings.json`), and the pane topology
-  (which pane sits beside/below which) is preserved. Also in the command
-  palette and pane/tab context menus
-- Every pane auto-resizes its PTY (`cols`/`rows` stay in sync)
-- `Ctrl+Shift+W` (or the tab ✕) closes the active panel and kills its shell
-- `Ctrl+Shift+Z` (or palette → **Reopen last closed session**) reopens the
-  most recently closed session — a fresh PTY with the same agent, directory,
-  and title. A throwaway worktree was deleted on close, so the reopened agent
-  gets a fresh checkout under the same name. The last ten closed sessions are
-  remembered per window
-- **Double-click a tab** (or `Ctrl+Shift+R`) to rename it; a custom name is
-  never overwritten by program/OSC titles. Clearing the name reverts to
-  automatic titles
-- **Tab activity indicators** — a background tab whose session prints output
-  gets a `●` prefix, flipping to `✓` once output goes quiet. Switching to the
-  tab clears the indicator
+- **Tabs and split panes** — each tab owns a split tree; `Ctrl+Shift+D` splits
+  the active pane right and `Ctrl+Shift+E` splits it down. By default splits
+  auto-balance so panes share widths/heights equally and splits/closes/merges
+  rebalance automatically; disable **Auto-balance panes** in Settings →
+  General (or `auto_balance_panes: false` in `native-settings.json`, default
+  `true`) to keep manual ratios. `Ctrl+Shift+A` always balances on demand.
+- **Draggable dividers** — drag split borders to resize.
+- **Drag a tab onto the terminal area** — while dragging a tab, a half-pane
+  preview highlights; releasing merges that tab's layout into the target tab as
+  a horizontal or vertical split (rebalancing when auto-balance is on). Dropping
+  outside/on itself cancels.
+- **Tabs** — `Ctrl+Shift+T` new tab (default agent or shell), `+` button,
+  `Ctrl+Tab` next, `Ctrl+Shift+Tab` previous (also `Ctrl+Shift+PageDown` /
+  `Ctrl+Shift+PageUp`), middle-click or `×` closes a tab, `Ctrl+Shift+W` closes
+  the active pane (closing the last pane closes its tab and opens a fresh one).
+- **Rename** — `Ctrl+Shift+R` or double-click a tab opens the rename prompt;
+  Enter commits, Esc cancels, an empty name restores automatic titles. Custom
+  names override shell/OSC titles and persist in the workspace.
+- **Activity dot** — a background tab whose pane prints output shows `●` next
+  to its close button until the tab is selected.
+- **Window title** follows the active pane's OSC/shell title (`title —
+  hiveField`).
+- **Focus** — click a pane to focus it; there are no keyboard focus-move
+  shortcuts, maximize/zoom or group-fullscreen actions in the native app.
 
-## Command Blocks
+## Command Blocks & OSC 133
 
-Every command in a pane's scrollback becomes a navigable block with its
-output, exit status (when the shell reports it), and duration.
+- The terminal core records OSC 133 prompt marks (`A` prompt start, `B`
+  prompt end, `C` command start, `D` command end with optional `exit=N`) with
+  absolute line/column and exit code. Non-OSC shells produce no blocks.
+- `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (palette **Previous prompt** / **Next
+  prompt**) jump the active pane's viewport between prompt lines.
+- Hovering a line inside an OSC 133 block highlights the whole block; a thin
+  accent separator is drawn under each visible command-end mark.
+- Palette actions: **Copy last command output**, **Copy last command**,
+  **Rerun last command** (writes the command plus `\r` to the active pane
+  only, even while broadcast is on). The pane context menu offers **Copy last
+  command output** and **Rerun last command** when a completed block exists.
+- There is no command-block popup/overlay, jump-to-failed-command shortcut,
+  or plain-shell heuristic failure detection.
 
-- `Ctrl+Shift+K` — open the floating **Command blocks** panel for the active
-  pane. Newest first; click a block to jump to it, or use its buttons to
-  **rerun** the command or **copy only its output**
-- `Ctrl+Shift+Up` / `Ctrl+Shift+Down` — jump to the previous/next command
-  block relative to the viewport, so you can walk the scrollback without
-  scrolling by hand
-- `Ctrl+Shift+J` — jump to the most recent **failed** command (also the
-  panel's **⚠ Jump to failure** button)
-- **Prompt-boundary detection** — shells that emit OSC 133 shell-integration
-  markers get exact prompt/command/output boundaries and exit codes. Plain
-  shells fall back to submitted input lines, which still gives navigable
-  command/output ranges and a conservative error-signature heuristic for
-  failures
-- Blocks are anchored with xterm buffer markers, so jumping/copying keeps
-  working after resizes, reflow, and scrollback trimming
-- The panel follows the active pane; each terminal remembers its last 500
-  commands
+## Workspaces, Persistence & Splash
 
-## Workspaces & Persistence
+- **Ten workspace slots** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`, palette **Workspace
+  N**). Switching stashes the current slot's tabs in memory and restores the
+  target slot's tabs; shells in hidden slots keep running and printing, and
+  their panes are not resized/drawn until shown. Slots are saved per launch
+  directory.
+- **Per-directory restore** — the layout (tabs, split tree, ratios, pane
+  working directories, custom tab names, active tab/slot) is saved to
+  `native-workspace-<hash>.json` on layout changes and exit, and restored on
+  the next launch from that directory. Restored panes spawn fresh sessions in
+  their saved directories (agents are restored as plain shells; tmux sessions
+  may reattach when one is still alive).
+- **Splash screen** — shown on every launch unless `--no-restore`:
+  - **Continue latest session** (or **Start a session here** with no saved
+    layout) — restores the directory's saved workspace, or starts the default
+    session.
+  - **Current directory card** with up to four quick-start buttons (visible
+    agents plus Shell).
+  - **Recent projects** — every other directory with a saved workspace, newest
+    first, showing a relative/absolute last-opened time; missing directories
+    are dimmed and cannot be opened; `✕` deletes that saved workspace.
+  - **Skip** starts a fresh session with the default agent/shell.
+  - Enter/Space continues, Esc skips, the wheel scrolls long lists; dropping a
+    folder/file dismisses the splash and continues (a folder with no saved
+    layout becomes the window's project directory; with a saved layout the path
+    is inserted into the shell).
+- **Working directory changes** — `Ctrl+Shift+O` / palette **Open directory…**
+  opens a modal folder browser with an editable path field (`~`, `~/…` and
+  relative paths accepted, `Ctrl+U` clears), Up/Down/PageUp/PageDown
+  selection, Enter opens the highlighted folder or typed path, click support.
+  Choosing a folder as the project saves and closes the current workspace and
+  restores/starts that directory's workspace; choosing the already-open
+  directory simply opens a new tab.
 
-- **Per-directory workspace restore** — the tab/split layout is saved per
-  launch directory and restored the next time you start hiveField from that
-  directory. A wiped layout falls back to a fresh session
-- **Ten workspace slots** (`Ctrl+1`…`Ctrl+9`, `Ctrl+0`) — keep up to ten
-  independent layouts per launch directory. Switching slots saves the current
-  layout and restores the target slot's layout
-- **Background sessions** — sessions in hidden slots keep running; their agents
-  continue working and terminals retain scrollback. Switching back re-attaches
-  them exactly as you left them. A finished background agent fires the usual
-  completion notification
-- **Persistent sessions (tmux)** — opt in under Settings → Sessions and every
-  session runs as a tmux client named `hivefield-<key>`. Closing the window or
-  crashing only detaches the client; the shell and agent keep running, and the
-  next launch re-attaches to the same session through the key saved in the
-  panel layout. Use **Reattach background session…** in the palette to recover
-  sessions that outlived their saved layout, or **Kill detached background
-  sessions** to clean up. Requires tmux; without it sessions fall back to
-  normal PTYs. Closing a pane (`Ctrl+Shift+W`) still kills its tmux session
-- **Splash screen** — every launch shows a welcome screen with:
-  - **Continue latest** — resumes the saved layout for this directory
-  - Quick-start session buttons for the current directory
-  - **Recent projects** — every directory with a saved workspace, sorted by
-    most recently opened
-  - Click a project to open the default agent there; ✕ forgets a project
-  - Drop a folder anywhere to dismiss the splash and continue
-- **Default agent** (Settings → Agents) — the session that auto-opens on a
-  fresh start (splash Skip / Continue with no saved layout), for the **New
-  agent tab** shortcut (`Ctrl+Shift+T`), and when opening a recent project.
-  Pick any built-in or custom agent, the raw shell, or **Nothing** to start
-  with an empty workspace and choose a session yourself
-- **Workspaces sidebar** — shows every non-empty workspace slot (active
-  highlighted, green dot for saved layouts); click to switch, double-click to
-  rename. A workspace that is completely empty — no open panels and no
-  user-assigned name — goes away: it vanishes from the sidebar and command
-  palette, its saved layout is dropped from disk, and pressing its digit
-  again starts a fresh workspace there. Naming a workspace keeps it around
-  even when all its panels are closed
+## Sessions Sidebar & Panels
 
-## Sidebar & Session Info
-
-- **Agent palette** — drag an agent or raw term into the terminal area to spawn
-  it as a split (drop near an edge for split direction, middle for right-split)
-- **Running sessions** — every open session listed with mode icon, tab title,
-  working directory, and status glyph (active / `●` producing output / `✓`
-  finished). Click to focus, hover to close
-- **Workspace info** — shows the launch directory, git branch, number of repo
-  worktrees, and open session count
-- **Change summary toast** — when launched inside a git repository, hiveField
-  periodically compares the working tree with the commit it started from and
-  shows a dismissible toast with the files changed and added/deleted line counts
-  for each new change set
-- **Keyboard shortcut reminders** at the bottom of the sidebar
-- **Right sidebar** (`Ctrl+Shift+E` toggles it) — a **Git** tab with the current
-  branch/upstream and ahead/behind counts, fetch/pull/push, a commit box,
-  per-file stage/unstage/discard controls, local/remote branch switching,
-  branch creation/deletion, and a visual commit graph. Select any commit in
-  the graph to reset the branch to it (soft/mixed/hard rollback) or check it
-  out in detached HEAD. A **Files** tab shows a lazy-loading tree of the launch
-  directory (hidden files toggle); clicking a file inserts its shell-quoted
-  path into the active terminal. The sidebar collapses to a thin strip with
-  the » button
-- **Right-click context menu** — right-click a terminal pane for a styled,
-  keyboard-navigable menu: New session (every agent + raw term), New split
-  (all four directions relative to the clicked pane), Copy/Paste, Find,
-  Rename tab, and Close panel. Right-click a tab for split/rename/close.
-  `↑`/`↓` navigate, `→`/`Enter` open, `←`/`Esc` go back
-- **Command palette** (`Ctrl+Shift+P`) — fuzzy-find over every open pane and
-  common actions (new agent/raw tab or split, find, focus panes, rename,
-  close, send SIGINT to all panes, close all panes, settings). Live match
-  highlighting, `↑`/`↓` or `Ctrl+P`/`Ctrl+N` to move, `Enter` to run, `Esc`
-  to close
+- **Left sessions sidebar** — hidden by default; moving the pointer into the
+  left 10% edge reveals it, `Ctrl+Shift+L` pins it. It contains:
+  - **New session** agent drag sources (default marked ★, then visible
+    agents, then Shell). Click a source to launch it as a new tab, or drag it
+    over a pane to preview and create a split on that pane's edge.
+  - **Sessions** — every pane in the current workspace with active marker,
+    title, tab number, activity dot, and awareness state word (`starting`,
+    `working`, `waiting`, `idle`, `exited`). Click a row to focus that
+    pane/tab.
+  - `WS n/10` indicator and shortcut reminders; wheel scrolls both lists.
+- **File explorer** (`Ctrl+Shift+X` or palette **File explorer**) — panel on
+  the left showing the active pane's directory (falling back to the launch
+  directory), directories first then files alphabetically including hidden
+  entries. Up/Down/Left/Right move, Enter opens a directory or inserts a
+  file's shell-quoted path into the active pane and closes the panel, and
+  Backspace goes to the parent; clicking works too. Esc closes.
+- **Todo.txt panel** (`Ctrl+Shift+U` or palette **Todo.txt**) — overlay on
+  the right showing `todo.txt` from the active pane's directory (or launch
+  dir). Missing files show a message; there is no external file watcher, use
+  the palette's **Reload configuration files** or reopen the panel to refresh.
+  Space/Enter or clicking a row toggles completion, writing `x <today>` or
+  restoring the creation date. Up/Down select, PageUp/PageDown scroll, Home/End
+  jump, the wheel scrolls, and the scrollbar can be dragged. Esc closes.
+- **Git changes** (`Ctrl+Shift+G` or palette **Git changes**) — overlay on
+  the right with branch, ahead/behind, change count and changed files with
+  `A`/`M`/`?`/`U`/`R` state badges, refreshed in the background. The status
+  bar also shows the compact branch summary. Palette actions:
+  **Git: stage all changes** (`git add -A`), **Git: commit…** (stage all and
+  commit with a message form), **Git: discard tracked changes…** (type `yes`;
+  runs `git reset --hard HEAD`, leaving untracked files alone). There is no
+  per-file stage/discard, branch management, commit graph or remote UI.
+- **Settings overlay** (`Ctrl+Shift+,` or palette **Settings**) — tabs:
+  - **General**: all 10 themes by name; font size ±; font family cycle (System
+    monospace + detected monospace families); line height ±; bold weight
+    cycle 600/700/800; Copy on select; Cursor blink; background opacity ±
+    (0.4–1.0); Ligatures; Desktop notifications; Auto-balance panes; Default
+    agent cycle; Worktree base dir (opens an edit form). Changes apply live and
+    persist.
+  - **Agents**: default-agent stepper and a two-column checklist controlling
+    which agents appear in the sidebar/splash (default agent always shown).
+- **Context menu** — right-click a pane for Copy, Paste, Select all, Clear
+  scrollback, Copy last command output, Rerun last command, Split right, Split
+  down, Balance panes and Close pane. `↑`/`↓` move, Enter activates; disabled
+  entries are skipped.
+- **Command palette** (`Ctrl+Shift+P`) — multi-term case-insensitive filter
+  over built-in commands (with shortcuts shown), then matching snippets
+  (`snippet <name>`), agent launchers (`agent <id|label>`), environment
+  profiles (`env <name|kind>`), `remove env <name>`, and plugin commands
+  (`plugin <plugin|name|title>`). `↑`/`↓` navigate with scrolling, Enter runs,
+  Esc closes. There is no live-match highlighting in the palette.
+- **Form / prompt overlays** — git commit/discard, Docker/SSH add, worktree
+  base dir, and ntfy topic/server prompts: Tab/Up/Down move fields, Enter
+  advances/submits, Esc cancels, Backspace deletes.
+- **Keyboard shortcuts overlay** (`F1` or palette **Keyboard shortcuts**) —
+  lists every built-in command and its default shortcut.
+- **Diagnostics** — palette **Copy diagnostics** copies sorted `key: value`
+  lines with Vulkan backend diagnostics plus app version, renderer, launch
+  directory, shell, theme, zoom, font, tab/pane counts, broadcast and `TERM`.
+  It does not include the log file path.
+- **Reload configuration files** — re-reads snippets, agents, environments,
+  notifications, plugins, the tmux persistent flag and the persisted default
+  agent / visible agents / worktree base dir from disk, and refreshes open
+  file/todo panels.
+- **Toggle persistent tmux sessions** — flips `native-sessions.json`
+  `persistent` for newly spawned panes.
+- **Set ntfy topic… / Set ntfy server…** — edit and save the ntfy config; an
+  empty topic disables ntfy.
+- **Check for updates** — runs a background GitHub release check and toasts
+  the result (stable releases only; see [NATIVE_UPDATER.md](NATIVE_UPDATER.md)).
 
 ## Multiple Windows
 
-- `Ctrl+Shift+O` (also **File → Open Directory…** and the command palette)
-  opens a native folder picker and makes the chosen folder this window's
-  project, exactly like launching hiveField from a terminal there: its saved
-  workspace is restored (or the default agent starts there), later panes spawn
-  in it, and agent sessions get worktrees in that repository. Picking a recent
-  project on the welcome screen does the same
-- `Ctrl+Shift+N` (also **File → New Window** and the command palette) opens a
-  new app window
-- Every window is fully independent: its own tabs/splits, sessions, workspace
-  slots, and saved layout
-- A new window opens in the same launch directory as the one that created it
-- Each window's workspace is keyed by its own directory — run several projects
-  side by side
-- Closing a window ends the sessions it spawned
+`Ctrl+Shift+N` (or palette **New window**) spawns another `hivefield` process
+with `--cwd` set to the active pane's directory (and `--software-vulkan` when
+the current process uses it). Windows are independent processes with their own
+tabs, sessions, workspaces, settings updates and control-API port/token; the
+shared `native-api.json` discovery file is overwritten by each new window, so
+`--api-info` reports the most recently started one.
 
-## Search, Copy & Paste
+## Search, Selection, Copy & Paste
 
-- **Terminal search** (`Ctrl+Shift+F`) — searches the current pane's
-  scrollback. Matches highlight live as you type; `Enter`/`Shift+Enter` jump
-  next/previous match, `Alt+C` toggles case sensitivity, `Esc` closes.
-  Match counter shows `current/total` and turns red on no matches
-- **Copy** (`Ctrl+Shift+C`) — copies the active terminal's selection to the
-  system clipboard. Falls through when nothing is selected, so it never
-  clobbers `Ctrl+C`'s SIGINT
-- **Paste** (`Ctrl+Shift+V`) — pastes the clipboard into the active terminal
-  (bracketed-paste aware)
-- **Copy on select** and **middle-click paste** — both enabled by default and
-  toggleable in **Settings → General → Mouse**
-- `Ctrl+V`/`Ctrl+C` keep their native webview behavior
-- **Hyperlinks** — URLs in output are underlined; `Ctrl+click` (Cmd+click on
-  macOS) opens them in your system browser. Hover shows a hint tooltip
+- **Terminal search** (`Ctrl+Shift+F`) — regex or literal substring search over
+  the active pane's scrollback and visible grid, with live highlights and a
+  `current/total` counter. `Enter`/`Shift+Enter` jump to the next/previous
+  match, `Alt+R` toggles regex, `Alt+C` toggles case sensitivity, Esc closes.
+  Invalid regex shows an error message and red border; there is no whole-word
+  toggle.
+- **Selection** — left drag selects; double-click selects a word, triple-click
+  selects a line; dragging above/below the pane auto-scrolls and extends the
+  selection; the pane scrollbar (right edge) can be dragged or clicked. When a
+  program has mouse reporting enabled, hold **Shift** while dragging/clicking to
+  bypass reporting and use local selection (and local middle/right click,
+  wheel and scrollbar handling) so text stays selectable/copyable in
+  full-screen TUIs.
+- **Copy** (`Ctrl+Shift+C` or context menu) copies the active selection to the
+  system clipboard; **Paste** (`Ctrl+Shift+V` or `Ctrl+V`, context menu) writes
+  into the input target(s) with bracketed paste wrapped when the pane enabled
+  bracketed-paste mode. **Copy on select** is enabled by default and toggled in
+  Settings; it copies dragged and double/triple-click selections, while a plain
+  single click does not copy on release. Middle-click on a pane not in
+  mouse-reporting mode (or with Shift held) pastes.
+- **Hyperlinks** — OSC 8 links and bare URLs are detected; holding Ctrl shows
+  a pointer cursor and status-bar `Ctrl+click to open <url>` hint, and
+  Ctrl+click opens the URL in the system browser.
+- **Broadcast input** (`Ctrl+Shift+B`) — while on, keyboard input, IME commits,
+  pastes, snippet insertions and special-key clicks go to every live pane in
+  the current workspace (not hidden workspace slots). A `BROADCAST` indicator
+  appears in the status bar. Mouse wheel reporting and rerun-last-command
+  target only the pane under/active.
 
 ## Notifications & Terminal Bell
 
-- **Agent-done notifications** — when a background agent finishes (or the
-  window is unfocused), hiveField fires a desktop notification and/or an ntfy
-  push notification (configurable in Settings)
-- **ntfy push** — supports a custom server (default `https://ntfy.sh`), topic,
-  and optional access-token auth. A "Test" button in Settings verifies each
-  channel
-- **Terminal bell** — when a session prints the BEL character, hiveField plays
-  a synthesized bell tone (Web Audio, no audio files) and optionally raises a
-  desktop notification naming the ringing tab. Both halves are togglable in
-  **Settings → Terminal bell**. Notification bursts (e.g. `echo -e '\a\a\a'`)
-  are throttled to one per few seconds
+- **Desktop / ntfy notifications** for background agent awareness transitions
+  (`working→waiting`, `working→exited`, `waiting→exited`) when the pane is not
+  the active focused pane. Desktop notifications use `notify-send` (Linux),
+  `osascript` (macOS) or PowerShell toasts (Windows); ntfy posts to the
+  configured server/topic. There is no access-token field, test button, or
+  notification settings page in this build — desktop is toggled in Settings
+  and ntfy topic/server via palette prompts.
+- **Terminal bell** (`BEL`) — when the window is unfocused, a bell requests
+  user attention from the windowing system. There is no synthesized bell
+  sound or bell-specific notification.
 
-## Appearance & Themes
+## Appearance, Fonts & Accessibility
 
-- **Color themes** — Catppuccin Mocha/Latte, Nord, Dracula, Monokai, One Dark,
-  Gruvbox, Solarized Light/Dark, GitHub Dark/Light, Tokyo Night, Rosé Pine
-  (dark and Dawn), Kanagawa Wave, Everforest Dark, Abyss, and High Contrast
-  Dark/Light. Drives both the terminal palette and window chrome (sidebar,
-  tabs, modals, search bar)
-- **Accessibility** — a high contrast dark/light theme pair with WCAG
-  AAA-readable text, plus reduce motion, always-show focus indicators, and
-  reduce transparency toggles in **Settings → Accessibility** (the OS
-  reduced-motion preference is always honored)
-- **Special-keys bar** — a compact row above the status bar with Esc, Tab,
-  Shift+Tab, Ctrl+C/D/Z/L, arrows, Home/End, PgUp/PgDn and `|` `-` `/`
-  buttons. Clicking writes the key to the active session; the buttons never
-  steal terminal focus. Toggle with `Ctrl+Shift+K`, the palette, or
-  Settings → Rendering
-- **Background opacity** — below 1 makes the terminal translucent with a
-  backdrop blur (requires a compositor with transparent window support; see
-  [TRANSPARENCY.md](TRANSPARENCY.md) for the per-platform status)
-- **Font** — configurable family, size, weight, line height, letter spacing
-- **Font ligatures** — DOM renderer merges cells into spans with the `calt`
-  OpenType feature enabled, so programming fonts (Fira Code, Maple Mono,
-  JetBrains Mono, etc.) render `->`, `=>`, `!=` as joined glyphs. Toggle in
-  Settings
-- **Font-size zoom** — `Ctrl+=`/`Ctrl+-` adjust live (persisted); `Ctrl+0`
-  resets to the configured default
-- **Cursor blink** (on by default, toggle in Settings)
-- Full **Unicode / UTF-8** support — incremental UTF-8 decoding on the Rust
-  side, xterm.js Unicode 11 on the UI
+- **Themes** — 10 built-in: Hive Dark, Hive Light, Nord, Gruvbox Dark, Dracula,
+  Monokai, One Dark, Tokyo Night, High Contrast Dark, High Contrast Light.
+  `Ctrl+Shift+K` cycles to the next theme; the settings overlay picks any.
+- **Fonts** — configurable size, family (`System monospace` or a detected
+  monospace family), line height, bold weight, and optional programming-font
+  ligatures (shaped/cached by cosmic-text + swash).
+- **Zoom** — `Ctrl+Shift+=` / `Ctrl+Shift+-` adjust 50%–300%, `Ctrl+Shift+0`
+  resets to 100%.
+- **Opacity** — terminal background alpha between 0.4 and 1.0 (default 1.0).
+  Revealing the desktop requires `--transparent` and a compositor; see
+  [TRANSPARENCY.md](TRANSPARENCY.md). There is no blur.
+- **Cursor blink** — on by default, toggle in Settings.
+- **Special-keys bar** (`Ctrl+Shift+S`) — a strip above the status bar with
+  clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home, End, PgUp, PgDn, and `| ~ / -`
+  buttons. Clicking writes the key sequence to the input target(s) and respects
+  application-cursor and Kitty keyboard modes.
+- **High contrast** — High Contrast Dark/Light themes plus a high-contrast
+  dark/light palette are available; there are no reduce-motion, focus-indicator
+  or reduce-transparency toggles.
 
 ## Prompt Snippets
 
-- `Ctrl+Shift+P` → **Insert prompt…** opens a picker of named prompt snippets
-- Picking one pastes its text into the active terminal (bracketed-paste aware)
-- Ships with defaults (explain code, review changes, write/fix tests, debug,
-  summarize changes) — all editable in **Settings → Snippets**
-- Add, edit, and remove your own snippets; persisted in `settings.json`
+`snippets.json` in the config directory holds `[{ "name", "text" }]`. Entries
+are offered in the palette as **Snippet: `<name>`** (filter `snippet <name>`)
+and inserting one writes its text into the active pane (or all input targets
+while broadcasting). There are no built-in snippets and no snippet editor UI;
+edit the file and run **Reload configuration files**.
 
 ## Drag & Drop
 
-- **File/folder drop** — drop from your file manager onto a terminal pane. The
-  pane lights up with a *release to insert path* hint, and paths are
-  shell-quoted (single quotes with `'\''` escaping) at the cursor. Drops that
-  miss every pane go to the active session
-- **Splash screen drop** — dropping a folder anywhere dismisses the splash and
-  continues (the folder lands in the resumed shell, or becomes the session
-  directory when nothing is saved here)
+- **Dropping a file/folder on a terminal pane** (when not on the splash screen)
+  writes its shell-quoted path into the active pane's PTY at the cursor.
+- **Dropping onto the splash screen** dismisses it and continues as described
+  in Workspaces (`splash_drop`).
+- Dragging an agent source from the sidebar onto a pane splits it there;
+  dragging a tab onto the terminal area merges it as a split.
 
 ## Keybindings
 
-- Every keyboard shortcut is rebindable in **Settings → Keybinds** — click a
-  binding and press the new keys, `Backspace` unbinds, `Esc` cancels
-- **Search keybindings** — the Keybinds tab has a live filter: type any part of
-  an action name, group, or key combo (`ctrl t` finds `Ctrl+Shift+T`).
-  **Command palette → Keybindings…** jumps straight there with the search field
-  focused
-- Changes apply instantly and persist
-- Sidebar shortcuts, palette details, and context-menu hints follow the
-  configured bindings
-
-## Keybind reference
-
-Default bindings, as shipped (all rebindable):
+Shortcuts are fixed in this build (there is no keybinding editor or keybinding
+search). Global shortcuts are handled before terminal input; unmatched keys go
+to the active pane (or all live panes during broadcast). `Ctrl+C` without
+Shift is not a shortcut and reaches the shell.
 
 | Action | Default |
-| --- | --- |
-| New agent tab | `Ctrl+Shift+T` |
-| Open directory… | `Ctrl+Shift+O` |
+|---|---|
+| New tab (default agent/shell) | `Ctrl+Shift+T` |
 | New window | `Ctrl+Shift+N` |
-| Close active panel | `Ctrl+Shift+W` |
-| Reopen last closed session | `Ctrl+Shift+Z` |
-| Rename active tab | `Ctrl+Shift+R` |
-| Paste clipboard | `Ctrl+Shift+V` |
-| Copy selection | `Ctrl+Shift+C` |
-| Find in terminal | `Ctrl+Shift+F` |
-| Command palette | `Ctrl+Shift+P` |
-| Toggle command blocks | `Ctrl+Shift+K` |
-| Previous / next command block | `Ctrl+Shift+ArrowUp` / `Ctrl+Shift+ArrowDown` |
-| Jump to last failed command | `Ctrl+Shift+J` |
-| Toggle right sidebar | `Ctrl+Shift+E` |
-| Open settings | `Ctrl+,` |
-| Focus pane left / down / up / right | `Ctrl+H` / `Ctrl+J` / `Ctrl+K` / `Ctrl+L` |
-| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Maximize active pane | `Ctrl+Shift+M` |
+| Open directory picker | `Ctrl+Shift+O` |
+| Split right / split down | `Ctrl+Shift+D` / `Ctrl+Shift+E` |
 | Balance panes | `Ctrl+Shift+A` |
-| Fullscreen active pane | `Ctrl+F` |
-| Increase / decrease font size | `Ctrl+=` / `Ctrl+-` |
-| Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
+| Close pane | `Ctrl+Shift+W` |
+| Rename tab | `Ctrl+Shift+R` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (also `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp`) |
+| Copy selection / paste | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) |
+| Find in terminal | `Ctrl+Shift+F` (`Alt+R` regex, `Alt+C` case) |
+| File explorer | `Ctrl+Shift+X` |
+| Todo.txt panel | `Ctrl+Shift+U` |
+| Git changes | `Ctrl+Shift+G` |
 | Toggle broadcast input | `Ctrl+Shift+B` |
-| Toggle special keys bar | `Ctrl+Shift+K` |
+| Command palette | `Ctrl+Shift+P` |
+| Settings | `Ctrl+Shift+,` |
+| Next theme | `Ctrl+Shift+K` |
+| Zoom in / out / reset | `Ctrl+Shift+=` (or `+`) / `-` / `0` |
+| Scroll to top / bottom | `Ctrl+Shift+Home` / `Ctrl+Shift+End` |
+| Previous / next prompt | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` |
+| Toggle sidebar | `Ctrl+Shift+L` |
+| Toggle special-keys bar | `Ctrl+Shift+S` |
+| Switch workspace 1–10 | `Ctrl+1` … `Ctrl+9`, `Ctrl+0` |
+| Keyboard shortcuts overlay | `F1` |
+| Quit | `Ctrl+Shift+Q` |
 
-## Configuration
+## Configuration Reference
 
-All settings are persisted in the app's config directory (`settings.json`)
-with a `localStorage` fallback:
+All files live in `<config>/dev.hivefield.terminal/` (see
+[NATIVE_VULKAN.md](NATIVE_VULKAN.md#configuration-and-state-files) for exact
+fields):
 
-| Category | Options |
-|----------|---------|
-| **Font** | Family, size (6–48), weights, line height, letter spacing, ligatures |
-| **Unicode** | Unicode 11 (full) or Unicode 6 (compat) width tables |
-| **Theme** | 19 built-in themes (incl. high contrast), background opacity |
-| **Rendering** | Cursor blink, minimum contrast ratio, special-keys bar |
-| **Accessibility** | Reduce motion, always-show focus indicators, reduce transparency |
-| **Sessions** | tmux-backed persistent sessions (survive window close / crash) |
-| **Agents** | Show/hide built-in agents, define custom agents (name + command line), choose a default agent — or none, to open with an empty workspace |
-| **Worktrees** | Base directory for auto-created worktrees (default `/tmp`) |
-| **Environments** | Docker/SSH profiles, default environment, per-agent routing, root/privileged/host-network, X11 forwarding |
-| **Mouse** | Copy on select, middle-click paste |
-| **Notifications** | Desktop notifications on/off, ntfy server/topic/token |
-| **Terminal Bell** | Sound on/off, notification on/off |
-| **Keybinds** | Remap any shortcut |
-| **Snippets** | Prompt snippet library |
+- `native-settings.json` — theme, zoom, font family/size, line height, bold
+  weight, copy-on-select, cursor blink, opacity, ligatures, default agent,
+  visible agents, worktree base dir, auto-balance panes.
+- `native-workspace-<hash>.json` — ten saved workspace slots per directory.
+- `native-agents.json`, `snippets.json`, `native-environments.json`,
+  `native-notifications.json`, `native-sessions.json`, `plugins/` — loaded at
+  startup and on **Reload configuration files**.
+- `native-api.json` — control API discovery for the running window.
+- `logs/hivefield.log` — append-only info-level log.
 
-## Diagnostics
+## CLI, Diagnostics, Demo & Logs
 
-- **Copy diagnostics** (command palette) — copies a flat environment context
-  blob to the clipboard for pasting into bug reports: app version, OS/arch,
-  install dir, launch dir, git repo/commit (when inside one), settings schema
-  version, worktree base dir, and the log file path
-- `hivefield --doctor` prints the same blob as pretty JSON to stdout and
-  exits without opening the app (on Windows release builds the console is
-  hidden, so use the palette action there)
-
-## Experimental TUI
-
-`hivefield --tui` runs a terminal-only alternative to the GUI in the current
-directory. It spawns the same real `$SHELL` PTYs, one per tab, and emulates
-the ANSI output (colours, cursor movement, scroll regions, alternate screen,
-window titles, 5,000 lines of scrollback) in the terminal you launched it
-from.
-
-| Key | Action |
-|-----|--------|
-| `F1` | show/hide help |
-| `F2` | new shell tab in the launch directory |
-| `F3` | close the active tab (closing the last tab quits) |
-| `F4` / `F5` | next / previous tab |
-| `F6` / `F7` (`Shift+PgUp`/`Shift+PgDn`) | scroll up / down |
-| `F10` | quit and terminate every shell |
-
-Everything else — including `Ctrl+C`, arrows and `Alt` chords — is forwarded
-to the active shell, so agents run exactly as they do in the GUI. The TUI is
-experimental and intentionally minimal: no splits, agent worktrees, settings,
-workspace persistence, mouse reporting or inline images. `--tui` requires an
-interactive stdout; Windows release builds hide the console, so launch it from
-a terminal that allocates one.
-
-## Compatibility demo
-
-- **hiveField Demo** launcher (Linux application menu, macOS Launchpad,
-  Windows Start Menu) or `hivefield --demo` — opens a throwaway sample project
-  in the app data directory with two shells and the Todo.txt pane, plus a
-  compatibility report for the host: shell, PTY device, UTF-8 locale, inline
-  image support, WebView version, and git availability. Safe to edit or
-  delete; the next launch recreates missing files.
-- `hivefield --demo-prepare` creates the sample files and prints the project
-  path without opening the app (useful for provisioning scripts); the full
-  project is also created by the first `--demo` launch.
-- Installers honor `HF_DEMO_DIR` (project location) and `HF_NO_DEMO=1` (skip
-  the project and launcher).
-
-## Logs
-
-Backend logs go to `<app log dir>/hivefield.log` (the exact path is in the
-diagnostics blob):
-
-- Linux: `~/.local/share/dev.hivefield.terminal/logs/hivefield.log`
-- macOS: `~/Library/Logs/dev.hivefield.terminal/hivefield.log`
-- Windows: `%LOCALAPPDATA%\dev.hivefield.terminal\logs\hivefield.log`
-
-The file rotates at 2 MB, keeping up to 3 timestamped archives. Debug builds
-also mirror log output to stderr. Set `HF_LOG` (or `RUST_LOG`) to control the
-level, e.g. `HF_LOG=debug`, `HF_LOG=hivefield_lib=debug` or
-`HF_LOG=info,hivefield_lib::pty=trace`.
-
-Panics are captured by a hook that appends the thread name, location, panic
-payload and a backtrace to the same log before the unchanged default hook
-prints to stderr.
+- `hivefield --doctor` prints Vulkan backend/device diagnostics and exits.
+- `hivefield --api-info` prints the running window's control API
+  `{url, token, pid}` JSON (or writes the note/`{}` when not running).
+- `hivefield --check-updates` / `--download-update` / `--apply-update` — see
+  [NATIVE_UPDATER.md](NATIVE_UPDATER.md); the palette's **Check for updates**
+  runs the same check in a worker thread.
+- `hivefield --demo` creates/reuses a sample project with `README.md` and
+  `todo.txt` under `<config>/dev.hivefield.terminal/demo` and launches there
+  (the normal splash screen appears). There is no compatibility report and no
+  `--demo-prepare` flag.
+- Logs append to `<config>/dev.hivefield.terminal/logs/hivefield.log`;
+  debug builds and `HIVEFIELD_LOG=1` also write to stderr. The logger is fixed
+  at Info level and does not rotate files. There is no panic hook.

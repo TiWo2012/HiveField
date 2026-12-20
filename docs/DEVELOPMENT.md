@@ -1,104 +1,126 @@
 # Development
 
-> **Note:** the Tauri/bun development workflow described here no longer
-> applies. See the Development section of [NATIVE_VULKAN.md](NATIVE_VULKAN.md)
-> for the native Cargo workspace workflow.
-
-Building, checking, releasing, and contributing to hiveField Terminal.
-
-- [Requirements](#requirements)
-- [Development setup](#development-setup)
-- [Checks before committing](#checks-before-committing)
-- [Build a release](#build-a-release)
-- [Contributing](#contributing)
+Building, testing and contributing to the native hiveField Terminal app.
+Release cutting is covered in [RELEASING.md](RELEASING.md); architecture details
+are in [ARCHITECTURE.md](ARCHITECTURE.md) and [NATIVE_VULKAN.md](NATIVE_VULKAN.md).
 
 ## Requirements
 
-- **Rust** (stable) with Tauri v2 system dependencies
-  ([see Tauri docs](https://v2.tauri.app/start/prerequisites/))
-- **Bun** — used as the package manager, bundler, and test runner
-- **Linux**: `build-essential`, `pkg-config`, `libwebkit2gtk-4.1-dev`,
-  `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`
-- **macOS**: Xcode Command Line Tools
-- **Windows**: Microsoft Visual Studio C++ Build Tools, WebView2
+- **Rust** (stable) with Cargo, workspace resolver 2.
+- **A Vulkan runtime/driver** on Linux/Windows, or MoltenVK on macOS. For CPU
+  testing, install Mesa lavapipe or SwiftShader and pass `--software-vulkan`
+  (software rendering is never enabled implicitly).
+- **Linux build dependencies** (matching CI's `ubuntu-24.04` job):
+  `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev
+  libxcb1-dev libxkbcommon-x11-dev libfontconfig1-dev`.
+- **Windowed smoke test** extras: `xvfb-run`, `xdotool`, `ffmpeg` (optional;
+  the script skips if missing).
+- **Bun** only for `scripts/version.ts` and `scripts/install-assets.test.ts`.
+- **Git** for worktree features and git-panel tests (tests skip cleanly when
+  unavailable).
 
-## Development setup
+## Build and run
 
 ```sh
-# Install frontend dependencies
-bun install
-
-# One-time: install the repository Git hooks (core.hooksPath -> .githooks)
-bun run setup
-
-# Build the Rust backend
-(cd src-tauri && cargo build)
-
-# Launch in dev mode (builds once; no file watching, hot reload or dev server)
-bun run tauri dev
-# or directly:
-bun run dev
+cargo build --workspace                 # all crates (debug)
+cargo build --release -p hivefield-app  # release binary: target/release/hivefield
+cargo run -p hivefield-app              # run debug app
+cargo run -p hivefield-app -- --doctor  # Vulkan device report, no window
 ```
 
-Dev launches disable Tauri's file watcher and built-in static dev server
-(`--no-watch --no-dev-server`), so merging branches or changing files does not
-rebuild or restart the running app. Re-run the command to pick up changes.
-
-`bun run setup` installs the checked-in `.githooks/pre-commit` hook, which runs
-`bun run build`, the TypeScript typecheck, and `cargo test` when the commit
-touches frontend or Rust files. Use `git commit --no-verify` (or
-`HF_SKIP_PRECOMMIT=1`) to bypass it for a work-in-progress commit.
+`package.json` shortcuts wrap the same commands: `bun run build` (release
+binary), `bun run dev` (`cargo run -p hivefield-app`), `bun run test`
+(`cargo test --workspace`), `bun run lint` (`cargo fmt --all -- --check` +
+`cargo clippy --workspace --all-targets -- -D warnings`), `bun run format`
+(`cargo fmt --all`), and `bun run smoke`.
 
 ## Checks before committing
 
 ```sh
-bun run build          # bundle frontend
-bunx tsc --noEmit      # typecheck
-bun test               # frontend tests + docs drift guards
-bun run test:coverage  # same tests + project-wide coverage floors (./coverage)
-bun run check          # Biome lint + format check (no writes)
-(cd src-tauri && cargo test)  # Rust tests
-(cd src-tauri && cargo fmt --check)                          # Rust formatting
-(cd src-tauri && cargo clippy --all-targets -- -D warnings)  # Rust lints
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace
+cargo test --workspace
+bun scripts/version.ts check          # when touching version files
+bun test scripts/                      # release asset naming contract
+./scripts/native-smoke.sh             # optional windowed smoke test
 ```
 
-`bun run format` rewrites TypeScript/CSS/JSON with Biome; `cargo fmt` does the
-same for the Rust sources.
+`bun run version:check` is equivalent to `bun scripts/version.ts check`;
+`bun run lint` runs fmt check + clippy. The workspace currently has no separate
+TypeScript/frontend build or lint step (the Tauri frontend was removed).
 
-## Build a release
+## Environment variables
 
-Tagged releases are built and published by the `Release` GitHub workflow, not
-by hand. The version is single-sourced across `package.json`,
-`src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`:
+| Variable | Purpose |
+|---|---|
+| `VK_ICD_FILENAMES` / `VK_DRIVER_FILES` | Select the Vulkan ICD, e.g. a CPU ICD for GPU tests |
+| `HF_VK_TEST_CPU_ICD` | CPU ICD path for the `software_gate` integration test (skipped when unset/unavailable) |
+| `HF_CPU_ICD` | CPU ICD path for `scripts/native-smoke.sh`; also makes the smoke script assert that CPU devices are refused without `--software-vulkan` |
+| `HF_VK_VALIDATION=1` | Honored by default `VkOptions` (tests); the app itself enables validation with `--validation` |
+| `HIVEFIELD_LOG=1` | Mirror log lines to stderr in release builds (debug builds always do) |
+| `HIVEFIELD_NO_UPDATE_CHECK=1` | Skip the silent startup update check in release builds |
+| `HF_SMOKE_OUT` | Directory where `native-smoke.sh` keeps screenshots/logs (default temporary dir) |
+
+## Test suites
+
+`cargo test --workspace` runs unit tests in every crate plus:
+
+- `crates/hivefield-term/tests/vt.rs` — VT behavior through real escape
+  sequences and reflow.
+- `crates/hivefield-render/tests/render.rs` — mock-backend draw-list assertions
+  and real Vulkan offscreen pixel tests.
+- `crates/hivefield-gfx-vk/tests/offscreen.rs` — RHI clear/draw/readback on the
+  visible Vulkan device.
+- `crates/hivefield-gfx-vk/tests/software_gate.rs` — CPU device refusal/allowed
+  in its own process.
+
+On machines with only a CPU Vulkan device, point `VK_ICD_FILENAMES` and
+`VK_DRIVER_FILES` at its ICD JSON and set `HF_VK_TEST_CPU_ICD` too. The current
+suite has roughly 320+ tests.
+
+`scripts/native-smoke.sh` builds the debug `hivefield` binary and runs it under
+Xvfb with an isolated config/data/cache directory, driving the UI with
+`xdotool` and checking screenshots changed and persisted files/logs (workspace
+restore, theme, settings, todo toggle, log file, open directory). It uses the
+machine's Vulkan device unless `HF_CPU_ICD` is set, in which case it passes
+`--software-vulkan` and verifies that `--doctor` refuses the CPU device without
+the flag.
+
+## Continuous integration
+
+`.github/workflows/test.yml` runs:
+
+1. **checks** (Ubuntu): `bun scripts/version.ts check` and
+   `bun test scripts/install-assets.test.ts`.
+2. **native-linux** (Ubuntu 24.04): installs lavapipe, X11/Wayland build deps,
+   Xvfb/xdotool/ffmpeg, runs `cargo test --workspace` with the CPU ICD and
+   `./scripts/native-smoke.sh`.
+3. **native-macos** (macOS 15 arm64): installs MoltenVK, builds release, runs
+   `cargo test --workspace` with MoltenVK's ICD.
+4. **native-windows** (windows-latest): builds release and compiles tests
+   (`cargo test --workspace --no-run`); tests are not executed on Windows in CI.
+
+## Release build
 
 ```sh
-bun run version:check       # fail if the version files disagree
-bun run version:bump patch  # rewrite all three files (+ Cargo.lock)
+cargo build --release -p hivefield-app
 ```
 
-A push to `master` publishes a build release (`v0.1.2-build.12`) and a push
-to `dev` publishes a dev prerelease (`v0.1.2-dev.12`). To cut a clean release,
-run **Actions → Release → Run workflow** with a `version` or
-`bump` input; `dry_run` builds every artifact without publishing. See
-[RELEASING.md](RELEASING.md) for the full process, tag rules, and
-changelog generation.
-
-For a local build:
-
-```sh
-bun run tauri build
-```
-
-Outputs are in `src-tauri/target/release/bundle/`.
+Local builds report the plain `CARGO_PKG_VERSION`; there is no embedded build
+number. Tagged releases are built and published by
+`.github/workflows/release.yml` (see [RELEASING.md](RELEASING.md)). Version
+files are `package.json`, root `Cargo.toml` (`[workspace.package].version`) and
+the five workspace entries in `Cargo.lock`; use
+`bun scripts/version.ts show|check|bump|verify-tag` (or the `version:*` scripts
+in `package.json`) rather than hand-editing.
 
 ## Contributing
 
-1. Create a feature branch from `dev`
-2. Make your changes, commit early and often
-3. Run `bun run setup` once to install the pre-commit hook
-4. Run `bun run build`, `bunx tsc --noEmit`, `bun test`, `bun run check`, and
-   `cargo test` / `cargo fmt --check` / `cargo clippy` in `src-tauri/` before
-   opening a PR
-5. Open a pull request against `dev`
+1. Branch from `dev`.
+2. Keep the Cargo workspace format/clippy/build/test checks green (and the
+   version/asset checks when touching those files).
+3. Update the relevant docs under `docs/` and `README.md` with behavior changes.
+4. Open a pull request against `dev`.
 
-See [AGENTS.md](../AGENTS.md) for agent workflow conventions used in this repo.
+See [AGENTS.md](../AGENTS.md) for repository workflow rules.

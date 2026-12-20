@@ -1,141 +1,125 @@
 ---
 name: hivefield-control
-description: Control the running hiveField Terminal app over its local-only HTTP API. Use when an agent needs to open, split, focus or close terminal panes, send input to a shell/agent, read terminal output, switch workspaces, toggle broadcast, change settings, or run git/file operations inside hiveField.
+description: Control the running native hiveField Terminal app over its local-only HTTP API. Use when an agent needs to inspect status/panes/tabs, open tabs, split or close panes, send input to a shell/agent, or change theme/zoom/font size inside hiveField.
 ---
 
-# Controlling hiveField
+# Controlling hiveField (native app)
 
-hiveField has a loopback-only HTTP API (`http://127.0.0.1:4777` by default)
-that gives you full control of the running terminal: panes, tabs, PTY
-sessions, workspaces, settings, git and files. Use it instead of asking the
-user to click around.
+hiveField is a native Rust terminal app. Its local API is loopback-only on
+`127.0.0.1` with an **ephemeral port** (not a fixed port) and exposes status,
+panes, tabs, input and theme/zoom/font-size settings. It has no git, file,
+workspace/window or notification endpoints in this build.
 
 Full reference: `docs/API.md` in the hiveField repo.
 
 ## 1. Discover the URL and token
 
+The app writes `<config>/dev.hivefield.terminal/native-api.json` at startup
+(mode `0600`) and removes it on graceful exit:
+
 ```sh
-INFO=$(hivefield --api-info)       # prints JSON even when the app is running
+INFO=$(hivefield --api-info)       # pretty JSON; prints {} + stderr note if not running
 URL=$(echo "$INFO" | jq -r .url)
 TOKEN=$(echo "$INFO" | jq -r .token)
 ```
 
-If `hivefield` is not on PATH, read the token file:
-`~/.config/dev.hivefield.terminal/api-token` on Linux,
-`~/Library/Application Support/dev.hivefield.terminal/api-token` on macOS,
-`%APPDATA%\dev.hivefield.terminal\api-token` on Windows.
-
-All requests except `GET /v1/health` need:
+The JSON is `{"url","token","pid"}`. The token is a random 64-hex-character
+string, new on every launch. Every `/api/*` request needs:
 
 ```
 Authorization: Bearer $TOKEN
 ```
 
-`?window=<label>` targets a specific app window (default: focused, else
-`main`). Successful responses are `{"ok":true,"data":…}`; failures are
-`{"ok":false,"error":…}` with a 4xx/5xx status.
+A non-loopback `Host` header is rejected with `403`, a bad/missing token with
+`401`. Successful responses are the route's JSON value directly (no
+`{ok,data}` wrapper); errors are `{"ok":false,"error":"..."}` with a 4xx/5xx
+status. If the request fails with 401, the app may have restarted: re-run
+`hivefield --api-info` for the new token/URL.
 
 ## 2. Look before you act
 
 ```sh
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/state" | jq
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/status" | jq
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/panes" | jq
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/tabs" | jq
 ```
 
-This returns every pane (`id`, `title`, `mode`, `cwd`, `sessionId`, `active`)
-plus live sessions, parked sessions, current workspace slot and broadcast
-state. A **pane** is UI layout; a **session** is the PTY you type into. Use
-`sessionId` for input/output and `panelId` for layout.
+`/api/status` returns `version`, `backend`, `device`, `software`, `theme`,
+`zoom`, `font_size`, `active_workspace` (0-based), `tabs`, `panes`,
+`broadcast`, `launch_dir`.
 
-## 3. Create and arrange panes
+`/api/panes` returns objects with `id`, `title`, `tab`, `cwd`, `cols`, `rows`,
+`active`, `exited`, `activity`, `state` (`running` or `exited`). Use `id` to
+target input/close. `/api/tabs` returns `{index,title,active,panes:[ids]}`.
+
+## 3. Open, split and close
 
 ```sh
-# New tab in the active group (mode = opencode|pi|codex|claude|gemini|aider|cursor|raw|…)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"mode":"opencode"}' "$URL/v1/panes"
+# Open a tab using the app's configured default agent/shell
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "$URL/api/tabs" | jq
 
-# Split to the right of an existing pane, starting in a specific directory
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"mode":"raw","cwd":"/path/to/project","direction":"right"}' \
-  "$URL/v1/panes/panel-3/split"
+# Split the active pane horizontally or vertically
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"axis":"horizontal"}' \
+  "$URL/api/panes/split" | jq
 
-# Focus, zoom, rename, close
-curl -s -X POST -H "Authorization: Bearer $TOKEN" "$URL/v1/panes/panel-3/focus"
-curl -s -X POST -H "Authorization: Bearer $TOKEN" "$URL/v1/panes/panel-3/zoom"
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"title":"build"}' "$URL/v1/panes/panel-3/rename"
-curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$URL/v1/panes/panel-3"
+# Close a specific pane (omit "pane" to close the active pane)
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"pane":2}' \
+  "$URL/api/panes/close" | jq
 ```
 
-Create/split return `{pane, sessionId}` after the PTY has started. `direction`
-is `left|right|above|below|within`; omit it for a tab.
+`POST /api/tabs` starts the configured default agent/shell (it does not accept
+an agent mode parameter). There is no focus, rename, zoom-pane or kill-session
+endpoint.
 
-## 4. Drive a session and read what happened
+## 4. Send input
 
 ```sh
-SID=12
-# Type text (add \r yourself to submit) …
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"data":"bun test\r"}' "$URL/v1/sessions/$SID/input"
+# Write text to a specific pane; include \r to submit a command
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"pane":2,"data":"echo hello\r"}' "$URL/api/input" | jq
 
-# … or use a named key
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"key":"ctrl+c"}' "$URL/v1/sessions/$SID/key"
-
-# Incremental transcript (2 MB rolling buffer). Pass the returned `next`
-# as `offset` next time; stripAnsi=1 gives readable plain text.
-curl -s -H "Authorization: Bearer $TOKEN" \
-  "$URL/v1/sessions/$SID/output?offset=0&stripAnsi=1" | jq -r .data
-
-# Long-poll for a result instead of sleeping. Defaults to new output only.
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"pattern":"Tests passed","timeoutMs":120000}' \
-  "$URL/v1/sessions/$SID/wait"
+# Omit "pane" to target the active pane — or every live pane while broadcast is on
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"data":"\u0003"}' "$URL/api/input" | jq
 ```
 
-`wait` returns `{matched, timedOut, next, data}`. Use `idleMs` to wait for a
-quiet prompt instead of a specific string.
+The response is `{"ok":true,"targets":[ids]}` (exited panes are skipped). The
+API cannot read terminal output or wait for output; use the visible window or
+another way to inspect results.
 
-## 5. Everything else
+## 5. Settings
 
 ```sh
-# Workspaces (1–10), broadcast-to-all-panes, right sidebar
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/workspaces"
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"slot":2}' "$URL/v1/workspaces/switch"
-curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"enabled":true}' "$URL/v1/broadcast"
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/settings" | jq
 
-# Settings (live + persisted)
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/settings"
-curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"fontSize":16,"theme":"nord"}' "$URL/v1/settings"
-
-# Git (target window's repo)
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/git/status"
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"message":"Fix tests","stageAll":true}' "$URL/v1/git/commit"
-
-# Files inside the launch directory (write is scoped, symlink-safe)
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/files?path=src"
-curl -s -H "Authorization: Bearer $TOKEN" "$URL/v1/files/content?path=todo.txt"
-curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"path":"todo.txt","content":"x 2026-01-01 2026-01-01 done\n"}' \
-  "$URL/v1/files/content"
-
-# Generic UI action (GET /v1/actions lists them)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"action":"state.get","params":{}}' "$URL/v1/action"
+curl -s -X PATCH -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"theme":"Nord","zoom":1.25,"font_size":16}' \
+  "$URL/api/settings" | jq
 ```
+
+`GET /api/settings` returns `{theme,zoom,font_size,font_family}`. PATCH accepts
+any subset of `theme` (case-insensitive built-in name), `zoom` (0.5–3.0) and
+`font_size` (6–48), applies live and persists to `native-settings.json`. The
+response is the updated settings object.
+
+## Web console
+
+`GET /` serves the embedded console publicly (no project data). Open
+`http://127.0.0.1:<port>/?token=<token>` to connect, or paste the token into
+its gate. It uses the same `/api/*` endpoints.
 
 ## Rules of thumb
 
-- The API is **loopback-only by design**. Never try to expose it on
-  `0.0.0.0` or share the token.
-- `POST /input` and `/key` type into a real shell. Prefer opening a dedicated
-  pane for experimental/destructive work and closing it afterwards.
-- Closing an agent pane tears down its throwaway git worktree (normal hiveField
-  behaviour); don't close a pane you still need.
-- Keep polling `output` with `next` rather than re-reading `offset=0`, or you
-  will re-process the same transcript.
-- If a request fails with 401, re-run `hivefield --api-info`; the token may
-  have been rotated (delete the token file and restart the app).
+- The API is **loopback-only by design**. Never try to expose it on `0.0.0.0`
+  or share the token.
+- `POST /api/input` types into a real shell/agent. Prefer opening a dedicated
+  tab for experimental/destructive work and closing it afterwards.
+- Closing an agent pane tears down its throwaway git worktree (uncommitted
+  changes in it are discarded).
+- Each app window is a separate process with its own port/token; the shared
+  `native-api.json` belongs to the most recently started window.

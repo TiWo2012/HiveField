@@ -1,10 +1,12 @@
 #!/bin/sh
-# Pre-commit checks for hiveField Terminal.
+# Pre-commit checks for hiveField Terminal (native Cargo workspace).
 #
-# Installed by `bun run setup`, which points Git at `.githooks/` through
-# `core.hooksPath`. Mirrors the checks AGENTS.md asks for before a commit:
-# the frontend bundle/typecheck and the Rust tests. Checks only run for the
-# side of the tree that changed, so a docs-only commit stays instant.
+# This hook is optional; install it with `git config core.hooksPath .githooks`
+# if you want local checks. It mirrors the checks AGENTS.md asks for before a
+# commit, scoped to the files being staged:
+#   - Rust changes: `cargo test --workspace`
+#   - version files: `bun scripts/version.ts check` (when bun is installed)
+#   - release asset files: `bun test scripts/install-assets.test.ts`
 #
 # Escape hatches (for work in progress or a broken toolchain):
 #   git commit --no-verify
@@ -24,48 +26,49 @@ if [ -z "$staged" ]; then
   exit 0
 fi
 
-need_frontend=0
 need_rust=0
+need_version=0
+need_assets=0
 for file in $staged; do
   case "$file" in
-    src-tauri/*)
-      # `cargo test` embeds the frontend via tauri::generate_context!, so keep
-      # the bundle in sync even when only Rust changed.
-      need_frontend=1
+    crates/* | Cargo.toml | Cargo.lock)
       need_rust=1
       ;;
-    src/* | index.html | package.json | bun.lock | tsconfig.json | biome.json)
-      need_frontend=1
+  esac
+  case "$file" in
+    package.json | Cargo.toml | Cargo.lock | scripts/version.ts)
+      need_version=1
+      ;;
+  esac
+  case "$file" in
+    install.sh | install.ps1 | install-assets.json | scripts/install-assets.test.ts | crates/hivefield-app/src/updater.rs)
+      need_assets=1
       ;;
   esac
 done
-
-if [ "$need_frontend" = "0" ] && [ "$need_rust" = "0" ]; then
-  echo "pre-commit: no frontend or Rust changes; skipping checks"
-  exit 0
-fi
-
-if [ "$need_frontend" = "1" ]; then
-  if ! command -v bun >/dev/null 2>&1; then
-    echo "pre-commit: bun is not installed; install it from https://bun.sh" >&2
-    exit 1
-  fi
-  echo "pre-commit: bun run build"
-  bun run build
-  echo "pre-commit: bunx tsc --noEmit"
-  bunx tsc --noEmit
-fi
 
 if [ "$need_rust" = "1" ]; then
   if ! command -v cargo >/dev/null 2>&1; then
     echo "pre-commit: cargo is not installed; install the Rust toolchain" >&2
     exit 1
   fi
-  echo "pre-commit: cargo test --lib --features test-manifest"
-  (
-    cd src-tauri
-    cargo test --lib --features test-manifest
-  )
+  echo "pre-commit: cargo test --workspace"
+  cargo test --workspace
+fi
+
+if [ "$need_version" = "1" ] || [ "$need_assets" = "1" ]; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "pre-commit: bun is not installed; skipping version/asset contract checks" >&2
+  else
+    if [ "$need_version" = "1" ]; then
+      echo "pre-commit: bun scripts/version.ts check"
+      bun scripts/version.ts check
+    fi
+    if [ "$need_assets" = "1" ]; then
+      echo "pre-commit: bun test scripts/install-assets.test.ts"
+      bun test scripts/install-assets.test.ts
+    fi
+  fi
 fi
 
 echo "pre-commit: all checks passed"

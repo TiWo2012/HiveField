@@ -1,7 +1,8 @@
 # Native plugins (declarative command plugins)
 
-The Tauri app's plugin host runs JavaScript modules in the webview
-(`docs/PLUGINS.md`). The native Vulkan app has no webview, so it ships a
+The removed Tauri app's plugin host ran JavaScript modules in the webview
+(see the archived note in `docs/PLUGINS.md`). The native Vulkan app has no
+webview, so it ships a
 smaller, declarative plugin host in `crates/hivefield-app/src/nplugins.rs`:
 plugins contribute **shell-command templates** as command-palette entries.
 Plugins are data only — nothing is executed at load time.
@@ -16,8 +17,9 @@ One directory per plugin under the app config dir:
 | macOS | `~/Library/Application Support/dev.hivefield.terminal/plugins/<plugin-dir>/plugin.json` |
 | Windows | `%APPDATA%\dev.hivefield.terminal\plugins\<plugin-dir>\plugin.json` |
 
-Plugins are discovered once at startup (folder-name order, then sorted for
-display). Nested directories and files without `plugin.json` are ignored.
+Plugins are discovered at startup (folder-name order, then sorted for
+display) and re-read by the palette action **Reload configuration files**.
+Nested directories and files without `plugin.json` are ignored.
 
 ## Manifest format
 
@@ -60,15 +62,16 @@ sorted deterministically by `(plugin id, command id)`.
 ## Palette entries, placeholders and execution
 
 Each command appears in the command palette as
-`Plugin: <plugin name>: <title>`, after built-in commands, snippets and agent
-launchers. The palette filter matches every query term against
-`plugin <plugin id> <plugin name> <title>` (e.g. `plugin hello` or `hello`).
-Appending plugin entries last means queries like `split` still select the
-built-in Split commands first.
+`Plugin: <plugin name>: <title>`, after built-in commands, snippets, agent
+launchers and environment profiles. The palette filter matches every query
+term against `plugin <plugin id> <plugin name> <title>` (e.g. `plugin hello`
+or `hello`). Appending plugin entries last means queries like `split` still
+select the built-in Split commands first.
 
 When selected, the template is expanded and written to the **active pane's**
-PTY with a trailing `\r`, so the shell runs it immediately (a toast confirms,
-or reports that there is no live pane):
+PTY with a trailing `\r` (unless the template already ends in `\r` or `\n`),
+so the shell runs it immediately (a toast confirms, or reports that there is
+no live/active pane):
 
 - `{cwd}` — the active pane's working directory (live cwd when the platform
   exposes it, otherwise the directory the shell started in), shell-quoted
@@ -77,7 +80,10 @@ or reports that there is no live pane):
   empty selection becomes the empty string.
 - Placeholders are only recognised when written exactly as `{cwd}` and
   `{selection}`; they are substituted inside the template as plain text (so
-  place quotes in the template yourself if needed). No other variables are
+  place quotes in the template yourself if needed). `{cwd}` uses the active
+  pane's live current directory when readable, falling back to the directory
+  the shell started in and then `.`; safe path characters are left unquoted
+  while spaces/special characters are single-quoted. No other variables are
   expanded by the host.
 
 Plugins are trusted shell commands run with your user's privileges — only
@@ -85,6 +91,7 @@ install plugins you have reviewed.
 
 ## Example
 
+The current native layout/example lives at
 [`examples/plugins/native-hello/plugin.json`](../examples/plugins/native-hello/plugin.json)
-provides two commands (`echo hello from {cwd}` and a selection printer). Copy
-the folder into your plugins directory and open the palette.
+(two commands: `echo hello from {cwd}` and a selection printer). Copy the
+folder into your plugins directory and open the palette.
