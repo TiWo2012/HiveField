@@ -161,7 +161,12 @@ pub struct Renderer<R: Rhi> {
     atlas: Atlas,
     atlas_texture: TextureId,
     /// Bumped whenever the atlas is reset (all cached glyph UVs change).
+    /// Frames and terminal draw caches record the generation they were built
+    /// against so stale UVs are never presented.
     atlas_generation: u64,
+    /// Generation recorded by `begin()` for the frame currently being built.
+    frame_atlas_generation: u64,
+    redraw_requested: bool,
     white_uv: [f32; 4],
     instances: Vec<QuadInstance>,
     fonts: Fonts,
@@ -172,12 +177,6 @@ pub struct Renderer<R: Rhi> {
     /// (`->`, `=>`, `!=`, ...) can be substituted by ligature-capable fonts.
     /// Off by default so per-cell rendering stays byte-for-byte unchanged.
     ligatures: bool,
-    /// Bumped whenever the atlas is replaced. A frame records the generation
-    /// before drawing; if it changes mid-frame, quads queued before the reset
-    /// hold UVs into the old atlas and the frame must not be presented.
-    atlas_generation: u64,
-    frame_atlas_generation: u64,
-    redraw_requested: bool,
 }
 
 /// Cached quads for one terminal pane. Unchanged panes (same terminal
@@ -312,6 +311,8 @@ impl<R: Rhi> Renderer<R> {
             atlas,
             atlas_texture,
             atlas_generation: 0,
+            frame_atlas_generation: 0,
+            redraw_requested: false,
             white_uv,
             instances: Vec::new(),
             fonts: Fonts::new(),
@@ -319,9 +320,6 @@ impl<R: Rhi> Renderer<R> {
             metrics_cache: None,
             image_textures: HashMap::new(),
             ligatures: false,
-            atlas_generation: 0,
-            frame_atlas_generation: 0,
-            redraw_requested: false,
         })
     }
 
@@ -516,7 +514,14 @@ impl<R: Rhi> Renderer<R> {
             }
         }
         let start = self.instances.len();
+        let generation_before = self.atlas_generation;
         let metrics = self.draw_terminal(term, rect, style, view);
+        if self.atlas_generation != generation_before {
+            // The atlas overflowed mid-draw; this pane's quads contain stale
+            // UVs. Drop its cache so the immediate redraw rebuilds it.
+            *cache = None;
+            return metrics;
+        }
         let atlas_generation = self.atlas_generation;
         let cached = cache.get_or_insert(TerminalCache {
             instances: Vec::new(),
