@@ -77,3 +77,4 @@ x 2026-12-19 2026-12-19 fix intermittent UI lag when terminals stream output (co
 x 2026-12-19 2026-12-19 add auto-revealed left agent sidebar (default + configurable agents, drag-to-split with size preview, Settings → Agents)
 x 2026-12-19 2026-12-19 fix tab bar sitting above the sidebar instead of beside it
 x 2026-12-19 2026-12-19 add a new splash screen matching the old Tauri app in the native UI
+x 2026-12-20 2026-12-20 fix .desktop/GUI launches using the system PATH so agent CLIs resolve to the shell-configured v2 opencode instead of the stale v1 in /usr/bin

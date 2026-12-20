@@ -306,6 +306,9 @@ pub struct App {
     last_title: String,
     quit: bool,
     launch_dir: PathBuf,
+    /// `PATH` recovered from the user's login shell, used for spawned panes so
+    /// GUI launches find the same tools as a terminal launch.
+    path_env: Option<String>,
     config_dir: Option<PathBuf>,
     api_server: Option<crate::control_api::ServerHandle>,
     font_size: f32,
@@ -508,6 +511,7 @@ impl App {
             last_title: String::new(),
             quit: false,
             launch_dir,
+            path_env: crate::shell_env::resolved_path(),
             config_dir,
             api_server: None,
             font_size,
@@ -852,6 +856,9 @@ impl App {
         }
         opts.program = launch_program;
         opts.args = launch_args;
+        if let Some(path) = &self.path_env {
+            opts.env.push(("PATH".into(), path.clone()));
+        }
         let session = spawn_session(id, &opts, self.proxy.clone())?;
         let mut term = Term::new(cols, rows);
         term.set_scrollback_limit(hivefield_term::SCROLLBACK_LIMIT);
@@ -1021,6 +1028,9 @@ impl App {
         let mut opts = SpawnOptions::default_shell(cols as u16, rows as u16, cwd.clone());
         if let Some(shell) = &self.options.shell {
             opts.program = shell.clone();
+        }
+        if let Some(path) = &self.path_env {
+            opts.env.push(("PATH".into(), path.clone()));
         }
         let mut tmux_session = self.panes.get(&pane).and_then(|p| p.tmux_session.clone());
         if self.persistent && self.tmux_available.unwrap_or_else(tmux::available) {

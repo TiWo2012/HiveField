@@ -15,6 +15,7 @@ mod layout;
 mod notify;
 mod nplugins;
 mod session;
+mod shell_env;
 mod snippets;
 mod splash;
 mod tmux;
