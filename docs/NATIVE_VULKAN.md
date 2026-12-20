@@ -111,8 +111,9 @@ Coding agents launched with worktree isolation (every built-in except Editor,
 and custom agents unless `"worktree": false`) get a throwaway detached git
 worktree under the **Worktree base dir** setting (default `/tmp`, editable via
 Settings → General or `native-settings.json` `worktree_base_dir`) at
-`<base dir>/hivefield-worktrees/<repo>-<pane>`
-(temp dir when no config dir is available), spawned in that directory. Closing
+`<base dir>/<repo>-<HHMM>-<DD>-<adjective>-<animal>` (so `/tmp` by default).
+Existing paths are never reused: the adjective/animal pair is re-rolled until
+the path is free. The agent is spawned in that directory. Closing
 the pane removes it with `git worktree remove --force`; uncommitted changes in
 the worktree are discarded and that is reported in a toast/log line. Outside a
 git repository (or when git fails) the agent starts in the original cwd and a
