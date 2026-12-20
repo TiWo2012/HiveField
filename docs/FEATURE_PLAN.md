@@ -9,15 +9,30 @@ keybinding in `src/keybinds.ts`, palette/context-menu wiring in
 `src/main.ts`, settings in `src/settings.ts` + `src/settings-ui.ts`. New
 state belongs in `src/state.ts`, new session logic in `src/sessions.ts`.
 
-> **Status (audited 2026-08):** all five features below are **unstarted** —
-> no broadcast/zoom/reopen/transcript/regex-search code exists in the tree
-> today, so this is a forward-looking backlog, not a changelog. The
-> architecture claims (dockview maximize API on `DockviewPanelApi`, the
-> search addon's `regex`/`wholeWord` options) were verified against the
-> installed typings. Line-number references are intentionally avoided — the
-> file moved — so search by symbol name instead. Each feature lands as its
-> own branch → rebase onto `dev` → `--ff-only` merge → branch/worktree
-> cleanup, per `AGENTS.md`.
+> **Status (audited 2026-11-29):** **1. Broadcast input**, **2. Pane
+> maximize**, **3. Reopen last closed session**, and **5. Search upgrades
+> (regex + whole-word)** are **implemented** — see `src/broadcast.ts` /
+> `src/broadcast.test.ts`, `togglePaneMaximize()` / `isPaneMaximized()` in
+> `src/sessions.ts` (keybind `Ctrl+Shift+M` plus palette and context-menu
+> entries), the bounded window-scoped closed-session stack in `src/state.ts`
+> (`recordClosedSession` / `popClosedSession`, fed from the panel teardown
+> paths in `src/main.ts` and `killParkedSession` in `src/sessions.ts`, and
+> reopened with `reopenSession` / `Ctrl+Shift+Z` plus a palette action), and
+> the `Alt+R` / `Alt+W` regex/whole-word toggles in the `Ctrl+Shift+F` bar.
+> The remaining one — **4. Save/copy the session transcript** — is **still
+> open**: no transcript capture/export exists in the tree.
+>
+> **Update (2026-11-29):** items **1**, **2**, **3**, and **5** shipped; the
+> remaining item is a forward-looking backlog, not a changelog. The
+> architecture claims (dockview maximize API on `DockviewPanelApi`, the search
+> addon's `regex`/`wholeWord` options) were verified against the installed
+> typings. Pane maximize uses `panel.api.maximize()`/`isMaximized()`/
+> `exitMaximized()`; `Ctrl+F` fullscreen remains a separate group-level
+> action. Broadcast is toggled via the keybind, the status-bar button, or the
+> command-palette action ("Broadcast input to all panes").
+> Line-number references are intentionally avoided — the file moved — so
+> search by symbol name instead. Each feature lands as its own branch →
+> rebase onto `dev` → merge → branch/worktree cleanup, per `AGENTS.md`.
 
 Ordered by size: **5 → 2 → 3 → 1 → 4**. (1 and 4 are the biggest; 5 is a
 couple of hours.)
@@ -93,7 +108,12 @@ survives workspace switches but resets on window close.
 
 ---
 
-## 2. Pane maximize (zoom to fill the window)
+## 2. Pane maximize (zoom to fill the window) — implemented
+
+**Status:** done. `Ctrl+Shift+M` toggles `panel.api.maximize()` /
+`exitMaximized()` on the active panel (`togglePaneMaximize()` in
+`src/sessions.ts`), with matching palette and pane/tab context-menu entries.
+`Ctrl+F` remains the separate fullscreen/group action.
 
 **Problem.** With several splits open there's no quick way to temporarily make
 one pane fill the window (tmux `Ctrl-b z`, iTerm "Zoom"). Dockview 7 already
@@ -292,8 +312,9 @@ branch/worktree cleanup, per the repo workflow (`AGENTS.md`).
 
 ## Non-goals (explicitly out of scope for now)
 
-- Image/Sixel/kitty-graphics support (xterm.js has no first-party addon).
+- Sixel support (kitty graphics is implemented in `src/kitty-graphics.ts`).
 - SSH/connection bookmarks and a connection manager.
-- tmux-style full session persistence across app restarts (PTYs die with the
-  process; would need an external multiplexer).
+- ~~tmux-style full session persistence across app restarts~~ — implemented
+  as opt-in tmux-backed sessions (`pty/tmux.rs`, `src/persistent.ts`); plain
+  sessions still die with the process when tmux is unavailable.
 - True multi-window broadcast (broadcast is per window by design).

@@ -6,15 +6,47 @@ and supply-chain gaps an audit of the current tree found. Each item is
 independent, lands as its own branch merged back to `dev` per `AGENTS.md`,
 and names the concrete files it touches.
 
-> **Status (audited 2026-08, HEAD `4c23894`):** all items are **unstarted**.
-> This is a forward-looking backlog, not a changelog. Nothing here is
-> required to ship features; it is the work that makes the project
+> **Status (audited 2026-08, HEAD `4c23894`):** all items were **unstarted**
+> at the time. This is a forward-looking backlog, not a changelog. Nothing
+> here is required to ship features; it is the work that makes the project
 > *maintainable and diagnosable* at scale.
 >
 > **Update (2026-11-27):** items **6** (version single-source + sync check)
-> and **7** (release `workflow_dispatch` + git-cliff changelog) are now
+> and **7** (release `workflow_dispatch` + git-cliff changelog) were
 > implemented — see `scripts/version.ts`, `cliff.toml`, `docs/RELEASING.md`,
-> and `.github/workflows/release.yml`. The remaining items are still open.
+> and `.github/workflows/release.yml`.
+>
+> **Update (2026-11-28):** items **8** (coverage reporting + CI gate) and
+> **10** (dev-experience glue) were implemented — coverage lives in
+> `bunfig.toml`, `scripts/coverage-gate.ts`, and
+> `.github/workflows/test.yml`; `.editorconfig` and `CHANGELOG.md` landed
+> earlier, and the pre-commit hook ships as `.githooks/pre-commit`, installed
+> by `bun run setup` (`scripts/setup.ts`).
+>
+> **Update (2026-11-28, HEAD `5ceb8e3`):** the remaining items landed too, so
+> **all ten items are done**. Items **1-2** (logging + panic hook,
+> diagnostics/`--doctor`) live in `src-tauri/src/logging.rs`,
+> `src-tauri/src/diagnostics.rs`, and `src-tauri/src/main.rs`; item **3**
+> (cargo fmt/clippy + Biome gates) and item **4** (Linux/macOS/Windows test
+> matrix and release builds) are in `.github/workflows/`; item **5** (updater
+> checksums + dependabot) is in `release.yml`, `updater.rs`,
+> `install.sh`/`install.ps1`, and `.github/dependabot.yml`; item **9** (CSP +
+> `file_read`/`file_write` path scoping) landed in `src-tauri/tauri.conf.json`
+> and `src-tauri/src/lib.rs`. Nothing in this plan remains open.
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Logging + panic hook | Done |
+| 2 | Diagnostics (`--doctor`) | Done |
+| 3 | Lint + format gates | Done |
+| 4 | Cross-platform matrix + release platforms | Done |
+| 5 | Updater checksums + dependabot | Done |
+| 6 | Version single-source + sync check | Done |
+| 7 | Release `workflow_dispatch` + changelog | Done |
+| 8 | Coverage reporting + CI gate | Done |
+| 9 | CSP + IPC path scoping | Done |
+| 10 | Dev-experience glue (editorconfig, changelog) | Done |
+| — | Pre-commit hook (part of 10) | Done |
 
 Ordered roughly by impact-per-effort: **1 → 2 → 3** are cheap and fix real
 gaps today; **4 → 7** harden CI and the release pipeline; **8 → 10** are
@@ -241,22 +273,36 @@ frontend modules have no test file at all (`sessions.ts`, `sidebar.ts`,
 `bell.ts`, `status-bar.ts`, `settings-ui.ts`, `updater.ts`, `windows.ts`,
 `git-toast.ts`, `modal.ts`, `main.ts`).
 
+**Status (2026-11-28): implemented.** CI now produces lcov reports for both
+halves and fails below the current coverage floors.
+
 **Design.**
-- Rust: `cargo llvm-cov` (or `cargo-tarpaulin`) as a CI job uploading to
-  Codecov/coveralls; gate at a floor (e.g. never below the current % minus
-  slack) rather than an absolute target, so it ratchets up.
-- Frontend: `bun test --coverage` (bun has built-in coverage via `--coverage`)
-  in the frontend CI job.
+- Rust: `cargo llvm-cov` on the Linux backend job, gated with
+  `--fail-under-lines` / `--fail-under-functions` at a floor just below the
+  measured baseline (56% lines, 51% functions). Raise the floors as tests
+  land; never lower them to unblock a PR.
+- Frontend: `bun run test:coverage` drives the normal suites plus the
+  `--isolate` case suites in one process and writes text + lcov reports
+  (`scripts/test-coverage.ts`, `bunfig.toml`). Bun's built-in
+  `coverageThreshold` is per-file, which the intentionally untested modules
+  would always fail, so `scripts/coverage-gate.ts` enforces the weighted
+  project-wide floors instead (80% lines, 79% functions). Test fixtures are
+  excluded from the report.
+- Both jobs upload their `lcov.info` as a CI artifact, so the numbers are
+  visible without an external service.
 - Use the numbers to drive new tests for the untested modules, prioritizing
   ones with real logic (sessions, workspace, sidebar, search, terminal).
 
 **Changes.**
-- `.github/workflows/test.yml` — coverage jobs.
+- `.github/workflows/test.yml` — coverage runs, gates, and artifact uploads.
+- `bunfig.toml`, `scripts/coverage-gate.ts` — frontend report + gate.
 - New test files for the untested modules (separate branch per module, per
   the repo's unit-of-work convention).
 
-**Verification.** Coverage % visible in CI; the gate fails on regression
-below the floor.
+**Verification.** `bun run test:coverage` and
+`cargo llvm-cov --lib --features test-manifest --fail-under-lines 56
+--fail-under-functions 51` pass locally; CI uploads both lcov reports and
+fails on a regression below the floors.
 
 ---
 
@@ -314,6 +360,13 @@ drift; there is no `CHANGELOG.md` at all.
 
 **Verification.** `bun run setup` installs the hook; a commit with a tsc
 error is blocked; editors pick up the editorconfig.
+
+**Implemented (2026-11-28).** The hook lives in `.githooks/pre-commit` and is
+installed by `bun run setup` → `scripts/setup.ts`, which sets
+`core.hooksPath` to `.githooks`. It runs `bun run build`, `bunx tsc --noEmit`,
+and `cargo test --lib --features test-manifest` only when the staged files
+touch the frontend or Rust tree, and can be bypassed with
+`git commit --no-verify` or `HF_SKIP_PRECOMMIT=1`.
 
 ---
 

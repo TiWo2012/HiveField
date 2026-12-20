@@ -40,14 +40,51 @@ lets you (or another agent) pick it up later.
 - A `wip:` commit can be amended, split, or replaced later once the work is
   finished. Prefer leaving an honestly labeled `wip:` commit over silently
   rewriting history mid-task.
-- Run the relevant checks before committing (`bun run build`, `tsc`, and
-  `cargo test` in `src-tauri/`) so the checkpoint is as green as possible —
+- Run the relevant checks before committing (`cargo build --workspace` and
+  `cargo test --workspace`, plus `bun scripts/version.ts check` when touching
+  version files) so the checkpoint is as green as possible —
   but when a fix is still in progress, an explicit `wip:` commit that fails
   checks is still better than leaving the work uncommitted.
 
+## Use `act` to test GitHub Actions locally
+
+Do not push just to find out whether a workflow change works. GitHub Actions
+runs locally with [nektos/act](https://github.com/nektos/act), which uses
+Docker to execute the same jobs and steps.
+
+Install it (Linux x86_64; use `act_Linux_arm64.tar.gz` on arm64):
+
+```sh
+curl -sSL https://github.com/nektos/act/releases/latest/download/act_Linux_x86_64.tar.gz \
+  | sudo tar -xz -C /usr/local/bin act
+```
+
+Docker must be running; act pulls its runner image on first use. The workflows
+skip `actions/checkout` when `env.ACT` is set, because act runs the working
+tree (including uncommitted changes) directly.
+
+Run with the bind mount and an artifact server so upload steps work too:
+
+```sh
+# one job (fastest useful check)
+act --bind -W .github/workflows/test.yml -j checks \
+  -P ubuntu-latest=catthehacker/ubuntu:act-latest \
+  --artifact-server-path /tmp/opencode/act-artifacts
+
+act -l                                    # list jobs/events
+act --bind -W .github/workflows/test.yml  # the whole Linux job set
+act --bind -W .github/workflows/release.yml -j prepare
+```
+
+Pass secrets with `-s NAME=value` (for example
+`-s GITHUB_TOKEN="$(gh auth token)"`). act runs Linux jobs only, so the
+macOS/Windows build jobs in `release.yml` are skipped locally — run the
+`prepare`, `tests`, and `build-linux` jobs there and leave the platform
+matrix to CI.
+
 ## Hard rule: tick off your task in todo.txt
 
-`src-tauri/todo.txt` is the shared task list. Every task sent to an agent
+`todo.txt` at the repo root is the shared task list. Every task sent to an agent
 corresponds to a line in it.
 
 - When you finish the exact task you were sent, mark its line as done using
@@ -72,8 +109,8 @@ effectively still undone: nobody can use it, and it rots on the branch.
 
 - Merge as soon as the feature is done. Do not batch several finished features
   and merge them in one go — merge each one when it lands.
-- Before merging, run the relevant checks on the branch (`bun run build`,
-  `tsc`, and `cargo test` in `src-tauri/`) so `dev` stays green.
+- Before merging, run the relevant checks on the branch (`cargo build
+  --workspace` and `cargo test --workspace`) so `dev` stays green.
 - Always merge into `dev` directly with `git merge` — do not let conflicts or
   drift block the merge. Force the merge through; if a fast-forward isn't
   possible, use a merge commit. Do not leave the branch unmerged.

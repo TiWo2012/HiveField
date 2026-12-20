@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="hiveField Terminal">
+  <title>hiveField Terminal</title>
+
+  <defs>
+    <clipPath id="badge-bee-left"><ellipse cx="0" cy="0" rx="5.4" ry="3.8"/></clipPath>
+    <clipPath id="badge-bee-right"><ellipse cx="0" cy="0" rx="5.4" ry="3.8"/></clipPath>
+  </defs>
+
+  <rect x="0" y="0" width="128" height="128" rx="30" fill="#1e1e2e"/>
+  <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="29.25"
+        fill="none" stroke="#313244" stroke-width="1.5"/>
+
+  <g transform="translate(64 65) scale(0.94) translate(-64 -56)">
+    <!-- swarm trails -->
+    <g stroke="#6c7086" stroke-width="1.6" stroke-linecap="round" opacity="0.45">
+      <path d="M 12 40 L 15 40 M 8 47 L 11 47 M 6 54 L 9 54"/>
+      <path d="M 116 82 L 113 82 M 120 75 L 117 75 M 122 68 L 119 68"/>
+    </g>
+
+    <!-- hive hull -->
+    <path d="M 64 24 L 92 40 L 92 72 L 64 88 L 36 72 L 36 40 Z"
+          fill="none" stroke="#a6e3a1" stroke-width="4.8" stroke-linejoin="round"/>
+
+    <!-- sensor ring -->
+    <path d="M 64 36.2 L 81.2 46.1 L 81.2 65.9 L 64 75.8 L 46.8 65.9 L 46.8 46.1 Z"
+          fill="none" stroke="#89b4fa" stroke-width="2.2" stroke-linejoin="round" opacity="0.7"/>
+
+    <!-- comb core -->
+    <path d="M 64 46.4 L 72.3 51.2 L 72.3 60.8 L 64 65.6 L 55.7 60.8 L 55.7 51.2 Z"
+          fill="#89b4fa" stroke="#89b4fa" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="60.6" cy="52.4" r="2" fill="#1e1e2e" opacity="0.55"/>
+
+    <!-- antenna -->
+    <path d="M 64 24 L 64 16.5" fill="none" stroke="#cdd6f4" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="64" cy="14" r="2.2" fill="#cdd6f4"/>
+
+    <!-- exhaust -->
+    <g fill="none" stroke="#89b4fa" stroke-linecap="round">
+      <path d="M 58 89.5 L 58 93.5" stroke-width="1.9" opacity="0.85"/>
+      <path d="M 70 89.5 L 70 93.5" stroke-width="1.9" opacity="0.85"/>
+      <path d="M 64 88 L 64 100" stroke-width="2.2" opacity="0.9"/>
+    </g>
+
+    <!-- worker bee (left) -->
+    <g transform="translate(20 66) rotate(-20)">
+      <ellipse cx="-1.3" cy="-4.5" rx="3.3" ry="1.9" transform="rotate(-38)" fill="#cdd6f4" opacity="0.55"/>
+      <ellipse cx="0" cy="0" rx="5.4" ry="3.8" fill="#f9e2af"/>
+      <g clip-path="url(#badge-bee-left)" fill="#11111b" opacity="0.8">
+        <rect x="-2.6" y="-4.2" width="1.4" height="8.4"/>
+        <rect x="0.4" y="-4.2" width="1.4" height="8.4"/>
+        <ellipse cx="4.4" cy="0" rx="2.2" ry="3.8"/>
+      </g>
+    </g>
+
+    <!-- worker bee (right) -->
+    <g transform="translate(108 38) rotate(198)">
+      <ellipse cx="-1.3" cy="-4.5" rx="3.3" ry="1.9" transform="rotate(-38)" fill="#cdd6f4" opacity="0.55"/>
+      <ellipse cx="0" cy="0" rx="5.4" ry="3.8" fill="#f9e2af"/>
+      <g clip-path="url(#badge-bee-right)" fill="#11111b" opacity="0.8">
+        <rect x="-2.6" y="-4.2" width="1.4" height="8.4"/>
+        <rect x="0.4" y="-4.2" width="1.4" height="8.4"/>
+        <ellipse cx="4.4" cy="0" rx="2.2" ry="3.8"/>
+      </g>
+    </g>
+  </g>
+</svg>

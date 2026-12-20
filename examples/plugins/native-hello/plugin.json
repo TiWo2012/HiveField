@@ -1,0 +1,20 @@
+{
+  "id": "native-hello",
+  "name": "Native Hello",
+  "version": "1.0.0",
+  "description": "Example native command palette plugin: shell-command templates with {cwd} and {selection}.",
+  "commands": [
+    {
+      "id": "greet",
+      "title": "Greet from this directory",
+      "description": "Prints a greeting with the active pane's working directory.",
+      "command": "echo hello from {cwd}"
+    },
+    {
+      "id": "selection",
+      "title": "Show selection",
+      "description": "Echoes the active pane's selection, shell-quoted.",
+      "command": "printf '%s\\n' {selection}"
+    }
+  ]
+}

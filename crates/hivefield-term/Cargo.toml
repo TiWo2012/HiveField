@@ -1,0 +1,14 @@
+[package]
+name = "hivefield-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VT terminal core for hiveField's native renderer (no xterm.js)"
+
+[dependencies]
+vte.workspace = true
+unicode-width.workspace = true
+regex.workspace = true
+image.workspace = true
+base64 = "0.22"
+thiserror.workspace = true

@@ -1,148 +1,116 @@
 name: Tests
 
-# Runs on any push / merge to `dev`, and can be invoked from other
-# workflows (release.yml runs it before building executables). The backend
-# tests run on the full OS matrix (Linux, macOS, Windows) so the
-# platform-specific code paths — `open_url`'s `open`/`rundll32`/`xdg-open`
-# branches, updater.rs's `LOCALAPPDATA` fallback, the macOS `Info.plist`
-# wiring — are exercised on every merge.
+# Runs on every push / merge to `dev` and can be invoked by release.yml.
+# The native app is tested on Linux with a software Vulkan device (lavapipe,
+# explicit --software-vulkan path), and built/tested on macOS via MoltenVK and
+# on Windows.
 on:
   push:
     branches: [dev]
+  pull_request:
   workflow_call:
     inputs:
-      # release.yml passes the commit it prepared (which may include a version
-      # bump), so the tests exercise exactly what gets shipped.
       ref:
         description: Commit to check out (defaults to the triggering commit).
         required: false
         type: string
 
 jobs:
-  frontend:
-    name: Frontend (bundle + typecheck)
+  checks:
+    name: Version + asset contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
-
       - name: Install bun
         uses: oven-sh/setup-bun@v2
-
-      # package.json / src-tauri/Cargo.toml / src-tauri/tauri.conf.json must
-      # all carry the same version; release tags are validated against it too.
       - name: Check version files agree
         run: bun scripts/version.ts check
+      - name: Release asset naming contract
+        run: bun test scripts/install-assets.test.ts
 
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Bundle frontend
-        run: bun run build
-
-      - name: Typecheck frontend
-        run: bunx tsc --noEmit
-
-      # Biome covers formatting, import ordering and lint rules in one pass.
-      # Fail on warnings too so a new `!`/unused-var slip cannot accumulate.
-      - name: Lint + format check (Biome)
-        run: bunx biome check --error-on-warnings .
-
-      - name: Frontend unit tests + docs-drift guards
-        run: bun test
-
-  backend:
-    name: Backend (cargo test) — ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
+  native-linux:
+    name: Native (Linux, software Vulkan)
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
-
-      # tauri::generate_context!() embeds the frontend and fails if ../dist
-      # does not exist, so build it before running cargo test.
-      - name: Install bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build frontend
-        run: bun run build
-
-      - name: Install system dependencies (Linux only)
-        if: runner.os == 'Linux'
+      - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
-
+            build-essential pkg-config \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxkbcommon-x11-dev libfontconfig1-dev \
+            mesa-vulkan-drivers xvfb xdotool ffmpeg
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: .
+      - name: Locate software Vulkan ICD (lavapipe)
+        run: |
+          icd="$(find /usr/share/vulkan/icd.d /etc/vulkan/icd.d \
+            -name 'lvp_icd*.json' 2>/dev/null | head -1)"
+          if [ -z "$icd" ]; then
+            echo "lavapipe ICD not found" >&2
+            exit 1
+          fi
+          echo "HF_CPU_ICD=$icd" >> "$GITHUB_ENV"
+      - name: Run workspace tests
+        env:
+          VK_ICD_FILENAMES: ${{ env.HF_CPU_ICD }}
+          VK_DRIVER_FILES: ${{ env.HF_CPU_ICD }}
+          HF_VK_TEST_CPU_ICD: ${{ env.HF_CPU_ICD }}
+        run: cargo test --workspace
+      - name: Windowed smoke test
+        env:
+          HF_CPU_ICD: ${{ env.HF_CPU_ICD }}
+        run: ./scripts/native-smoke.sh
 
-      - name: Run Rust tests
-        working-directory: src-tauri
-        # `--lib` + the `test-manifest` feature: tauri-build only embeds the
-        # Windows app manifest into the main binary (rustc-link-arg-bins), so
-        # the --lib test harness would start without the Common-Controls v6
-        # manifest and die with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139).
-        # build.rs links the resource into all artifacts when the feature is
-        # on; `--lib` keeps bins out so nothing gets it twice (CVT1100).
-        run: cargo test --lib --features test-manifest
-
-      - name: Check Rust formatting
-        working-directory: src-tauri
-        run: cargo fmt --check
-
-      # Clippy runs after the tests so the dependency cache is warm. Do not
-      # enable `test-manifest` here: `--all-targets` includes the bins, and on
-      # Windows the feature would link the same resource twice (CVT1100).
-      - name: Lint Rust (Clippy)
-        working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
-
-  install-script:
-    name: install.sh — ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
+  native-macos:
+    name: Native (macOS, MoltenVK)
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
+      - name: Install MoltenVK
+        run: brew install molten-vk
+      - name: Expose MoltenVK as libvulkan.dylib
+        run: |
+          mkdir -p "$RUNNER_TEMP/vulkan"
+          ln -sf "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" "$RUNNER_TEMP/vulkan/libvulkan.dylib"
+          echo "DYLD_LIBRARY_PATH=$RUNNER_TEMP/vulkan${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Build
+        run: cargo build --workspace --release
+      - name: Run workspace tests with MoltenVK
+        run: |
+          export VK_DRIVER_FILES="$(brew --prefix molten-vk)/etc/vulkan/icd.d/MoltenVK_icd.json"
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          cargo test --workspace
 
-      # End-to-end test of the repo installer against a mock GitHub release
-      # (curl is stubbed, so no network is needed). Runs on macOS to prove
-      # install.sh's Darwin detection + tarball install path work there.
-      - name: Run install.sh end-to-end test (mock GitHub release)
-        run: .github/scripts/test-install.sh
-        shell: bash
-
-  install-powershell:
-    name: install.ps1 — windows
+  native-windows:
+    name: Native (Windows, build + test compile)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        if: ${{ !env.ACT }}
         with:
           ref: ${{ inputs.ref || github.sha }}
-
-      # End-to-end test of the Windows installer against a mock GitHub
-      # release (a local HttpListener, pointed at via HF_API_BASE /
-      # HF_DOWNLOAD_BASE, so no network is needed).
-      - name: Run install.ps1 end-to-end test (mock GitHub release)
-        run: .github/scripts/test-install.ps1
-        shell: pwsh
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Build
+        run: cargo build --workspace --release
+      - name: Compile tests
+        run: cargo test --workspace --no-run

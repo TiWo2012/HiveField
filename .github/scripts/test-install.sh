@@ -99,7 +99,9 @@ export PATH="$MOCK:$PATH"
 
 run_install() {
     dir="$1"
-    HF_INSTALL_DIR="$dir" sh "$ROOT/install.sh" > "$dir/install.log" 2>&1
+    mkdir -p "$MOCK/home"
+    HOME="$MOCK/home" XDG_DATA_HOME="$MOCK/data" HF_DEMO_DIR="$dir/demo" \
+        HF_INSTALL_DIR="$dir" sh "$ROOT/install.sh" > "$dir/install.log" 2>&1
 }
 
 assert_installed() {
@@ -121,7 +123,12 @@ assert_installed() {
         echo "FAIL: installed binary output '$got' != '$expected'"
         exit 1
     }
-    echo "PASS: install.sh -> $bin"
+    [ -f "$dir/demo/README.md" ] || {
+        echo "FAIL: installer did not seed the demo project"
+        cat "$dir/install.log"
+        exit 1
+    }
+    echo "PASS: install.sh -> $bin (+ demo project)"
 }
 
 # 1. Latest-release resolution (no HF_VERSION: hits the mock /releases/latest).

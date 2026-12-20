@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hivefield-gfx",
+    "crates/hivefield-gfx-vk",
+    "crates/hivefield-term",
+    "crates/hivefield-render",
+    "crates/hivefield-app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+ash = "0.38.0"
+bytemuck = { version = "1.25.0", features = ["derive"] }
+log = "0.4"
+naga = { version = "27.0.3", features = ["wgsl-in", "spv-out"] }
+pollster = "0.4.0"
+raw-window-handle = "0.6.2"
+thiserror = "2"
+winit = "0.30.13"
+cosmic-text = "0.15.0"
+swash = "0.2.9"
+vte = "0.15.0"
+unicode-width = "0.2.2"
+regex = "1.12.3"
+portable-pty = "0.9.0"
+dirs = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

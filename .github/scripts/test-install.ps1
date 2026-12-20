@@ -82,6 +82,7 @@ try {
     $env:HF_DOWNLOAD_BASE = 'http://127.0.0.1:18765/releases/download'
     $env:HF_INSTALL_DIR = Join-Path $mock 'install'
     $env:HF_NO_PATH = '1'
+    $env:HF_DEMO_DIR = Join-Path $mock 'demo'
     Remove-Item Env:HF_VERSION -ErrorAction SilentlyContinue
 
     # 1. Latest-release resolution (no HF_VERSION).
@@ -89,7 +90,8 @@ try {
     $exe = Join-Path $env:HF_INSTALL_DIR 'hivefield.exe'
     if (-not (Test-Path $exe)) { throw "install.ps1 did not install $exe" }
     if ((Get-Content -Raw $exe) -notlike '*mock-hivefield-exe*') { throw 'installed exe content mismatch' }
-    Write-Host "PASS: install.ps1 (latest resolution) -> $exe"
+    if (-not (Test-Path (Join-Path $env:HF_DEMO_DIR 'README.md'))) { throw 'install.ps1 did not seed the demo project' }
+    Write-Host "PASS: install.ps1 (latest resolution) -> $exe (+ demo project)"
 
     # 2. Pinned version (HF_VERSION skips the API query).
     $env:HF_VERSION = $tag
@@ -137,6 +139,6 @@ try {
     $listener.Stop()
     $serverJob | Wait-Job -Timeout 5 | Out-Null
     Remove-Job -Force $serverJob
-    Remove-Item Env:HF_API_BASE, Env:HF_DOWNLOAD_BASE, Env:HF_INSTALL_DIR, Env:HF_NO_PATH, Env:HF_VERSION -ErrorAction SilentlyContinue
+    Remove-Item Env:HF_API_BASE, Env:HF_DOWNLOAD_BASE, Env:HF_INSTALL_DIR, Env:HF_NO_PATH, Env:HF_VERSION, Env:HF_DEMO_DIR -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $mock -ErrorAction SilentlyContinue
 }

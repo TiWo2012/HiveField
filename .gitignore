@@ -7,6 +7,10 @@ src-tauri/gen/schemas/
 # Node / frontend
 node_modules/
 dist/
+coverage/
+
+# Generated coverage reports
+src-tauri/lcov.info
 
 # IDE / editor
 .vscode/
