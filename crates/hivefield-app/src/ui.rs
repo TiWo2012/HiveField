@@ -223,6 +223,7 @@ pub struct SettingsLayout {
     pub opacity_plus: Box2,
     pub ligatures: Box2,
     pub desktop_notifications: Box2,
+    pub auto_balance_panes: Box2,
     pub default_agent_prev: Box2,
     pub default_agent_next: Box2,
     pub worktree_base: Box2,
@@ -240,15 +241,15 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     // One row each: font size, font family, line height, bold weight,
     // copy-on-select, cursor blink, opacity, ligatures, desktop
-    // notifications, default agent and worktree base dir, plus 30px for the
-    // hint line.
-    let font_y_off = 60.0 * scale + rows_h + 16.0 * scale;
-    let h = font_y_off + 11.0 * SETTINGS_ROW_STEP * scale + 30.0 * scale;
+    // notifications, auto-balance panes, default agent and worktree base
+    // dir, plus 30px for the hint line.
+    let font_y_off = 56.0 * scale + rows_h + 10.0 * scale;
+    let h = font_y_off + 12.0 * SETTINGS_ROW_STEP * scale + 30.0 * scale;
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let mut theme_rows = Vec::with_capacity(theme_count);
     for i in 0..theme_count {
-        theme_rows.push(Box2::new(x + 16.0 * scale, y + (60.0 + i as f32 * SETTINGS_THEME_STEP) * scale, w - 32.0 * scale, 22.0 * scale));
+        theme_rows.push(Box2::new(x + 16.0 * scale, y + (56.0 + i as f32 * SETTINGS_THEME_STEP) * scale, w - 32.0 * scale, 22.0 * scale));
     }
     let font_y = y + font_y_off;
     let plus_x = x + w - 46.0 * scale;
@@ -277,7 +278,9 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let ligatures = Box2::new(plus_x, ligatures_y, btn_w, btn_h);
     let notify_y = ligatures_y + SETTINGS_ROW_STEP * scale;
     let desktop_notifications = Box2::new(plus_x, notify_y, btn_w, btn_h);
-    let default_agent_y = notify_y + SETTINGS_ROW_STEP * scale;
+    let auto_balance_y = notify_y + SETTINGS_ROW_STEP * scale;
+    let auto_balance_panes = Box2::new(plus_x, auto_balance_y, btn_w, btn_h);
+    let default_agent_y = auto_balance_y + SETTINGS_ROW_STEP * scale;
     let default_agent_prev = Box2::new(minus_x, default_agent_y, btn_w, btn_h);
     let default_agent_next = Box2::new(plus_x, default_agent_y, btn_w, btn_h);
     let worktree_y = default_agent_y + SETTINGS_ROW_STEP * scale;
@@ -301,6 +304,7 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
         opacity_plus,
         ligatures,
         desktop_notifications,
+        auto_balance_panes,
         default_agent_prev,
         default_agent_next,
         worktree_base,
@@ -784,7 +788,8 @@ mod tests {
         assert!(l.cursor_blink.y > l.copy_on_select.y, "cursor blink is below copy-on-select");
         assert!(l.opacity_minus.y > l.cursor_blink.y, "opacity is below cursor blink");
         assert!(l.opacity_minus.x < l.opacity_plus.x);
-        assert!(l.default_agent_prev.y > l.desktop_notifications.y, "default agent is below desktop notifications");
+        assert!(l.auto_balance_panes.y > l.desktop_notifications.y, "auto-balance is below desktop notifications");
+        assert!(l.default_agent_prev.y > l.auto_balance_panes.y, "default agent is below auto-balance");
         assert!(l.default_agent_prev.x < l.default_agent_next.x);
         assert!(l.worktree_base.y > l.default_agent_prev.y, "worktree base dir is below default agent");
         assert!(l_controls_inside(&l));
@@ -812,6 +817,7 @@ mod tests {
             && inside(l.cursor_blink)
             && inside(l.opacity_minus)
             && inside(l.opacity_plus)
+            && inside(l.auto_balance_panes)
             && inside(l.default_agent_prev)
             && inside(l.default_agent_next)
             && inside(l.worktree_base)

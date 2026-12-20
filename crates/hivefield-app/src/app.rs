@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use hivefield_gfx::{ClearValue, Rhi, SurfaceId, SurfaceTarget, WindowTarget};
 use hivefield_gfx_vk::{VkBackend, VkOptions};
 use hivefield_render::{CellMetrics, Rect as DrawRect, Renderer, Rgba, TerminalCache, TerminalStyle, TerminalView, Theme};
-use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, Search, Selection, SelectionMode, Term};
+use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, MouseMode, Search, Selection, SelectionMode, Term};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -305,6 +305,7 @@ pub struct App {
     default_agent: Option<String>,
     visible_agents: Option<Vec<String>>,
     worktree_base_dir: String,
+    auto_balance_panes: bool,
     palette: Option<PaletteUi>,
     dirpicker: Option<DirPickerUi>,
     help_open: bool,
@@ -485,6 +486,7 @@ impl App {
         let default_agent = persisted.default_agent.clone();
         let visible_agents = persisted.visible_agents.clone();
         let worktree_base_dir = persisted.worktree_base_dir.clone();
+        let auto_balance_panes = persisted.auto_balance_panes;
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
@@ -514,6 +516,7 @@ impl App {
             default_agent,
             visible_agents,
             worktree_base_dir,
+            auto_balance_panes,
             palette: None,
             dirpicker: None,
             help_open: false,
@@ -721,7 +724,9 @@ impl App {
         if !preview.split_side(pane, PLACEHOLDER, axis, before) {
             return None;
         }
-        preview.balance();
+        if self.auto_balance_panes {
+            preview.balance();
+        }
         let preview = preview.rects(area).into_iter().find(|(id, _)| *id == PLACEHOLDER)?.1;
         Some(AgentDropTarget { pane, axis, before, preview })
     }
@@ -973,7 +978,7 @@ impl App {
         match self.spawn_pane(cols, rows, None) {
             Ok(id) => {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                    if !tab.split_active(id, axis) {
+                    if !tab.split_active(id, axis, self.auto_balance_panes) {
                         if let Some(p) = self.panes.remove(&id) {
                             self.dispose_pane(p);
                         }
@@ -997,7 +1002,7 @@ impl App {
     fn close_active_pane(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
         let id = tab.active;
-        let tab_stays = tab.remove_pane(id);
+        let tab_stays = tab.remove_pane(id, self.auto_balance_panes);
         if let Some(p) = self.panes.remove(&id) {
             self.dispose_pane(p);
         }
@@ -1103,6 +1108,7 @@ impl App {
             default_agent: self.default_agent.clone(),
             visible_agents: self.visible_agents.clone(),
             worktree_base_dir: self.worktree_base_dir.clone(),
+            auto_balance_panes: self.auto_balance_panes,
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -1601,6 +1607,12 @@ impl App {
         self.needs_redraw = true;
     }
 
+    fn set_auto_balance_panes(&mut self, value: bool) {
+        self.auto_balance_panes = value;
+        self.persist_settings();
+        self.needs_redraw = true;
+    }
+
     fn set_ligatures(&mut self, value: bool) {
         self.ligatures = value;
         self.persist_settings();
@@ -1857,6 +1869,7 @@ impl App {
         self.default_agent = settings.default_agent;
         self.visible_agents = settings.visible_agents;
         self.worktree_base_dir = settings.worktree_base_dir;
+        self.auto_balance_panes = settings.auto_balance_panes;
         self.agent_scroll = self.agent_scroll.min(self.sidebar_sources().len().saturating_sub(1));
         if self.files_open {
             self.refresh_files();
@@ -2184,7 +2197,9 @@ impl App {
                 let mut inserted = false;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if tab.layout.split_side(target.pane, id, target.axis, target.before) {
-                        tab.layout.balance();
+                        if self.auto_balance_panes {
+                            tab.layout.balance();
+                        }
                         tab.active = id;
                         inserted = true;
                     }
@@ -2227,7 +2242,7 @@ impl App {
             Some(tab) => {
                 let active = tab.active;
                 let merged = tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5);
-                if merged {
+                if merged && self.auto_balance_panes {
                     tab.layout.balance();
                 }
                 merged
@@ -2467,7 +2482,8 @@ impl App {
             );
         };
         let base = worktree::resolve_base_dir(&self.worktree_base_dir);
-        let wt = worktree::worktree_path(&base, &repo, self.next_pane);
+        let timestamp = worktree::now_timestamp();
+        let wt = worktree::allocate_worktree_path(&base, &repo, &timestamp);
         match worktree::create_worktree(&repo, &wt) {
             Ok(()) => {
                 let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
@@ -2592,7 +2608,7 @@ impl App {
                     Ok(id) => {
                         let mut split_ok = false;
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            split_ok = tab.split_active(id, axis);
+                            split_ok = tab.split_active(id, axis, self.auto_balance_panes);
                         }
                         if !split_ok {
                             let removed = self.panes.remove(&id);
@@ -2649,7 +2665,7 @@ impl App {
                 match self.spawn_pane_ex(cols, rows, Some(cwd), None, Vec::new(), title, Some(&profile)) {
                     Ok(id) => {
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            if !tab.split_active(id, axis) {
+                            if !tab.split_active(id, axis, self.auto_balance_panes) {
                                 if let Some(mut p) = self.panes.remove(&id) {
                                     terminate_pane(&mut p);
                                 }
@@ -3964,6 +3980,14 @@ impl App {
         }
     }
 
+    /// Whether the terminal UI should handle this mouse event itself instead
+    /// of forwarding it to the program running in the pane. Hold Shift to
+    /// bypass mouse reporting (the standard terminal escape hatch) so text
+    /// can still be selected and copied from full-screen TUIs.
+    fn local_mouse(&self, mode: MouseMode) -> bool {
+        mode == MouseMode::None || self.modifiers.shift_key()
+    }
+
     fn on_mouse_input(&mut self, state: ElementState, button: WinitMouseButton, event_loop: &ActiveEventLoop) {
         let (x, y) = self.pointer;
         let Some(mb) = self.mouse_button(button) else { return };
@@ -4111,6 +4135,11 @@ impl App {
                             if lay.desktop_notifications.contains(x, y) {
                                 let next = !self.notifications.desktop;
                                 self.set_desktop_notifications(next);
+                                return;
+                            }
+                            if lay.auto_balance_panes.contains(x, y) {
+                                let next = !self.auto_balance_panes;
+                                self.set_auto_balance_panes(next);
                                 return;
                             }
                             if lay.default_agent_prev.contains(x, y) {
@@ -4311,13 +4340,14 @@ impl App {
                         self.search = None;
                     }
                 }
-                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                if mb == MouseButton::Middle && mouse_mode == hivefield_term::MouseMode::None {
+                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                let local_mouse = self.local_mouse(mouse_mode);
+                if mb == MouseButton::Middle && local_mouse {
                     self.paste_clipboard();
                     return;
                 }
                 if !left {
-                    if mb == MouseButton::Right && mouse_mode == hivefield_term::MouseMode::None {
+                    if mb == MouseButton::Right && local_mouse {
                         self.open_context_menu(pane, x, y);
                         return;
                     }
@@ -4333,7 +4363,7 @@ impl App {
                 }
                 // Scrollbar drag (strip at the right edge of the pane).
                 let sb = self.panes.get(&pane).map(|p| p.term.scrollback_len()).unwrap_or(0);
-                if sb > 0 && mouse_mode == hivefield_term::MouseMode::None {
+                if sb > 0 && local_mouse {
                     if let Some(rect) = self.pane_rects.get(&pane).copied() {
                         if x >= rect.x + rect.w - 8.0 {
                             let rows = self.panes.get(&pane).map(|p| p.rows).unwrap_or(1);
@@ -4347,7 +4377,7 @@ impl App {
                         }
                     }
                 }
-                if mouse_mode != hivefield_term::MouseMode::None {
+                if !local_mouse {
                     if let Some(hit) = self.cell_at(pane, x, y) {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
                     }
@@ -4409,28 +4439,25 @@ impl App {
                 }
                 if !left {
                     let Some(pane) = self.pane_at(x, y) else { return };
-                    if let Some(hit) = self.cell_at(pane, x, y) {
-                        self.send_mouse(pane, MouseEventKind::Release, mb, hit.col, hit.row);
+                    let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                    if !self.local_mouse(mode) {
+                        if let Some(hit) = self.cell_at(pane, x, y) {
+                            self.send_mouse(pane, MouseEventKind::Release, mb, hit.col, hit.row);
+                        }
                     }
                     return;
                 }
                 if let Some(Drag::Selection(pane)) = self.drag.take() {
-                    let was_dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
+                    let copies = self.panes.get(&pane).and_then(|p| p.selection).map(|sel| !is_single_click(&sel)).unwrap_or(false);
                     if let Some(p) = self.panes.get_mut(&pane) {
                         p.select_dragging = false;
                     }
-                    if was_dragging && self.copy_on_select {
+                    if copies && self.copy_on_select {
                         self.copy_pane_selection(pane);
                     }
-                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if mouse_mode != hivefield_term::MouseMode::None {
-                        if let Some(hit) = self.cell_at(pane, x, y) {
-                            self.send_mouse(pane, MouseEventKind::Release, MouseButton::Left, hit.col, hit.row);
-                        }
-                    }
                 } else if let Some(pane) = self.pane_at(x, y) {
-                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if mouse_mode != hivefield_term::MouseMode::None {
+                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                    if !self.local_mouse(mouse_mode) {
                         if let Some(hit) = self.cell_at(pane, x, y) {
                             self.send_mouse(pane, MouseEventKind::Release, MouseButton::Left, hit.col, hit.row);
                         }
@@ -4516,12 +4543,14 @@ impl App {
             }
             None => {
                 // Drag-reporting modes (1002/1003) with the button held.
-                if let Some(pane) = self.pane_at(x, y) {
-                    let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if matches!(mode, hivefield_term::MouseMode::Drag | hivefield_term::MouseMode::Motion) {
-                        if let Some(hit) = self.cell_at(pane, x, y) {
-                            let button = if mode == hivefield_term::MouseMode::Motion { MouseButton::None } else { MouseButton::Left };
-                            self.send_mouse(pane, MouseEventKind::Motion, button, hit.col, hit.row);
+                if !self.modifiers.shift_key() {
+                    if let Some(pane) = self.pane_at(x, y) {
+                        let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                        if matches!(mode, MouseMode::Drag | MouseMode::Motion) {
+                            if let Some(hit) = self.cell_at(pane, x, y) {
+                                let button = if mode == MouseMode::Motion { MouseButton::None } else { MouseButton::Left };
+                                self.send_mouse(pane, MouseEventKind::Motion, button, hit.col, hit.row);
+                            }
                         }
                     }
                 }
@@ -4589,8 +4618,8 @@ impl App {
             }
         }
         let Some(pane) = self.pane_at(x, y) else { return };
-        let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-        if mouse_mode != hivefield_term::MouseMode::None {
+        let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+        if !self.local_mouse(mouse_mode) {
             let button = if lines > 0.0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
             let count = lines.abs().ceil().min(10.0) as usize;
             if let Some(hit) = self.cell_at(pane, x, y) {
@@ -5646,6 +5675,7 @@ impl App {
                         (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
                         (&lay.ligatures, "Font ligatures", self.ligatures),
                         (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
+                        (&lay.auto_balance_panes, "Auto-balance panes", self.auto_balance_panes),
                     ] {
                         renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
                         renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
@@ -6123,6 +6153,13 @@ impl App {
     }
 }
 
+/// A single click creates a Simple selection with anchor == focus; that is
+/// a cursor placement, not something worth copying on release. Dragged
+/// selections and word/line selections (double/triple click) do copy.
+fn is_single_click(sel: &Selection) -> bool {
+    sel.anchor == sel.focus && sel.mode == SelectionMode::Simple
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpecialKey {
     Esc,
@@ -6453,7 +6490,7 @@ impl App {
 
     fn api_close_pane_id(&mut self, id: PaneId) -> bool {
         let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return false };
-        let tab_stays = self.tabs[tab_index].remove_pane(id);
+        let tab_stays = self.tabs[tab_index].remove_pane(id, self.auto_balance_panes);
         if let Some(mut p) = self.panes.remove(&id) {
             p.session.kill();
         }
@@ -7074,6 +7111,18 @@ mod tests {
         assert_eq!(prompt_target(&dup, 9, false), Some(5));
         assert_eq!(prompt_target(&dup, 6, false), Some(5));
         assert_eq!(prompt_target(&dup, 5, true), Some(9));
+    }
+
+    #[test]
+    fn mouse_multi_click_selections_copy_but_single_click_does_not() {
+        let click = Selection::new(2, 3, SelectionMode::Simple);
+        assert!(is_single_click(&click));
+        let drag = Selection { anchor: (2, 3), focus: (2, 5), mode: SelectionMode::Simple };
+        assert!(!is_single_click(&drag));
+        let word = Selection::word_at(&Term::new(10, 2), 0, 0).unwrap();
+        assert!(!is_single_click(&word));
+        let line = Selection::line_at(1, 0);
+        assert!(!is_single_click(&line));
     }
 
     #[test]

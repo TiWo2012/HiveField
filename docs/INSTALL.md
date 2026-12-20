@@ -1,12 +1,11 @@
 # Installing & Updating
 
-> **Note:** the release/install pipeline now builds the native Cargo
-> workspace and publishes `hivefield-{linux,macos}-{arch}.tar.gz`,
-> `hivefield-windows-x86_64.exe` and `checksums.txt` (see
-> `.github/workflows/release.yml`). Some Tauri-era details below are historical.
-
-hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
-(every release is built by CI and tested on all three OSes).
+hiveField ships native prebuilt binaries built by
+`.github/workflows/release.yml`: Linux x86_64, macOS arm64 (with the MoltenVK
+runtime) and Windows x86_64. Every release also publishes `checksums.txt`
+(SHA-256, `sha256sum` format). There are currently no `.deb`, `.rpm`, AppImage,
+`.dmg`, `.app` zip, NSIS or MSI packages attached to releases — the installers
+below install the tarball/executable and create launcher entries themselves.
 
 - [Installing](#installing)
   - [Linux](#linux)
@@ -20,164 +19,161 @@ hiveField ships prebuilt binaries for **Linux**, **macOS**, and **Windows**
 
 ## Installing
 
-Grab the latest release from the
-[releases page](https://github.com/TiWo2012/HiveField/releases), or use the
-installer for your platform below.
-
 ### Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
 ```
 
-The script downloads the latest release, installs `hivefield` to
-`~/.local/bin` (or `$HF_INSTALL_DIR`), and prints a PATH hint when needed.
-`.deb`, `.rpm`, and AppImage packages are also attached to each
-[release](https://github.com/TiWo2012/HiveField/releases).
+The script resolves the latest GitHub release (or `HF_VERSION`), downloads the
+matching asset, verifies its SHA-256 against the release's `checksums.txt`, and
+installs `hivefield` into `$HF_INSTALL_DIR` or `~/.local/bin`. Re-running it is
+how you update. It prints a PATH hint when the install directory is not on your
+`PATH` (it does not edit shell startup files).
+
+Requirements: a Vulkan-capable driver (or Mesa lavapipe/SwiftShader with
+`--software-vulkan`) and the usual X11/Wayland/fontconfig runtime libraries.
 
 ### macOS
 
-The same installer works on macOS — both Intel (`x86_64`) and Apple Silicon
-(`aarch64`) — it detects your architecture automatically:
+The same installer works on macOS and detects the architecture:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
 ```
 
-This installs the `hivefield` CLI to `~/.local/bin`. Prefer a GUI app?
-Download the `.dmg` (drag `hiveField Terminal.app` into Applications) or the
-`.app` zip from the [releases page](https://github.com/TiWo2012/HiveField/releases).
+Current releases publish `hivefield-macos-arm64.tar.gz` containing `hivefield`,
+`libMoltenVK.dylib`, `libvulkan.dylib`, `MoltenVK_icd.json` and
+`hivefield.icns`. These runtime files must stay next to the `hivefield`
+binary. Note that the current `install.sh` extracts the archive but copies only
+the `hivefield` binary into `~/.local/bin`, so on macOS you may need to unpack
+the release tarball yourself and keep the MoltenVK files beside the binary (or
+copy them from the tarball into `~/.local/bin`).
 
-> **Note:** macOS binaries are currently **unsigned and not notarized**.
-> The first time you launch the app, right-click it and choose **Open**
-> (Gatekeeper), or run the raw binary from a terminal.
+> **Note:** macOS binaries are **unsigned and not notarized**. The first launch
+> may require right-click → **Open** (Gatekeeper) or allowing it in System
+> Settings.
 
 ### Windows
 
-Install from **PowerShell** (no git clone needed):
-
 ```powershell
 irm https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.ps1 | iex
 ```
 
-The script downloads the latest release, installs `hivefield.exe` to
-`%LOCALAPPDATA%\hivefield\bin`, and adds that directory to your **user PATH**
-so `hivefield` works from any terminal. Open a new terminal afterwards for the
-PATH change to take effect.
+The script resolves the latest release (or `HF_VERSION`), downloads
+`hivefield-windows-x86_64.exe`, verifies it against `checksums.txt`, installs
+it to `%HF_INSTALL_DIR%` or `%LOCALAPPDATA%\hivefield\bin`, adds that directory
+to your **user PATH** unless `HF_NO_PATH=1`, and creates Start Menu shortcuts
+(best-effort). Open a new terminal for the PATH change to take effect.
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `HF_VERSION` | latest release | Pin a release tag, e.g. `v0.2.0` |
+| Variable (install.ps1) | Default | Purpose |
+|---|---|---|
+| `HF_VERSION` | latest release | Pin a release tag, e.g. `v0.2.0` (leading `v` optional) |
 | `HF_INSTALL_DIR` | `%LOCALAPPDATA%\hivefield\bin` | Install elsewhere |
 | `HF_NO_PATH` | unset | Set to `1` to skip the PATH update |
-| `HF_NO_SHORTCUT` | unset | Set to `1` to skip the Start Menu shortcut |
-| `HF_DEMO_DIR` | `%APPDATA%\dev.hivefield.terminal\demo` | Demo project location |
+| `HF_NO_SHORTCUT` | unset | Set to `1` to skip Start Menu shortcuts |
+| `HF_DEMO_DIR` | `%APPDATA%\dev.hivefield.terminal\demo` | Demo project directory seeded by the installer |
 | `HF_NO_DEMO` | unset | Set to `1` to skip the demo project and launcher |
 
-Prefer an installer? Grab the **NSIS setup** (`.exe`) or **MSI** package from
-the [releases page](https://github.com/TiWo2012/HiveField/releases); the
-installer ensures WebView2 is present if missing.
+`install.sh` honors `HF_VERSION`, `HF_INSTALL_DIR`, `HF_DEMO_DIR` and
+`HF_NO_DEMO` (`HF_NO_SHORTCUT` is Windows-only).
 
-> **Note:** Windows binaries are unsigned; SmartScreen may show a warning —
-> choose **More info → Run anyway**.
+> **Note:** Windows binaries are unsigned; SmartScreen may warn — choose
+> **More info → Run anyway**.
 
 ### Try the demo
 
-Both installers also create a small, disposable sample project and a
-**hiveField Demo** launcher. Opening it runs `hivefield --demo`, which:
+Both installers create a small sample project and a **hiveField Demo**
+launcher (`.desktop` entry on Linux, `hiveField Demo.app` on macOS,
+`hiveField Demo.lnk` on Windows). Opening the launcher runs
+`hivefield --demo`, which:
 
-- creates (or reuses) a throwaway project in the app data directory —
-  `~/.local/share/dev.hivefield.terminal/demo` on Linux,
-  `~/Library/Application Support/dev.hivefield.terminal/demo` on macOS, or
-  `%APPDATA%\dev.hivefield.terminal\demo` on Windows;
-- opens a few panes there (two shells plus the Todo.txt renderer) so you can
-  try splits, the palette, search, and the right sidebar without touching
-  your own repositories;
-- shows a host compatibility report: shell, PTY device, UTF-8 locale, inline
-  image support, WebView version, and git availability.
+- ensures a sample project under the app config directory
+  (`<config>/dev.hivefield.terminal/demo`, e.g.
+  `~/.config/dev.hivefield.terminal/demo` on Linux) has `README.md` and
+  `todo.txt`, creating missing files without overwriting edits;
+- launches the normal windowed app with that directory as the project (the
+  splash screen appears as usual — there is no compatibility-report overlay or
+  pre-opened panes).
 
-The project is safe to edit or delete; the next demo launch recreates missing
-files. Use `HF_DEMO_DIR` to choose another location, or `HF_NO_DEMO=1` to skip
-the demo entirely. Run `hivefield --demo` directly to open it without the
-launcher, and `hivefield --demo-prepare` to only create the files (useful for
-provisioning scripts).
+The installer's own sample project directory is controlled by `HF_DEMO_DIR`
+(defaulting to the OS data directory) and `HF_NO_DEMO=1` skips seeding it and
+registering the demo launcher.
 
 ## Updating
 
-hiveField can update itself from the [TiWo2012/HiveField](https://github.com/TiWo2012/HiveField)
-GitHub releases — the app checks the releases API, downloads the latest
-release, and installs it. There are two ways to update:
+hiveField checks GitHub releases for `TiWo2012/HiveField` using semantic
+version comparison. There are two update paths; neither replaces a running
+binary behind your back:
 
-**In-app (Settings → Updates)** — shows your current version, the latest
-release with its changelog, and the install location; *Check for updates*
-queries GitHub and *Download & install* fetches the release (with a progress
-bar) and installs it. The **Update source** dropdown follows either **Stable
-(master)** releases or **Dev (dev branch)** prereleases. Restart hiveField to
-run the new version.
+**Installers (recommended)** — re-run the same `install.sh` or `install.ps1`
+command shown above; it always fetches the latest release, verifies
+`checksums.txt`, and overwrites the installed binary.
 
-**Terminal** — the same install, from a shell:
+**Built-in updater CLI** — check, download/verify/stage, then explicitly apply:
 
 ```sh
-# Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.sh | sh
+hivefield --check-updates        # exit 0 up to date, 10 update available, 2 error
+hivefield --download-update      # verify + stage under <config>/dev.hivefield.terminal/updates/<version>/
+hivefield --apply-update <staged> <target-binary>
 ```
 
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/TiWo2012/HiveField/master/install.ps1 | iex
-```
+Add `--prerelease` to `--check-updates`/`--download-update` to include dev
+prereleases. The palette's **Check for updates** runs a background stable check
+(no automatic download/apply). See [NATIVE_UPDATER.md](NATIVE_UPDATER.md) for
+staging layout and security details. There is no Settings → Updates page or
+update-source selector in the native app.
 
 ### Install location
 
-Both install to the **same location** (the app's updater and the installers
-share the rule):
-
-1. `$HF_INSTALL_DIR` when set, otherwise
-2. `$HOME/.local/bin` (unix) / `%LOCALAPPDATA%\hivefield\bin` (Windows)
+`install.sh` installs to `$HF_INSTALL_DIR` when set, otherwise
+`$HOME/.local/bin`. `install.ps1` installs to `$HF_INSTALL_DIR` when set,
+otherwise `%LOCALAPPDATA%\hivefield\bin`. The built-in updater's
+`--apply-update <staged> <target>` writes to whatever `<target>` path you pass.
 
 ### Application launcher entries
 
-Installing also registers hiveField in your OS's application launcher, and
-the entry is (re)written on every install or update so it always points at
-the current install location:
+Installing registers hiveField in the OS launcher (best-effort; failures warn
+and never undo a successful binary install). Re-running the installer refreshes
+the entry to point at the current install location:
 
-- **Linux** — a `.desktop` entry under
-  `$XDG_DATA_HOME/applications/hivefield.desktop` (`~/.local/share/applications`
-  by default) plus the app icon in the hicolor theme under the same data
-  directory. The icon is bundled with the installer and the built-in updater,
-  so the entry gets the hiveField icon even when the release asset is a bare
-  binary or an older release that shipped none.
+- **Linux** — `$XDG_DATA_HOME/applications/hivefield.desktop`
+  (`~/.local/share/applications` by default) plus the icon in the hicolor theme
+  (`.../icons/hicolor/128x128/apps/hivefield.png`). The icon is bundled inside
+  `install.sh` as a fallback when the release asset lacks one, so the entry
+  still gets the hiveField icon.
 - **macOS** — a minimal `hiveField Terminal.app` bundle in `~/Applications`
-  (Launchpad, Spotlight, Finder) wrapping the installed binary, with the
-  release's icon when it ships one.
-- **Windows** — a `hiveField.lnk` Start Menu shortcut under
+  (Launchpad/Spotlight/Finder) wrapping the installed binary, with the
+  release's `.icns` when present.
+- **Windows** — `hiveField.lnk` under
   `%APPDATA%\Microsoft\Windows\Start Menu\Programs`.
 
 A second **hiveField Demo** launcher is created next to the normal entry on
 all three platforms (`hivefield-demo.desktop`, `hiveField Demo.app`,
-`hiveField Demo.lnk`); it runs `hivefield --demo`.
-
-All of these are best-effort: a launcher entry that fails to write (read-only
-data dirs, missing `HOME`/`APPDATA`) is skipped with a warning and never
-undoes a successful install. `install.ps1` honors `HF_NO_SHORTCUT=1` to skip
-the Start Menu shortcut (mirroring `HF_NO_PATH`), and both installers honor
-`HF_NO_DEMO=1` to skip the demo project and launcher.
+`hiveField Demo.lnk`); it runs the installed binary with `--demo`. On Windows,
+`HF_NO_SHORTCUT=1` skips both Start Menu shortcuts and `HF_NO_DEMO=1` skips
+the demo project/launcher; on Unix `HF_NO_DEMO=1` skips the demo project and
+launcher.
 
 ### Release assets & checksums
 
-`install.sh` / `install.ps1` also honor `HF_VERSION` to pin a release tag
-(`HF_VERSION=v0.2.0`). The release assets are named
-`hivefield-<os>-<arch>.tar.gz` (containing the `hivefield` binary) on unix and
-`hivefield-windows-<arch>.exe` on Windows; the release workflow publishes them
-automatically for Linux, macOS (x86_64 + aarch64), and Windows. If a release
-lacks the tarball, a bare `hivefield-<os>-<arch>` binary is used instead. The
-naming patterns live in the repo-root `install-assets.json`, which the updater
-embeds and `scripts/install-assets.test.ts` checks against both installers —
-change the manifest, not the hard-coded copies.
+The release workflow publishes:
 
-Every release also publishes a `checksums.txt` (SHA-256 in `sha256sum`
-format). The built-in updater, `install.sh`, and `install.ps1` download it and
-**refuse to install** when the asset has no entry or its digest does not
-match, so a corrupted or tampered download never replaces a working binary.
+| Asset | Platform | Contents |
+|---|---|---|
+| `hivefield-linux-x86_64.tar.gz` | Linux x86_64 | `hivefield`, `hivefield.png` |
+| `hivefield-macos-arm64.tar.gz` | macOS arm64 | `hivefield`, `libMoltenVK.dylib`, `libvulkan.dylib`, `MoltenVK_icd.json`, `hivefield.icns` |
+| `hivefield-windows-x86_64.exe` | Windows x86_64 | bare executable |
+| `checksums.txt` | all | SHA-256 digests in `sha256sum` format |
+
+The naming contract lives in `install-assets.json` at the repo root and is
+embedded by the updater; `scripts/install-assets.test.ts` asserts that
+`install.sh`, `install.ps1` and the updater agree with it. If a release lacks
+the canonical tarball, the updater and `install.sh` fall back to a bare
+`hivefield-<os>-<arch>` binary and then a plain `hivefield` binary.
+
+Every release publishes `checksums.txt`; the built-in updater, `install.sh`
+and `install.ps1` download it and **refuse to install** when the manifest or
+entry is missing or the SHA-256 digest does not match.
 
 For how releases are cut, see [RELEASING.md](RELEASING.md).

@@ -1,148 +1,241 @@
-# Native Vulkan renderer
+# Native application architecture
 
-hiveField's terminal rendering is being replaced by a fully native Rust
-pipeline: no xterm.js, no webview, no third-party GPU renderer. Everything
-from the VT parser to the glyph atlas to the swapchain is in this repository,
-behind a backend-agnostic graphics interface whose only implementation today
-is Vulkan.
+hiveField's terminal is a fully native Rust application: no webview, no
+xterm.js, no browser engine and no third-party GPU renderer. Everything from
+the VT parser to the glyph atlas to the swapchain lives in this repository,
+behind a backend-agnostic graphics interface whose only implementation is
+Vulkan (MoltenVK on macOS).
 
-> **Status:** the native app is the only hiveField frontend; the legacy
-> Tauri + xterm.js tree (`src/`, `src-tauri/`) was removed in the cutover.
-> CI and the release workflow build/test the Cargo workspace and publish the
-> native assets listed in `install-assets.json`.
+The Tauri + xterm.js tree (`src/`, `src-tauri/`) was removed in the native
+cutover; Git history retains it. `docs/ARCHITECTURE.md`, `docs/FEATURES.md`,
+`docs/DEVELOPMENT.md`, `docs/API.md` and `docs/RELEASING.md` describe the
+current native app. `docs/PLUGINS.md`, `docs/FEATURE_PLAN.md`,
+`docs/INFRA_PLAN.md` and `docs/SWITCHBACK_TO_XTERM_PLAN.md` are archived
+records of the removed Tauri-era architecture.
 
 ## Quick start
 
 ```sh
 cargo run -p hivefield-app                 # hardware Vulkan
-cargo run -p hivefield-app -- --doctor     # device report, no window
-cargo run -p hivefield-app -- --help
+cargo run -p hivefield-app -- --doctor     # Vulkan device report, no window
+cargo run -p hivefield-app -- --help       # all flags
 ```
 
-Software Vulkan (lavapipe, SwiftShader) is **never chosen implicitly**. If the
-only available device is a CPU device, startup fails with a message naming the
-flag; pass it explicitly to allow the CPU device:
+`hivefield [OPTIONS] [DIRECTORY]` launches the windowed app. A bare
+`DIRECTORY` argument is the starting project directory; `--cwd <DIR>` does the
+same explicitly.
+
+Software Vulkan (lavapipe, SwiftShader) is **never chosen implicitly**. If no
+hardware device is usable, startup fails with an error naming the flag; pass
+`--software-vulkan` (alias `--software`) to allow a CPU device:
 
 ```sh
 cargo run -p hivefield-app -- --software-vulkan
 ```
 
-`--doctor` without the flag prints the same refusal and the list of devices it
-saw. Other options: `--cwd <DIR>`, `--shell <PROGRAM>`, `--theme <NAME>`,
-`--font <FAMILY>`, `--font-size <PX>`, `--no-restore`, `--transparent`,
-`--validation` (Khronos validation layers when installed; also
-`HF_VK_VALIDATION=1` in debug builds), `--api-info` (print the running app's
-control API `{ url, token, pid }` JSON), `--version`, `--help`.
-`--transparent` creates an alpha-capable window and clears it to fully
-transparent; real desktop transparency needs that flag plus a compositor.
-Without it the window clear is opaque black and the opacity setting still
-dims the drawn terminal background over it.
-Update management: `--check-updates [--prerelease]` (exit 0 up to date, 10
-update available, 2 error), `--download-update` (downloads, verifies and
-stages under `<config>/dev.hivefield.terminal/updates/<version>/`) and
-`--apply-update <staged> <target>` (explicit atomic replace); see
-[NATIVE_UPDATER.md](NATIVE_UPDATER.md). Plugins: declarative command plugins in
-`<config>/dev.hivefield.terminal/plugins/<dir>/plugin.json`; see
-[NATIVE_PLUGINS.md](NATIVE_PLUGINS.md).
+| Option | Effect |
+|---|---|
+| `--software-vulkan`, `--software` | Allow a CPU Vulkan device (never selected implicitly) |
+| `--doctor` | Print Vulkan device diagnostics and exit; also respects `--software-vulkan` |
+| `--api-info` | Print the running app's `{url,token,pid}` JSON from `native-api.json`, or `{}` when no app is running |
+| `--check-updates [--prerelease]` | Query GitHub releases; exit 0 up to date, 10 update available, 2 error |
+| `--download-update [--prerelease]` | Check, download, SHA-256 verify and stage a newer binary under `<config>/dev.hivefield.terminal/updates/<version>/`; exit 0 up to date/staged, 2 error |
+| `--apply-update <staged> <target>` | Copy a staged binary over `<target>` by atomic rename; exit 2 on error |
+| `--cwd <DIR>`, `--cwd=<DIR>` | Starting directory for new shells and workspace lookup |
+| `--shell <PROGRAM>`, `--shell=<PROGRAM>` | Shell program to run (default `$SHELL`, `/bin/sh`, or `COMSPEC`/PowerShell on Windows) |
+| `--theme <NAME>`, `--theme=<NAME>` | Start with a built-in theme (case-insensitive) |
+| `--font <FAMILY>`, `--font=<FAMILY>` | Terminal font family (default: system monospace) |
+| `--font-size <PX>`, `--font-size=<PX>` | Terminal font size in pixels (default 15, clamped 6–48) |
+| `--no-restore` | Do not restore saved tabs/splits; skip the splash screen and start a fresh session |
+| `--demo` | Prepare a sample project (README.md, todo.txt) under `<config>/dev.hivefield.terminal/demo` and launch there |
+| `--transparent` | Create a transparent window so the opacity setting can reveal the desktop (needs a compositor) |
+| `--validation` | Enable Vulkan validation layers when installed |
+| `-V`, `--version` | Print `hivefield <version>` and exit |
+| `-h`, `--help` | Print options and a shortcut summary |
 
-Theme, zoom, font choice and the default agent persist in
-`<config dir>/dev.hivefield.terminal/native-settings.json` (`default_agent`
-holds an agent id; omit or `null` for a plain shell). The tab/split
-layout and each pane's working directory are saved per launch directory
-(`native-workspace-<hash>.json`) whenever the layout changes and on exit, and
-restored on the next launch from that directory (disable with `--no-restore`).
+There is no `--tui` or `--demo-prepare` flag in the native app. `--doctor`
+prints Vulkan diagnostics (backend/device/features); the palette's **Copy
+diagnostics** additionally includes app/launch/session context.
+
+## Configuration and state files
+
+Everything lives under the platform config directory, for example
+`~/.config/dev.hivefield.terminal` on Linux,
+`~/Library/Application Support/dev.hivefield.terminal` on macOS, or
+`%APPDATA%\dev.hivefield.terminal` on Windows:
+
+| File | Contents |
+|---|---|
+| `native-settings.json` | Theme, zoom (0.5–3.0), font family, font size (6–48), line height (0.9–2.0), bold weight (600/700/800), copy-on-select, cursor blink, background opacity (0.4–1.0), ligatures, default agent id, sidebar-visible agent ids, worktree base dir (default `/tmp`), auto-balance panes (default `true`) |
+| `native-workspace-<hash>.json` | Per-launch-directory workspace: ten slots of tabs, split-tree layout, per-pane working directories, active tab/workspace, user tab names, launch directory, last-opened timestamp |
+| `native-agents.json` | Custom agents: `[{ "id", "label"?, "command", "args"?, "worktree"? }]`; a custom id replaces the built-in agent of that name |
+| `native-environments.json` | `{ "profiles": [ … ] }` Docker/SSH execution-environment profiles |
+| `native-notifications.json` | `{ "desktop": true, "ntfy": { "server": "https://ntfy.sh", "topic": "" } }` |
+| `native-sessions.json` | `{ "persistent": true }` for tmux-backed sessions |
+| `snippets.json` | `[{ "name", "text" }]` prompt snippets offered in the command palette |
+| `plugins/<dir>/plugin.json` | Declarative shell-command plugins (see [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
+| `native-api.json` | `{ "url": "http://127.0.0.1:<port>", "token": "<64 hex>", "pid": <pid> }` for the running control API, mode `0600`, removed on graceful exit |
+| `logs/hivefield.log` | Append-only log file (level Info); debug builds and `HIVEFIELD_LOG=1` also mirror to stderr |
+
+Malformed or missing files fall back to defaults instead of blocking startup.
+The files are not watched; the command-palette action **Reload configuration
+files** re-reads snippets, agents, environments, notifications, plugins, the
+tmux persistent flag and the persisted default agent / visible agents /
+worktree base dir, and refreshes open file/todo panels.
 
 ## Control API
 
-The native app starts a loopback-only HTTP/1.1 server on `127.0.0.1` with an
-ephemeral port as part of app init and stops it on graceful exit. On startup it
-writes `<config dir>/dev.hivefield.terminal/native-api.json`:
+The app starts a loopback-only HTTP/1.1 server on `127.0.0.1` with an
+ephemeral port during startup and stops it on graceful exit. On startup it
+writes the discovery file above with a random 64-hex-character bearer token
+and `0600` permissions.
 
-```json
-{ "url": "http://127.0.0.1:<port>", "token": "<64 hex chars>", "pid": 1234 }
-```
-
-The token is random per launch (from `/dev/urandom`). `hivefield --api-info`
-prints this file's JSON (or `{}` with a note on stderr when the app is not
-running). The file is removed on graceful exit.
-
-Every `/api/*` request needs `Authorization: Bearer <token>` (wrong or missing
-token → `401`, non-loopback `Host` → `403`). `/` and `/web/app.css`,
-`/web/app.js` are public and serve the embedded web dashboard; opening
-`http://127.0.0.1:<port>/?token=<token>` connects it automatically, or paste
-the token printed by `--api-info` into the page. The dashboard shows status,
-panes and tabs, lets you send input / quick keys, open tabs, split and close
-panes, and edit theme/zoom/font size.
+`hivefield --api-info` prints that file's JSON (or `{}` plus a stderr note when
+the app is not running). Every `/api/*` request needs
+`Authorization: Bearer <token>`; a wrong/missing token returns `401`, and a
+non-loopback `Host` header returns `403`. `/` serves the embedded,
+self-contained web console publicly (open `http://127.0.0.1:<port>/?token=<token>`
+or paste the token into its gate); the routes `/app.css`, `/web/app.css`,
+`/app.js` and `/web/app.js` also serve bundled legacy assets. The console reads
+status/panes/tabs/settings, opens tabs, splits horizontally or vertically,
+closes panes, sends input and quick keys, and edits theme/zoom/font size.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/status` | `{ version, backend, device, software, theme, zoom, font_size, active_workspace, tabs, panes, broadcast, launch_dir }` (`tabs`/`panes` are counts) |
-| GET | `/api/panes` | `[{ id, title, tab, cwd, cols, rows, active, exited, activity, state }]` |
+| GET | `/api/status` | `{ version, backend, device, software, theme, zoom, font_size, active_workspace, tabs, panes, broadcast, launch_dir }` (`active_workspace` is 0-based; `tabs`/`panes` are counts) |
+| GET | `/api/panes` | `[{ id, title, tab, cwd, cols, rows, active, exited, activity, state }]` (`state` is `running` or `exited`) |
 | GET | `/api/tabs` | `[{ index, title, active, panes }]` |
-| POST | `/api/tabs` | Open a new tab |
+| POST | `/api/tabs` | Open a new tab (default agent or shell); returns `{ ok: true, tabs: [...] }` |
 | POST | `/api/panes/split` | `{ "axis": "horizontal" \| "vertical" }` — split the active pane |
 | POST | `/api/panes/close` | `{ "pane"?: id }` — close that pane (or the active pane) |
-| POST | `/api/input` | `{ "pane"?: id, "data": "..." }` — write text to that pane's PTY, or the active pane / every live pane under broadcast |
+| POST | `/api/input` | `{ "pane"?: id, "data": "..." }` — write text to that pane, or to the active pane / every live pane while broadcast is on; returns `{ ok: true, targets: [ids] }` |
 | GET | `/api/settings` | `{ theme, zoom, font_size, font_family }` |
-| PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` — applied live and persisted |
+| PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` — validated, applied live and persisted |
 | GET | `/api/accessibility` | Current semantic tree: `{ root, focus, nodes: [{ id, role, label, value?, description?, bounds, children, actions?, selected?, checked?, disabled? }] }` |
 
 Errors are JSON `{ "ok": false, "error": "..." }`: unknown route → `404`,
-wrong method → `405`, malformed JSON / missing or invalid fields → `400`.
-Requests are parsed on connection threads and bridged to the UI thread through
-the winit event-loop proxy (`UserEvent::ApiRequest { id, request, reply }`);
-the app builds snapshots or mutates state in `user_event` and sends the
-response back over the reply channel. `--api-info` and the server live in
-`crates/hivefield-app/src/control_api.rs`; the dashboard assets are embedded
-from `crates/hivefield-app/web/`.
+wrong method → `405`, malformed JSON / missing or invalid fields → `400`,
+oversized request → `413`. Requests are parsed on connection threads and
+bridged to the UI thread through the winit event-loop proxy
+(`UserEvent::ApiRequest`); the app builds snapshots or mutates state in
+`user_event` and replies. See [API.md](API.md) for full examples.
 
-Background notifications are configured in
-`<config dir>/dev.hivefield.terminal/native-notifications.json`:
+Multiple app windows are independent processes; each starts its own server on
+its own port, and each overwrites the shared `native-api.json`, so the
+discovery file points at the most recently started window.
 
-```json
-{ "desktop": true, "ntfy": { "server": "https://ntfy.sh", "topic": "" } }
-```
+## Notifications
 
-`desktop` shells out to `notify-send` (Linux), `osascript` (macOS) or
-PowerShell (Windows) on a worker thread; ntfy is off until `topic` is set, then
-posts the message body to `<server>/<topic>` on a worker thread. Missing or
-corrupt files fall back to these defaults.
+Configured in `native-notifications.json` (see above); defaults are desktop on
+and ntfy off. Background pane transitions fire notifications only when a pane
+is not the active focused pane and moves from `working` to `waiting`, `working`
+to `exited`, or `waiting` to `exited`. Output merely settling to `idle` does
+not notify.
 
-Coding agents launched with worktree isolation (every built-in except Editor,
-and custom agents unless `"worktree": false`) get a throwaway detached git
-worktree under the **Worktree base dir** setting (default `/tmp`, editable via
-Settings → General or `native-settings.json` `worktree_base_dir`) at
-`<base dir>/hivefield-worktrees/<repo>-<pane>`
-(temp dir when no config dir is available), spawned in that directory. Closing
-the pane removes it with `git worktree remove --force`; uncommitted changes in
-the worktree are discarded and that is reported in a toast/log line. Outside a
-git repository (or when git fails) the agent starts in the original cwd and a
-toast explains why.
+Desktop notifications run on worker threads using `notify-send`
+(`--app-name=hiveField`), `osascript` (macOS) or PowerShell WinRT toasts
+(Windows). ntfy POSTs the body to `<server>/<topic>` with an ASCII `Title`
+header and `Tags: bell`, with a 10-second timeout; an empty/invalid topic
+disables ntfy. The palette prompts **Set ntfy topic…** and **Set ntfy
+server…** edit and save these values; the Settings overlay toggles desktop
+notifications.
+
+## Agents and worktrees
+
+Built-in agents are defined in `crates/hivefield-app/src/agents.rs`:
+`opencode`, `pi` ("pi agent"), `codex` ("Codex"), `copilot` ("Copilot"),
+`claude` ("Claude Code"), `gemini` ("Gemini CLI"), `aider`, `cursor`
+("Cursor Agent"), `amp`, `qwen` ("Qwen Code"), `goose`, `crush`, `cody`,
+`openhands`, and `editor` ("Editor", runs `$EDITOR`). There is no separate
+"raw" agent program: a raw shell is the `Shell` sidebar source / no-default-
+agent launch. `$EDITOR` resolves from the `EDITOR` environment variable at
+spawn, falling back to `vi` on Unix and `notepad` on Windows; extra arguments
+in the resolved command are preserved.
+
+Custom agents come from `native-agents.json`. Each entry has `id` and
+`command` (required), optional `label` (defaults to id), `args` (array of
+strings), and `worktree` (default `true`). Same-id custom agents replace
+built-ins. The chosen default agent (Settings → General/Agents, persisted as
+`default_agent`; `null` means Shell) is used by new tabs, fresh workspaces and
+splash quick starts.
+
+An agent with `worktree: true` launched from inside a git repository gets a
+throwaway detached worktree directly under the configured **Worktree base dir**
+(default `/tmp`, expands `~`/`~/…`) named
+`<repo>-<HHMM>-<DD>-<adjective>-<animal>` (`git worktree add --detach <path>
+HEAD`); existing paths are never overwritten/reused (a fresh adjective/animal
+pair is rolled until the path is free). All built-in agents other than Editor
+request worktrees. Closing the pane runs `git worktree remove --force` and
+logs/toasts when uncommitted changes were discarded. Outside a git repository,
+or when worktree creation fails, the agent starts in the original working
+directory and a toast explains why. Worktree isolation applies to agents only,
+not raw shell or environment launches.
+
+## Execution environments
+
+`native-environments.json` holds `{ "profiles": [...] }`; each profile has
+`name`, `kind` (`docker` or `ssh`), and camelCase fields:
+
+- Docker: `image` (default `ubuntu:24.04`), `dockerArgs` (array or shell-like
+  string, split with quote/escape handling), `root` (`--user 0:0`),
+  `privileged` (`--privileged`), `hostNetwork` (`--network host`), `x11`, and
+  `mountCwd` (default `true`). The command is `docker run --rm -it --init
+  --name hivefield-<id>-<slug> --hostname hivefield-<id>`, mounts the pane's
+  cwd at the same path with `-w` when `mountCwd` is set, adds `DISPLAY`/
+  `XAUTHORITY` and `/tmp/.X11-unix` for X11 when present, then extra args,
+  image, and `/bin/sh -lc 'exec "${SHELL:-sh}" -l'`. Closing the pane
+  force-removes the container (`docker rm -f`).
+- SSH: `host` (required), `user`, `port` (0 or 22 omitted), `identityFile`
+  (`-i`), `remoteDir`, `sshArgs` (array or string), `x11` (`-X`). Runs
+  `ssh -tt` with a remote command that optionally `cd -- <quoted dir>` and
+  then runs the user's login shell; skips local worktree creation.
+
+Extra arguments are passed directly to the process, never through a local
+shell; the remote directory is single-quoted. The palette offers
+`Add Docker environment…`, `Add SSH environment…` (basic form fields) and
+`remove env …`; advanced fields are edited in the JSON file. Each profile is
+offered in the palette as **Env: `<name>` (new tab)** and **Env: `<name>`
+(split right)**. There is no default-environment or per-agent routing UI in
+the native app.
+
+## Persistent sessions (tmux)
+
+With `native-sessions.json` `{"persistent": true}` (palette **Toggle
+persistent tmux sessions**), new sessions are started through
+`tmux -u new-session -A -s hivefield-<basename>-<hash> -c <cwd> <command>`.
+The session name is deterministic from launch directory, workspace slot and
+pane id. If tmux is missing, panes fall back to plain PTYs with a toast.
+Closing a pane kills its tmux session. The current build also runs the same
+pane cleanup on graceful app exit, so the tmux session (and its running
+shell/agent) survives a crash or forced termination, while a normal quit
+kills it; a restored pane reattaches to an existing session when one is
+still alive.
 
 ## Architecture
 
 ```
-crates/hivefield-gfx        backend-agnostic RHI: handles, resources, pipelines
-                            (WGSL shaders), draw commands, device-selection
-                            policy (hardware preferred, CPU only with flag),
-                            recording mock backend for tests
+crates/hivefield-gfx        backend-agnostic RHI: opaque handles, resources,
+                            pipelines (WGSL shaders), draw commands,
+                            device-selection policy (hardware preferred, CPU
+                            only with explicit flag), recording mock backend
 crates/hivefield-gfx-vk     the only RHI implementation: Vulkan via ash
                             (instance, device selection, swapchain + offscreen
                             surfaces, naga WGSL->SPIR-V, textures, buffers,
                             readback, diagnostics, XCB fallback, MoltenVK flags)
 crates/hivefield-render     2D renderer on the RHI: instanced quad pipeline,
                             shelf-packing glyph atlas (cosmic-text + swash),
-                            themes in linear light, draw_terminal view
-crates/hivefield-term       VT core: vte parser, grid + scrollback, alt screen,
-                            scroll regions, SGR, wide chars/combining marks,
-                            OSC title/8/52/133/7, Kitty graphics + keyboard
-                            protocol, selection, regex search, key/mouse encoders
-crates/hivefield-app        winit window + event loop: PTY sessions, tabs, split
-                            tree with draggable dividers, tab/status bars, search
-                            bar, palette, help overlay, clipboard, IME commit
-src-tauri/                  existing backend (PTY hub, git, workspace, API, ...)
-                            not yet wired into the native app
-src/                        existing Tauri webview frontend (xterm.js, dockview)
+                            themes in linear light, terminal view + caching
+crates/hivefield-term       VT core: vte parser, grid + 10k-line scrollback,
+                            reflow on resize, alt screen, scroll regions, SGR,
+                            wide chars/combining marks, OSC 7/8/52/133 titles,
+                            Kitty graphics + keyboard protocol, selection,
+                            regex search, links, key/mouse encoders
+crates/hivefield-app        winit window + event loop: PTY sessions, tabs,
+                            split tree with draggable dividers, sidebar,
+                            file explorer, todo.txt, git status, settings,
+                            search bar, palette, help overlay, clipboard,
+                            IME, agents, environments, tmux, updater, plugins,
+                            control API + embedded web console
 ```
 
 ### The RHI seam
@@ -152,176 +245,138 @@ opaque `SurfaceId`/`BufferId`/`TextureId`/`PipelineId` handles, neutral
 descriptors (`TextureDesc`, `PipelineDesc` with WGSL source, vertex layouts,
 push constants), `begin_frame`/`draw`/`end_frame`, and `read_pixels` for
 offscreen surfaces. No Vulkan type crosses that line. Adding a second backend
-means implementing the trait; no renderer or app code changes.
+means implementing the trait; renderer and app code do not change.
 
-Shader entry points are discovered from the WGSL module (any names), the
-graphics backend compiles WGSL to SPIR-V with naga. The quad shader lives in
+Shader entry points are discovered from the WGSL module, and the graphics
+backend compiles WGSL to SPIR-V with naga. The quad shader lives in
 `hivefield-render/src/renderer.rs` (`QUAD_WGSL`): per-instance rect, uv rect,
 colour and mode (textured, glyph mask, solid).
 
 ### Vulkan backend notes
 
-- One code path on every platform. On macOS the instance enables
-  `VK_KHR_portability_enumeration` + the `VK_ENUMERATE_PORTABILITY_KHR` flag,
-  `VK_MVK_macos_surface` for the AppKit `NSView`, and the device enables
-  `VK_KHR_portability_subset` when advertised, so the same backend runs on
-  **MoltenVK**. (Implemented, not yet exercised on a Mac in this change.)
+- One code path on every platform. Linux uses Xlib/XCB/Wayland surfaces (XCB
+  fallback connection when the loader lacks `VK_KHR_xlib_surface`, e.g.
+  SwiftShader), Windows uses Win32, macOS enables
+  `VK_KHR_portability_enumeration`, `VK_MVK_macos_surface` and
+  `VK_KHR_portability_subset` for **MoltenVK**. Backend creation is serialized
+  with a lock because MoltenVK's lazy global initialization is not thread-safe.
 - Three render passes (BGRA8 sRGB, RGBA8 sRGB for swapchains, RGBA8 UNORM for
   offscreen); each pipeline is compiled for all three.
-- Window surfaces: Xlib, XCB, Wayland, Win32, AppKit. When the loader does not
-  expose `VK_KHR_xlib_surface` (e.g. SwiftShader's ICD), the backend opens an
-  XCB connection with `libxcb` and uses `VK_KHR_xcb_surface` with the same XID.
 - Offscreen surfaces render to an RGBA8 image and read back via a staging
-  buffer; this is what the pixel tests use (no display required).
+  buffer; pixel tests use this (no display required).
 - Logs go to `<config>/dev.hivefield.terminal/logs/hivefield.log`; debug builds
-  and `HIVEFIELD_LOG=1` also log to stderr.
+  and `HIVEFIELD_LOG=1` also log to stderr. The file is append-only (no
+  rotation); the level is fixed at Info.
 - `--doctor` reports backend, device, API version, vendor/device ids, whether
-  the device is software, whether software was allowed, the enabled instance
+  the device is software, whether software was allowed, enabled instance
   extensions, queue family and portability-subset status.
-- **Limitations:** presentation uses FIFO (vsync); there is no swapchain
-  mailbox/tearing control, no MSAA, no subpixel (LCD) text antialiasing, and
-  the meaning of colours on an offscreen UNORM target is linear (tests account
-  for this).
+- **Limitations:** presentation uses FIFO (vsync); no swapchain mailbox,
+  MSAA, or subpixel (LCD) text antialiasing; colours on an offscreen UNORM
+  target are linear (tests account for this).
 
 ## Building and testing
 
 ```sh
 cargo build --workspace
-cargo test --workspace                      # unit + offscreen GPU tests
-HF_CPU_ICD=/path/to/cpu_icd.json \
-  cargo test --workspace                    # exercises the software gate + CPU tests
+cargo test --workspace                      # ~320 unit + offscreen GPU tests
+HF_CPU_ICD=/path/to/cpu_icd.json ./scripts/native-smoke.sh
 ```
 
-GPU tests run on whatever Vulkan device is visible. In CI, point
-`VK_ICD_FILENAMES` at a CPU ICD (SwiftShader or lavapipe) so the tests need no
-GPU; the `software_gate` integration test additionally needs
-`HF_VK_TEST_CPU_ICD` pointing at the same file (it overrides ICD selection for
-its own process and is skipped otherwise).
+GPU tests run on whatever Vulkan device is visible. In CI, `VK_ICD_FILENAMES`
+and `VK_DRIVER_FILES` point at lavapipe (Linux) and MoltenVK (macOS); the
+`software_gate` integration test also needs `HF_VK_TEST_CPU_ICD` pointing at a
+CPU ICD and is skipped otherwise. `scripts/native-smoke.sh` launches the debug
+binary under Xvfb, exercises the splash, typing, splits, palette, search,
+theme, git panel, context menu, settings, file explorer, broadcast, todo.txt,
+special keys, diagnostics, snippets, plugins, custom agents, workspace slots,
+rename, sidebar, Open Directory and workspace restore, and checks screenshots
+changed and persisted files/logs. With `HF_CPU_ICD` set it also verifies that
+a CPU-only device is refused without `--software-vulkan`.
 
-`scripts/native-smoke.sh` is an end-to-end windowed check: it launches the
-binary under `xvfb-run` (unsetting `WAYLAND_DISPLAY` so X11 is used), types a
-command, opens a split, the palette, changes theme and runs a search, then
-checks that the screenshots actually changed and the app stayed alive. Set
-`HF_CPU_ICD` to run it on a CPU ICD (which also asserts that starting without
-`--software-vulkan` is refused); leave it unset to use the machine's GPU.
+CI (`.github/workflows/test.yml`): version/asset contract on Ubuntu; Linux
+build+tests+smoke on lavapipe; macOS build+tests on MoltenVK; Windows build
+and test compile.
 
-Test coverage today (≈220 tests):
+Test coverage by crate:
 
 | Crate | What is covered |
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
-| `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process; all of it runs on SwiftShader **and** a real Vulkan GPU |
-| `hivefield-term` | reflow on resize (soft-wrap tracking, scrollback/cursor/wide-char preservation, alt-screen behavior), VT behaviour through real escape sequences: wrap/wrap-off, scrollback limits, alt screen, regions, origin mode, editing, erase with background, SGR (16/256/truecolor, colon + semicolon forms), wide chars, combining marks, OSC, DSR/DA, modes, Kitty keyboard stack, chunk-split Kitty graphics, save/restore, reset, resize, selection, search, link detection (OSC 8 + bare URL trimming/columns/wide chars), key/mouse encoding |
-| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature run shaping/caching with a ligature font, translucent background blending, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen (fills, text, terminal cells, cursor, selection, scroll offset, light/dark themes) |
-| `hivefield-app` | control-API HTTP request parsing, loopback Host guard, bearer auth, routing/status codes, snapshot JSON builders, real localhost HTTP round-trip against a recording handler, API-info file write/remove and token generation; updater version/asset selection, checksum parsing/verification, safe tar.gz extraction (traversal/symlink rejection), local-HTTP update-check/download/mismatch fixtures, plugin manifest parsing/discovery/deterministic ordering/placeholder quoting/palette entries and PTY execution; split-tree geometry/removal/drag clamping/hit testing, sidebar geometry and session-row hit testing, palette filtering/selection incl. snippet and agent entries, agent definitions/custom-agent merging/`$EDITOR` resolution, agent awareness state machine/timeouts, notification config and decision logic, git worktree create/remove against a real repository,  prompt-mark navigation targets, command-block extraction from OSC 133 (multi-line commands, missing marks, exit codes), opacity/line-height/bold-weight helpers, settings roundtrip with the new fields, workspace-slot save/restore/validation, context-menu clamping/hit testing/navigation, scrollbar pointer→offset mapping, settings-overlay geometry, files-panel geometry and list row hit testing, directory listing (ordering, symlinks, errors), shell-quoting and home shortening, todo.txt parsing/toggling/date arithmetic (civil-from-days) and file roundtrip, winit key mapping and shortcuts, CLI parsing and help text, settings persistence/sanitising (including partial JSON), workspace snapshot/restore/validation, layout↔saved-tree roundtrips, tab close-button geometry, git porcelain-v2 parsing (branches, ahead/behind, staged/unstaged/untracked/conflicted/renamed, quoted paths) and a real-repository check; PTY spawn/IO/resize/kill via real `/bin/sh`; windowed behaviour, workspace restore, theme persistence and the git panel via `scripts/native-smoke.sh` |
+| `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process |
+| `hivefield-term` | reflow on resize (soft-wrap, scrollback/cursor/wide-char preservation, alt screen), VT behaviour through real escape sequences, SGR, wide chars, combining marks, OSC, modes, Kitty graphics/keyboard, selection, regex search, links, key/mouse encoding |
+| `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature shaping/caching, translucent backgrounds, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen |
+| `hivefield-app` | control API parsing/auth/routing/snapshots/round-trip, updater version/asset/checksum/safe extraction/fixtures, plugins manifest/order/substitution/PTY run, layout/sidebar/palette/context/scroll/todo geometry & hit testing, agent definitions/custom merging/`$EDITOR`, awareness transitions, notifications, worktree create/remove in real repos, git porcelain parsing/actions, file listing/quoting, settings/workspace round-trips, CLI parsing, shell PATH resolution, PTY spawn/IO/resize/kill via `/bin/sh` |
 
 ## Feature matrix (native app today)
 
 | Area | State |
 |---|---|
-| Shell in a PTY, colours, truecolor, cursor, wide chars, combining marks | works |
+| Shell in a PTY, colours, truecolor, cursor, wide chars, combining marks, IME commit | works |
 | Reflow on resize (soft-wrap tracking, cursor logical position, wide-glyph integrity, bounded scrollback; alt screen keeps overlap) | works |
-| Font ligatures (opt-in shaped runs cached per text/style; `Renderer::set_ligatures` or `TerminalStyle::ligatures`) | works |
-| Translucent theme backgrounds (alpha-blended over content below; glyphs/selection stay opaque) | works |
-| Tabs, split panes, draggable dividers, focus, close pane, tab cycling | works |
-| Scrollback (10k lines), wheel scrolling, Ctrl+Shift+Home/End, scrollbar | works |
-| Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste) | works |
-| Search bar (regex via Alt+R, case-sensitive via Alt+C, indicator chips), highlights, next/prev, jump to match | works |
-| Command palette (fuzzy substring filter, shortcuts shown) | works |
-| Themes (Hive Dark/Light, Nord, Gruvbox), zoom, help overlay, exited banner + Enter to restart | works |
-| Links: OSC 8 and bare URLs, Ctrl+click opens in the browser, pointer + status hint | works |
-| Settings persistence (theme/zoom/font) and per-directory workspace restore (tabs, split tree, pane cwds) | works |
-| Tab close buttons, middle-click close, attention request on BEL in background, OSC 52 clipboard | works |
-| Right-click context menu (copy, paste, select all, clear scrollback, split right/down, close pane; keyboard navigable) | works |
-| Scrollbar dragging/click-to-jump in the scrollback | works |
-| Settings overlay (Ctrl+Shift+,): theme list, font size/family, line height, bold weight (600/700/800), copy-on-select and cursor-blink checkboxes, opacity −/+; changes apply live and persist | works |
-| File explorer panel (Ctrl+Shift+X): lists the active pane's directory (dirs first), keyboard/click navigation, Enter on a file inserts its shell-quoted path, Backspace goes up | works |
-| Open Directory picker (Ctrl+Shift+O, palette "Open directory…"): modal folder browser with editable path field (`~` and relative paths accepted, Ctrl+U clears), Up/Down/PageUp/PageDown selection, Enter opens the highlighted folder or typed path, click support; switching projects saves the old workspace, closes its panes, and restores/starts the chosen directory's workspace | works |
-| Broadcast input (Ctrl+Shift+B): keyboard, IME text and paste go to every live pane; status-bar indicator | works |
-| Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
-| Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select, wheel/PgUp/PgDn/Home/End and the scrollbar scroll long lists | works |
-| Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
-| Settings overlay extras: font ligatures toggle (renderer ligature shaping), desktop-notifications toggle (writes `native-notifications.json`), default-agent picker (cycles Shell and every agent for new tabs/fresh workspaces, persisted as `default_agent`); palette "Set ntfy topic…" edits the ntfy topic inline | works |
-| Background opacity (0.4–1.0, persisted): scales terminal background alpha on the window clear (opaque black by default; `--transparent` for compositor alpha) | works |
-| 10 built-in themes (Hive Dark/Light, Nord, Gruvbox, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light) | works |
+| Font ligatures (opt-in via settings/renderer; shaped runs cached per text/style) | works |
+| Translucent terminal backgrounds (alpha blended over opaque black or `--transparent` window; see [TRANSPARENCY.md](TRANSPARENCY.md)) | works |
+| 10 built-in themes: Hive Dark/Light, Nord, Gruvbox Dark, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light | works |
+| Tabs, split panes, draggable dividers, tab drag-to-split, focus, close pane, tab cycling, rename, activity dot; auto-balance on split/close/merge/drop (disable in Settings, explicit Balance still works) | works |
+| Scrollback (10k lines), wheel scrolling, scrollbar drag/track, Ctrl+Shift+Home/End | works |
+| Selection (simple, double-click word, triple-click line, drag auto-scroll), copy/paste bracketed-paste aware, copy-on-select on drag/word/line (not a plain click), middle-click paste; Shift bypasses program mouse reporting for local selection/copy/click/wheel/scrollbar | works |
+| Search bar (substring or regex, case-sensitive toggle, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
+| Command palette (multi-term substring filter over built-in commands, snippets, agents, environments, plugins) | works |
+| Zoom (50–300%), font family/size/line height/bold, cursor blink, opacity, desktop notifications, auto-balance panes, default agent, worktree base dir | works |
+| Links: OSC 8 and bare URLs, Ctrl+click opens in browser, hover pointer + status hint | works |
+| Settings persistence and per-directory workspace restore (tabs, split trees, pane cwds, tab names, ten slots) | works |
+| Splash screen on every launch: continue/start, quick-start sessions, recent projects with time/missing state, forget, skip, scroll, drag/drop folder/file | works |
+| Left sessions sidebar (pin Ctrl+Shift+L, hover reveal, agent launch/drag-to-split, session list with state/activity/click-focus) | works |
+| File explorer panel (active pane's directory, dirs first, hidden included, Enter/file inserts shell-quoted path, Backspace up) | works |
+| Todo.txt panel (active pane's directory, toggle writes `x YYYY-MM-DD` / preserves creation date, scrolling keys/wheel/scrollbar) | works |
+| Git status bar summary and Git changes overlay (branch/ahead/behind/change counts, per-file states); palette stage all, commit all, discard tracked changes | works |
+| Broadcast input (Ctrl+Shift+B): keyboard, IME and paste go to every live pane in the current workspace; status-bar indicator | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
-| Copy-on-select, middle-click paste, drag-and-drop files insert shell-quoted paths, background-tab activity dot | works |
-| Copy diagnostics (palette) → clipboard blob with backend/device/app/theme/font/layout info, toast confirmation | works |
-| Log file at `<config>/dev.hivefield.terminal/logs/hivefield.log` (plus stderr in debug builds) | works |
-| Ten workspace slots (Ctrl+1…9, Ctrl+0, or palette "Workspace N"): hidden slots keep their shells running, all slots persist per launch directory, status bar shows `WS n/10` | works |
-| Tab rename: Ctrl+Shift+R or double-click a tab, type + Enter (empty name restores the automatic shell/OSC title); names persist | works |
-| Prompt snippets: `snippets.json` in the config dir (`[{"name","text"}]`), offered in the palette as `Snippet: <name>` (filter `snippet <words>`); inserting writes the text to the active pane or all panes while broadcasting | works |
-| OSC 133 prompt marks: collected per pane (`A`/`B`/`C`/`D` with absolute line, column and exit code), Ctrl+Shift+Up / Ctrl+Shift+Down (palette: Previous/Next prompt) jump between prompts in the scrollback | works |
-| Command blocks from OSC 133: palette "Copy last command output", "Copy last command", "Rerun last command" (rerun writes the command + CR to the active pane only, even while broadcast is on) | works (palette actions only, no block overlay) |
-| Coding-agent launcher: built-in agents (opencode, pi, Codex, Copilot, Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody, OpenHands, Editor) and custom agents from `native-agents.json`; palette `agent <name>` offers "New tab: …" and "Split right: …", `$EDITOR` resolved at launch; a configurable default agent (Settings → "New tab opens" or `native-settings.json` `default_agent`) is used by new tabs, fresh workspaces and Open Directory fallback | works (no worktree isolation yet) |
-| Persistent tmux sessions: `native-sessions.json` `{"persistent": true}` runs shell/agent/env panes through `tmux new-session -A -s hivefield-<dir>-<hash>` (deterministic name from cwd/workspace/pane), re-attaches on restore, kills the session on pane close, palette "Toggle persistent tmux sessions" flips + persists the flag; falls back to plain PTYs with a toast when tmux is missing | works |
-| Execution environments: `native-environments.json` Docker/SSH profiles (image, dockerArgs, root, privileged, hostNetwork, x11, mountCwd; host, user, port, identityFile, remoteDir, sshArgs), palette `env <name>` → "Env: <name> (new tab)/(split right)" launches the default shell through the builder, titled with the profile; Docker force-removes its container on pane close | works (config-file profiles only; no profile editor UI) |
-| Agent awareness & notifications: per-pane output classification (`starting`/`working`/`waiting`/`idle`/`exited`) shown in the sidebar; background transitions fire desktop notifications (`notify-send`/`osascript`/PowerShell) and optional ntfy push from `native-notifications.json`; agent sessions with `worktree` get a throwaway git worktree removed on close | works |
-| `Ctrl+Shift+N` opens a new native window (spawns a second `hivefield` process in the active pane's directory); `--demo` launches in a prepared sample project with README and todo.txt | works |
-| Right-click context menu also offers Copy last command output / Rerun last command when an OSC 133 block is available; thin separators are drawn under each visible OSC 133 command-end mark in the grid | works |
-| Drag a tab from the tab bar into a pane half to merge it as a split (indicator overlay while dragging, axis from the nearer content half) | works |
-| Command-block hover highlight: hovering a line inside an OSC 133 block tints the whole block in the grid | works |
-| Splash welcome screen on every launch before auto-resume: continue-latest button, quick-start visible agents + shell in the current directory, recent projects with last-opened time and ✕ forget, skip link, Enter/Space continue, Esc skip, scroll for long lists; dropping a folder/file dismisses it and continues (dropped folder becomes the project when nothing is saved here) | works |
-| Palette "Set ntfy server…" edits the ntfy server inline; "Reload configuration files" re-reads snippets, agents, environments, notifications, plugins, tmux settings and refreshes open panels without restarting | works |
-| Environment editor forms: palette "Add Docker environment…" / "Add SSH environment…" prompts for the profile fields and appends to `native-environments.json`; "remove env <name>" removes a profile | works (advanced flags still edited in the JSON file) |
-| Git write actions: palette "Git: stage all changes", "Git: commit…" (message prompt), "Git: discard tracked changes…" (requires typing yes); run in the active pane's directory, then refresh the git panel and toast the result | works |
-| Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, colored state word, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
-| Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
-| Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`, `/api/accessibility`), bearer-token auth, `native-api.json` + `--api-info` | works |
-| Screen-reader accessibility tree via AccessKit (AT-SPI on Linux, NSAccessibility on macOS, UI Automation on Windows): terminal panes exposed as `Terminal` nodes with visible text, tabs/sidebar/status/settings/palette/todo/files/dir picker/form/context-menu controls with roles, names, values, states, bounds and click/increment/decrement/set-value actions; dialogs are modal and focus follows the app's key-routing order; toasts are live alerts | wire-level verified on Linux (runtime tree + actions); platform screen-reader smoke tests on macOS/Windows still open |
-| Embedded web dashboard at `/`: token gate / `?token=`, status, panes, tabs, input + quick keys, new tab, splits, close pane, live theme/zoom/font settings | works |
-| Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
-| Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
-| OSC title/clipboard/prompt marks/cwd events, Kitty graphics display | core + rendering work; cwd/prompt marks not yet used by UI chrome |
-| Built-in updater: GitHub release check (palette "Check for updates", silent release-build startup check, opt out with `HIVEFIELD_NO_UPDATE_CHECK=1`), `--check-updates` / `--download-update` / `--apply-update`, checksum-verified staging under `<config>/dev.hivefield.terminal/updates/<version>/`, no automatic binary replacement | works ([docs/NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
-| Native command plugins: `plugin.json` under `<config>/dev.hivefield.terminal/plugins/<dir>/`, palette entries `Plugin: <name>: <title>`, `{cwd}` / `{selection}` shell-quoted placeholders, runs in the active pane | works ([docs/NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
-| IME commit | basic (`Ime::Commit` writes text) |
-| Linux X11 + Wayland surfaces, Windows surface, macOS MoltenVK surface | code paths present; verified at runtime on Linux X11 only |
+| OSC 133 prompt marks (A/B/C/D + exit code), Ctrl+Shift+Up/Down prompt jumps, block hover highlight, separators under command-end marks, palette copy last output/last command/rerun last command | works |
+| Context menu: Copy, Paste, Select all, Clear scrollback, Copy last command output, Rerun last command, Split right/down, Balance panes, Close pane | works |
+| Drag a file/folder onto a pane inserts its shell-quoted path into the active pane | works |
+| Drag a tab into the terminal area to merge it as a split (indicator overlay, axis from nearer half) | works |
+| Coding-agent launcher: 14 built-in CLI agents + Editor, custom agents from `native-agents.json`, default agent setting/picker | works |
+| Agent awareness states (starting/working/waiting/idle/exited) in sidebar, background notifications (desktop/ntfy) | works |
+| Throwaway detached git worktrees per agent pane, removed on pane close (dirty changes discarded and reported) | works |
+| Execution environments: Docker/SSH profiles from `native-environments.json`, palette launch/remove + add forms | works |
+| tmux-backed sessions via deterministic tmux session names; reattach on restore if session survives | works (graceful exit currently kills sessions) |
+| Open Directory picker (Ctrl+Shift+O): folder browser, editable path with `~`/relative, Ctrl+U clear, switching project restores its workspace | works |
+| New Window (Ctrl+Shift+N): spawns a second `hivefield` process in the active pane's directory | works |
+| Diagnostics blob to clipboard via palette; `--doctor` Vulkan report; log file under config dir | works |
+| Embedded network-free updater: `--check-updates`/`--download-update`/`--apply-update`, palette check, silent startup check in release builds | works ([NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
+| Declarative native plugins: `plugin.json` command templates with `{cwd}`/`{selection}`, palette entries, reload via **Reload configuration files** | works ([NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
+| Loopback control API on ephemeral port + embedded web console | works ([API.md](API.md)) |
+| Screen-reader accessibility tree via AccessKit (AT-SPI on Linux, NSAccessibility on macOS, UI Automation on Windows): terminal panes exposed as `Terminal` nodes with visible text; tabs/sidebar/status/settings/palette/todo/files/dir picker/form/context-menu controls with roles, names, values, states, bounds and click/increment/decrement/set-value actions; modal dialogs, focus in key-routing order, live toast alerts, `GET /api/accessibility` snapshot | wire-level verified on Linux (runtime tree + actions); platform screen-reader smoke tests on macOS/Windows still open |
+| Kitty graphics protocol: direct RGB/RGBA/PNG data, chunks, transmit/display/put at cursor cell, optional c/r cell size | core + placement path; file/SHM transmissions, offsets, z-order and Sixel/iTerm2 not implemented |
+| Kitty keyboard protocol + application-cursor mode + mouse reporting (1000/1002/1003/1004/1005/1006) | works |
+| OSC 7 cwd and OSC 8/52 clipboard/title handling | parsed; OSC 7 events are emitted but not consumed by the app yet, OSC 52 copies to system clipboard |
+| Platform surfaces: Linux X11/Wayland, Windows Win32, macOS MoltenVK | code paths present; runtime tested on Linux only |
 
-## Remaining work
+## Known gaps / remaining work
 
-The native app is a working slice, not the full feature set of the Tauri app.
-In rough priority order:
+The native app is the product; the following Tauri-era features were **not**
+ported and should not be assumed to exist:
 
-1. **macOS and Windows runtime validation** — the CI test matrix now builds/tests
-   the workspace on macOS (MoltenVK) and builds/tests-compiles on Windows, but
-   the app has not been run interactively on either platform by the authors yet;
-   treat those builds as best-effort until someone runs the windowed smoke
-   check there.
-2. **Wire the existing backend into the native app** — `src-tauri/src` holds
-   the git worktrees/status/graph, workspace persistence, agent profiles,
-   environments (Docker/SSH), tmux sessions, local HTTP API + web dashboard,
-   updater, notifications, plugins. The native app now has its own PTY code
-   (`session.rs`), tmux-backed persistent sessions (`tmux.rs`) and
-   Docker/SSH environment builders (`envs.rs`), configured via
-   `native-sessions.json` / `native-environments.json`; the HTTP API (`control_api.rs`), updater (`updater.rs`), notifications
-   (`notify.rs`) and the native plugin command host (`nplugins.rs`) are now
-   implemented; remaining backend pieces are git worktree/rollback actions,
-   agent/workspace chrome and cutover.
-3. **Chrome parity** — worktree isolation for agent sessions, agent
-   full settings pages (notification/environment profiles are config-file
-   based for now), a UI toggle for font ligatures (renderer support is opt-in
-   via `Renderer::set_ligatures` / `TerminalStyle::ligatures`), per-block
-   overlay / context-menu actions and a UI control for theme alpha. (Git
-   changes, file explorer, todo.txt, broadcast, agent awareness,
-   notifications, worktree isolation, tmux sessions, environments, control
-   API + dashboard, updater and plugin commands are now native; the git panel
-   is read-only and refreshes from `git status` every couple of seconds; the
-   settings overlay covers themes, font size, font family, line height, bold
-   weight, copy-on-select, cursor blink and opacity; last-block copy/rerun
-   actions exist in the palette.)
-4. **Terminal details** — clickable/hoverable command-block UI (OSC 133 blocks
-   are parsed and usable via palette actions, but not drawn or selectable in
-   the grid); on Linux/Windows real transparency needs `--transparent` plus a
-   compositor and has only been smoke-tested without alpha. Reflow on resize,
-   ligature shaping and translucent background blending are implemented.
-
-5. **Accessibility follow-ups** — the AccessKit tree (`crates/hivefield-app/src/accessibility.rs`,
-   `src/app/a11y/`) now exposes the chrome, overlays and terminal text, and
-   actions drive the same handlers as mouse/keyboard input. Remaining:
-   platform screen-reader smoke tests on macOS/Windows, richer terminal text
-   selection/caret geometry for magnifiers, and live-region announcements for
-   agent state changes beyond the existing toast alert.
-6. **Plugins** — the native plugin host is declarative (shell-command
-   templates); the JS plugin host from the Tauri app has no webview to run in,
-   so JavaScript plugins/events are not supported natively.
+- No TUI (`--tui`), no workspace bootstrap of empty folders, no compatibility
+  report overlay or `--demo-prepare`.
+- No pane maximize/zoom, group fullscreen, reopen last closed session, session
+  transcript export, or whole-word search toggle.
+- No command-block panel, jump-to-failed-command shortcut (`Ctrl+Shift+J`) or
+  failure heuristic; only OSC 133-derived blocks and the palette actions above.
+- No custom keybinding editor, snippet/agents/environments UI editors (JSON
+  files + the simple add-env forms only), or per-agent profiles (startup
+  prompt, extra args beyond `args`, worktree policy is per-agent `worktree`).
+- No task dispatch from todo.txt or task/badge tracking in the todo panel.
+- No git commit graph/history, branch checkout/creation/deletion, fetch/pull/
+  push, or rollback UI; git panel is status + stage/commit/discard tracked.
+- No update download/apply UI or stable/dev source selector; updating from the
+  app is CLI-only (`--download-update` / `--apply-update`).
+- No JavaScript webview plugin host, accessibility toggles beyond the high
+  contrast themes, or dictation. The AccessKit screen-reader tree is automatic;
+  platform screen-reader smoke tests on macOS/Windows, richer terminal text
+  selection/caret geometry for magnifiers, and live-region announcements for
+  agent state changes beyond the toast alert remain open.
+- Multiple windows do not share a single API discovery file (last started
+  window wins).
+- Runtime validation on macOS/Windows is still left to manual QA/CI builds;
+  only Linux has a windowed smoke test.

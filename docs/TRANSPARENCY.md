@@ -1,56 +1,51 @@
-# Window transparency
+# Window transparency and background opacity
 
-hiveField Terminal creates its windows with `transparent: true` so the
-**Settings → Theme → Background opacity** value can make terminals (and the
-dockview area behind them) show the desktop through a blur. The default
-opacity is `1` (fully opaque), so transparency is opt-in and a machine without
-compositor support still gets a normal opaque window out of the box.
+hiveField's native app supports a background-opacity setting (0.4–1.0,
+default 1.0) and an opt-in transparent window flag (`--transparent`). There is
+no CSS, no webview and no backdrop blur: the terminal renderer draws the
+terminal background with alpha and the Vulkan surface is either cleared to
+opaque black or fully transparent.
 
-## How it is wired
+## How it works
 
-| Layer | Location | Behaviour |
-| --- | --- | --- |
-| Native window | `src-tauri/tauri.conf.json` (`app.windows[].transparent`, `app.macOSPrivateApi`) + `src-tauri/src/windows.rs` (extra windows) | Every window is created transparent; macOS needs the private API feature. |
-| Cargo feature | `src-tauri/Cargo.toml` (`macos-private-api`) | Compiled in on all platforms; macOS is the only one that needs it. `tauri-build` fails the build if this and `app.macOSPrivateApi` disagree. |
-| Theme math | `src/terminal.ts` (`applyUiTheme`, `applyTerminalSettings`) | Converts the active theme's opaque `#rrggbb` terminal background to `rgba(...)` at the configured alpha and sets `data-transparent="true"` on `<html>`. |
-| CSS | `src/styles.css` (`[data-transparent="true"]` rules) | Makes `html`/`body`, `.dv-dockview` and `.terminal-panel` transparent; the panel gets `backdrop-filter: blur(18px)` with the `-webkit-` prefix for WebKitGTK. |
-| Headless checks | `src/transparency.test.ts` | Asserts the config, Cargo feature, CSS hooks, and that every built-in theme converts to valid `rgba()` at the opacity bounds. |
+| Piece | Location | Behaviour |
+|---|---|---|
+| Window creation | `crates/hivefield-app/src/app.rs` (`App::init`) | `Window::with_transparent(self.options.transparent)`. Default is `false`; pass `--transparent` to request an alpha-capable window. |
+| Clear colour | `render_frame` in `app.rs` | `--transparent` clears the swapchain to `[0,0,0,0]`; without the flag it clears to opaque black `[0,0,0,1]`. |
+| Opacity setting | `crates/hivefield-app/src/config.rs` | `opacity` is clamped to `MIN_OPACITY = 0.4 ..= MAX_OPACITY = 1.0`; default `1.0`. Adjusted with the −/+ buttons in Settings → General or by editing `native-settings.json`. |
+| Background alpha | `config::effective_bg_alpha(base_alpha, opacity)` and `render_frame` | The active theme's background alpha is multiplied by `opacity` and used as the alpha of the terminal background (`draw_theme.bg`). Chrome (tab bar, sidebar, panels, overlays, status bar) uses the opaque theme chrome colours. |
 
-Sidebar, tabs, status bar, modals and the new-window drop overlay stay
-**deliberately opaque**: only the terminal surface is translucent, so text
-stays readable over arbitrary desktop content.
+Because the clear is opaque black without `--transparent`, lowering opacity
+still changes the terminal background (it blends toward black), but it cannot
+reveal the desktop until the app is launched with `--transparent` on a
+compositor that supports alpha windows.
 
 ## Platform status
 
-Verified by inspection and headless tests in this repository (Linux CI):
+- **Linux / X11 / Wayland** — `--transparent` requests a transparent window;
+  a compositing WM (Mutter, KWin, picom, sway, etc.) is required to actually
+  see the desktop through it. Without a compositor the alpha may render black
+  or be ignored; the app remains usable and opacity `1` restores an opaque
+  look. The windowed smoke test runs under Xvfb without a compositor, so real
+  visual transparency is not verified in CI.
+- **macOS** — winit/MoltenVK creates the window with the transparent flag; the
+  Mac runtime path has not been visually verified in this repository's CI.
+- **Windows** — winit's Win32 window supports the transparent flag; the
+  Windows build is not run windowed in CI, so visual behaviour is unverified.
+- **No blur** — there is no backdrop blur; only the alpha-blended terminal
+  background is visible over the desktop.
 
-- **Linux** — `transparent: true` works under a compositing WM/desktop
-  (Mutter, KWin, picom, sway/Wayland). X11 sessions without a compositor, or
-  very old WebKitGTK builds, may render the alpha as black and ignore the
-  blur; the app still functions, and setting opacity back to `1` restores an
-  opaque window.
-- **macOS** — requires `app.macOSPrivateApi: true` *and* the
-  `macos-private-api` Cargo feature. Both are now enabled, including for
-  windows opened with **File → New Window**. Note: Apple rejects App Store
-  submissions that use private APIs, which is why the feature was previously
-  off; the project distributes via GitHub releases.
-- **Windows** — Tauri/WebView2 supports transparent windows; the native title
-  bar stays opaque and rounded window corners/shadows may differ from an
-  opaque window. No extra flag is required.
+## Manual QA checklist
 
-## Manual QA still needed
+Real visual verification needs a running app with a compositor on each OS:
 
-Real visual verification needs a running app on each OS/compositor. Before
-calling this done, check on each platform:
-
-1. Fresh start (opacity `1`): window looks exactly as before — no black
-   corners, no smeared title bar, terminal background matches the theme.
-2. Set opacity to `0.75` and `0.25`; confirm the desktop shows through the
-   terminal area with a blur and that sidebar/tabs/status bar stay opaque.
-3. Switch through all 11 themes at `0.75`: light themes must not look muddy
-   and dark themes must stay readable.
-4. **File → New Window** (and Alt-drag an agent to the new-window overlay):
-   the new window must be transparent too.
-5. Restart with the transparency setting persisted; the state must come back.
-6. Linux: repeat on X11 without a compositor to confirm the documented
-   fallback (opaque-looking terminals rather than a crash/garbage).
+1. Without `--transparent` (opacity 1): normal opaque window.
+2. With `--transparent` and opacity `1`: fully opaque terminal, no black
+   corners or smeared chrome.
+3. With `--transparent` and opacity `0.75` / `0.4`: desktop shows through the
+   terminal area; sidebar, tab bar, panels and status bar remain opaque; text
+   stays readable.
+4. Switch through all 10 themes at `0.75`: dark and light/high-contrast themes
+   remain legible.
+5. Restart and confirm the persisted opacity returns; test without a
+   compositor on Linux to confirm the opaque/garbled fallback is usable.

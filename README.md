@@ -24,13 +24,13 @@ no xterm.js, no browser engine**.
   Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody,
   OpenHands and `$EDITOR`, custom agents, per-agent git worktree isolation,
   output-aware awareness states with desktop/ntfy notifications.
-- **Sessions**: tmux-persistent sessions and Docker / SSH execution
-  environments.
+- **Sessions**: tmux-backed sessions and Docker / SSH execution environments.
 - **Panels**: sessions sidebar, file explorer, todo.txt, git changes with
   stage/commit/discard actions, settings overlay (themes, fonts, ligatures,
-  spacing, opacity, notifications).
+  line height, opacity, desktop notifications, default agent, worktree base
+  directory).
 - **Automation**: loopback HTTP control API with an embedded web dashboard,
-  a declarative plugin command host, a built-in updater, and a local
+  a declarative plugin command host, a built-in updater, and a windowed
   smoke-test script.
 
 Full architecture, feature matrix, config formats and remaining notes live in
@@ -61,7 +61,7 @@ macOS builds ship the MoltenVK runtime (`libvulkan.dylib`, `libMoltenVK.dylib`,
 Requirements: a Rust toolchain and a Vulkan driver (or Mesa lavapipe for
 `--software-vulkan`). On Linux you also need the usual winit/fontconfig build
 dependencies (`libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`,
-`libxcb1-dev`, `libfontconfig1-dev`).
+`libxcb1-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`).
 
 ```sh
 cargo build --release -p hivefield-app
@@ -75,19 +75,25 @@ hivefield                         # hardware Vulkan
 hivefield --doctor                # Vulkan device report, no window
 hivefield --software-vulkan       # explicit CPU Vulkan opt-in (lavapipe/SwiftShader)
 hivefield --demo                  # launch in a prepared sample project
+hivefield --check-updates         # report newer GitHub releases (see docs/NATIVE_UPDATER.md)
 hivefield --help                  # all flags and shortcuts
 ```
 
-Themes, zoom, fonts and other settings persist under
-`<config>/dev.hivefield.terminal/` (`native-settings.json`), together with
-per-directory workspace layouts, snippets, agents, environments, notification
-settings and plugins. The config directory is watched by the palette command
-**Reload configuration files**.
+Themes, zoom, fonts, ligatures, line height, opacity, default agent, worktree
+base directory and other settings persist under
+`<config>/dev.hivefield.terminal/native-settings.json`, alongside per-directory
+workspace layouts (`native-workspace-<hash>.json`), snippets, custom agents,
+environments, notification settings, tmux session settings and plugins.
+Run **Reload configuration files** in the command palette to re-read snippets,
+agents, environments, notifications, plugins, tmux settings and the default
+agent / visible agents / worktree base dir without restarting.
 
 Control API clients and scripts can read `hivefield --api-info` for the
 loopback URL and bearer token; the web dashboard is served at that URL. See
 [docs/API.md](docs/API.md), [docs/NATIVE_PLUGINS.md](docs/NATIVE_PLUGINS.md)
-and [docs/NATIVE_UPDATER.md](docs/NATIVE_UPDATER.md).
+and [docs/NATIVE_UPDATER.md](docs/NATIVE_UPDATER.md). The full feature guide is
+[docs/FEATURES.md](docs/FEATURES.md) and installation details are in
+[docs/INSTALL.md](docs/INSTALL.md).
 
 ## Development
 
@@ -112,6 +118,11 @@ The workspace lives under `crates/`:
 | `hivefield-term` | VT core: parser, grid, scrollback, input encoding, search, links |
 | `hivefield-render` | 2D renderer: glyph atlas, ligatures, themes, terminal view |
 | `hivefield-app` | the `hivefield` binary: windowing, UI, PTY, panels, API, updater |
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module responsibilities and
+runtime data flow, [docs/FEATURES.md](docs/FEATURES.md) for the feature guide,
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for building and testing, and
+[docs/RELEASING.md](docs/RELEASING.md) for releases.
 
 ## License
 

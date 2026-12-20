@@ -1,141 +1,130 @@
 # Releasing hiveField Terminal
 
-> **Note:** the release/install pipeline now builds the native Cargo
-> workspace and publishes `hivefield-{linux,macos}-{arch}.tar.gz`,
-> `hivefield-windows-x86_64.exe` and `checksums.txt` (see
-> `.github/workflows/release.yml`). Some Tauri-era details below are historical.
-
 Releases are produced by [`.github/workflows/release.yml`](../.github/workflows/release.yml).
-This document covers how versions are managed, how to cut a release, and what
+This document covers how versions are managed, how a release is cut, and what
 the workflow publishes.
 
 ## Version model
 
-The app version is **single-sourced** across three files:
+The app version is single-sourced across:
 
 | File | Field |
-| --- | --- |
+|---|---|
 | `package.json` | `version` |
-| `src-tauri/Cargo.toml` | `[package].version` |
-| `src-tauri/tauri.conf.json` | `version` |
+| `Cargo.toml` | `[workspace.package].version` |
+| `Cargo.lock` | `version` of each workspace crate: `hivefield-app`, `hivefield-gfx`, `hivefield-gfx-vk`, `hivefield-render`, `hivefield-term` |
 
-`src-tauri/Cargo.lock` is rewritten too so a fresh `cargo build` never reports
-a dirty lockfile. `.github/workflows/test.yml` runs
-`bun scripts/version.ts check` on every push, so a hand-edit that leaves one
-file behind fails CI instead of producing a mis-versioned release.
-
-The same check also compares the resolved Tauri Rust crates against their NPM
-counterparts (`tauri-plugin-dialog` vs `@tauri-apps/plugin-dialog`, and so on).
-The Tauri CLI refuses to bundle when they differ in major/minor, and that check
-only runs during `tauri build` — so catching it here keeps a dependency bump
-from breaking the release build. The NPM packages are pinned with `~` to the
-crate's minor for that reason; bump both sides together.
-
-Never edit the version by hand. Use the script:
+Use the script rather than hand-editing:
 
 ```sh
-bun run version:show          # print the current version
-bun run version:check         # verify every file agrees
-bun run version:bump patch    # also accepts minor, major, or an exact x.y.z
+bun scripts/version.ts show                 # print the current version
+bun scripts/version.ts check                # verify all files agree
+bun scripts/version.ts bump patch|minor|major|x.y.z
+bun scripts/version.ts verify-tag v0.2.0    # check a tag against the version
 ```
 
-The bump is a normal commit. Merge it to `master` when it is ready; the next
-release picks it up.
+`bun run version:check`, `version:bump`, `version:show` and
+`version:verify-tag` are `package.json` aliases. `.github/workflows/test.yml`
+runs `bun scripts/version.ts check` on every push/PR to `dev`, so drift fails
+CI.
 
-### Tags and the embedded build number
+## Tags and version comparison
 
-Two kinds of tags exist:
+Tags are `<v><version>` optionally with a CI-style suffix:
 
-- **Build releases** — `v<version>-build.<run_number>`, minted automatically on
-  every push to `master`. The CI run number is embedded in the binary through
-  `HF_BUILD_NUMBER`, so the built-in updater compares the exact build it came
-  from (`0.1.2-build.12`) with the release tag.
-- **Dev releases** — `v<version>-dev.<run_number>`, minted automatically on
-  every push to `dev`. They are published as GitHub **prereleases** and are
-  never marked "latest", so users on the Stable update source don't see them.
-  The same run number is embedded in the binary, so a dev build compares equal
-  to its own tag.
-- **Clean releases** — `v<version>` (for example `v0.2.0`), used for a
-  deliberate, manually triggered release. No build number is embedded, so the
-  binary reports exactly `0.2.0` and matches its tag.
+- `v0.2.0` — clean release, reports `0.2.0` (no build number is embedded in
+  the binary; the app reports `CARGO_PKG_VERSION`).
+- `v0.2.0-dev.<n>` or `v0.2.0-build.<n>` — accepted by `verify-tag`; the suffix
+  is stripped when comparing to the checked-in version. A tag containing
+  `-dev.` or `-build.` is automatically published as a GitHub prerelease.
 
-The updater's version comparison treats a missing component as zero, so
-`0.2.0` < `0.2.0-build.1` < `0.2.1`. A clean tag therefore does not get
-overwritten by an older series.
+`release.yml` runs on pushes of tags matching `v*` and on manual
+`workflow_dispatch`. There is no automatic push-to-branch release, no build
+number embedded via an environment variable, and no dev/branch release
+workflow. The updater compares versions with semver (prereleases sort before
+their release; build metadata is ignored) and skips prereleases unless
+`--prerelease` is passed.
 
-## Cutting a release automatically
+## Cutting a release
 
-Merge to `master`. The workflow:
+1. Update the code and docs.
+2. Bump the version with `bun scripts/version.ts bump <kind|x.y.z>` (or update
+   `package.json`, `Cargo.toml` and the lockfile entries manually if needed)
+   and commit it with `chore(release): v<version>`.
+3. Ensure `bun scripts/version.ts check` and CI pass.
+4. Create and push the tag, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
+   Pushing a `v*` tag triggers the release workflow.
 
-1. validates the version files and the tag;
-2. runs the full test workflow on the exact commit being shipped;
-3. builds Linux, macOS (x86_64 + aarch64), and Windows artifacts;
-4. generates release notes with `git-cliff` from the commits since the
-   previous tag;
-5. publishes one GitHub release containing every platform's artifacts.
-
-No manual tagging is required. `HF_BUILD_NUMBER` is set to the run number.
-
-## Cutting a dev release automatically
-
-Merge to `dev`. The same workflow publishes a dev prerelease tagged
-`v<version>-dev.<run_number>` (for example `v0.1.2-dev.42`) with the full
-Linux/macOS/Windows artifact set. It is marked as a prerelease and is never
-GitHub's "latest" release, so it only appears to users who set
-**Settings → Updates → Update source** to **Dev (dev branch)**. The stable
-`/releases/latest` query ignores it.
-
-## Cutting a release manually
-
-Use **Actions → Release → Run workflow**. Inputs:
+Alternatively use **Actions → Release → Run workflow** with the one available
+input:
 
 | Input | Meaning |
-| --- | --- |
-| `version` | Exact version to release (e.g. `0.2.0`). Must match the checked-in version. Setting it produces a clean `v<version>` tag. |
-| `bump` | `patch`, `minor`, or `major`: bumps the version, commits it, pushes it, and releases the result. Mutually exclusive with `version`. |
-| `tag` | Explicit tag override (useful for re-running a release or using a prerelease tag). Must match the version, optionally with `-build.<n>` or `-dev.<n>`. |
-| `dry_run` | Builds and tests everything but skips publishing. Cannot be combined with `bump`. |
-| `prerelease` | Marks the published GitHub release as a prerelease (excluded from the stable updater source; visible to **Dev**). |
+|---|---|
+| `prerelease` | Mark the published GitHub release as a prerelease (default `false`) |
 
-The `bump` input commits with `chore(release): v<version> [skip release]`.
-That push triggers the workflow again, but the `[skip release]` marker makes
-the second run skip immediately. Run manual releases from `master`.
+On a manual run from a branch, the workflow derives the tag as
+`v<checked-in version>` and calls `bun scripts/version.ts verify-tag <tag>`.
+On a tag push it verifies the pushed tag name against the checked-in version.
+
+The workflow jobs are:
+
+1. **prepare** — resolves and verifies the version/tag.
+2. **tests** — calls `.github/workflows/test.yml` (Linux lavapipe tests + smoke
+   test, macOS MoltenVK build/tests, Windows build + test compile, version and
+   asset-contract checks).
+3. **build-linux** (ubuntu-22.04), **build-macos** (macos-15 arm64, installs
+   MoltenVK), **build-windows** (windows-latest) — each needs both `prepare`
+   and `tests`, then builds `cargo build --release -p hivefield-app` and
+   packages assets.
+4. **publish** — downloads all artifacts, generates `checksums.txt` with
+   `sha256sum`, generates release notes with git-cliff, and creates the GitHub
+   release with `softprops/action-gh-release`.
+
+## Published assets
+
+| Asset | Built on | Contents |
+|---|---|---|
+| `hivefield-linux-x86_64.tar.gz` | Ubuntu 22.04 | `hivefield`, `hivefield.png` |
+| `hivefield-macos-arm64.tar.gz` | macOS 15 arm64 | `hivefield`, `libMoltenVK.dylib`, `libvulkan.dylib`, `MoltenVK_icd.json`, `hivefield.icns` |
+| `hivefield-windows-x86_64.exe` | Windows latest | `hivefield.exe` |
+| `checksums.txt` | publish job | `sha256sum` lines for every asset |
+
+Asset names are fixed by `install-assets.json` at the repo root; the updater
+embeds that file and `scripts/install-assets.test.ts` checks that
+`install.sh` and `install.ps1` match it. Releases currently do not publish
+other architectures, `.deb`/`.rpm`/AppImage, `.dmg`, NSIS or MSI packages.
 
 ## Changelog
 
 Release notes are generated by [git-cliff](https://git-cliff.org) using
-[`cliff.toml`](../cliff.toml):
+[`cliff.toml`](../cliff.toml) (`git-cliff --latest --strip header`):
 
-- `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `style`, `chore`, and
-  `ci` commits are grouped;
-- non-conventional commits are kept under **Other changes** (this repository
-  has many, and dropping them would hide real work);
-- merge commits and `chore(release)` bump commits are skipped;
+- commit prefixes are grouped into Work in progress (`wip`), Features (`feat`),
+  Bug fixes (`fix`), Performance (`perf`), Refactoring (`refactor`),
+  Documentation (`docs`), Tests (`test`), Styling (`style`), Build & CI
+  (`chore`/`ci`/`build`), and Other changes (non-conventional messages);
+- merge commits and `chore(release)` commits are skipped;
 - commits are listed oldest-first.
-
-Write conventional commit messages where possible to get useful grouping, but
-a non-conventional message is never lost.
 
 ## If a release fails
 
-- **Version/tag mismatch** — run `bun run version:bump <kind>`, merge to
-  `master`, and retry. The error names the expected version.
-- **Tag already exists** — pass an explicit `tag` input or bump the version.
-- **Build job failed** — re-run the failed jobs from the Actions UI. The
-  `publish` job only runs after all three platform builds succeed, so a failed
-  build never publishes a partial release.
-- **Publish failed after the tag is live** — re-run `publish`; the release is
-  updated in place with the same body and assets.
+- **Version/tag mismatch** — `verify-tag` fails in `prepare`; bump/align the
+  version, commit, and push/re-run with a matching tag.
+- **Tag already exists** — the workflow does not overwrite existing tags;
+  push a new version or delete/recreate the tag deliberately.
+- **Build job failed** — the `publish` job needs all three platform builds and
+  tests, so nothing is published until they succeed. Fix and re-run.
+- **Publish failed after the tag exists** — re-run the `publish` job or the
+  workflow; it updates the release in place with the same assets/body.
 
-A failed run never creates the remote tag: the publish job creates the tag
-locally only to compute the changelog range, and `softprops/action-gh-release`
-creates the real tag last.
+The workflow is not tested against GitHub Actions locally in this repo's
+scripts; use `act` (see [AGENTS.md](../AGENTS.md)) for local workflow checks.
 
 ## Building locally
 
 ```sh
-bun run tauri build
+cargo build --release -p hivefield-app
 ```
 
-Outputs are in `src-tauri/target/release/bundle/`. Local builds have no
-`HF_BUILD_NUMBER`, so the app reports the plain `CARGO_PKG_VERSION`.
+The binary is `target/release/hivefield` (`.exe` on Windows). Local builds
+report the plain `CARGO_PKG_VERSION`.
