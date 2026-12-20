@@ -372,13 +372,15 @@ impl Tab {
         Self { layout: Layout::leaf(id), active: id, name: None }
     }
 
-    /// Split the active pane; the new pane becomes active. The layout is
-    /// rebalanced automatically so every pane keeps an equal share of the
-    /// available space.
-    pub fn split_active(&mut self, new_pane: PaneId, axis: Axis) -> bool {
+    /// Split the active pane; the new pane becomes active. When
+    /// `auto_balance` is set the layout is rebalanced so every pane keeps an
+    /// equal share of the available space.
+    pub fn split_active(&mut self, new_pane: PaneId, axis: Axis, auto_balance: bool) -> bool {
         let ok = self.layout.split(self.active, new_pane, axis);
         if ok {
-            self.layout.balance();
+            if auto_balance {
+                self.layout.balance();
+            }
             self.active = new_pane;
         }
         ok
@@ -386,7 +388,8 @@ impl Tab {
 
     /// Remove a pane. Returns `false` when it was the last pane (caller
     /// closes the tab); otherwise picks a neighbour as the new active pane.
-    pub fn remove_pane(&mut self, pane: PaneId) -> bool {
+    /// When `auto_balance` is set the remaining splits are rebalanced.
+    pub fn remove_pane(&mut self, pane: PaneId, auto_balance: bool) -> bool {
         if !self.layout.contains(pane) {
             return true;
         }
@@ -395,7 +398,9 @@ impl Tab {
             return false;
         };
         self.layout = layout;
-        self.layout.balance();
+        if auto_balance {
+            self.layout.balance();
+        }
         if self.active == pane {
             let remaining = self.layout.panes();
             let idx = panes.iter().position(|p| *p == pane).unwrap_or(0);
@@ -522,21 +527,21 @@ mod tests {
     #[test]
     fn tab_split_and_remove_pick_sensible_active_pane() {
         let mut tab = Tab::new(1);
-        assert!(tab.split_active(2, Axis::Horizontal));
+        assert!(tab.split_active(2, Axis::Horizontal, true));
         assert_eq!(tab.active, 2);
-        assert!(tab.split_active(3, Axis::Vertical));
+        assert!(tab.split_active(3, Axis::Vertical, true));
         assert_eq!(tab.active, 3);
         // Removing the active pane activates a neighbour, not the removed id.
-        assert!(tab.remove_pane(3));
+        assert!(tab.remove_pane(3, true));
         assert_ne!(tab.active, 3);
         assert!(tab.layout.contains(tab.active));
-        assert!(tab.remove_pane(2));
+        assert!(tab.remove_pane(2, true));
         assert_eq!(tab.active, 1);
         // Removing the last pane tells the caller to close the tab.
-        assert!(!tab.remove_pane(1));
+        assert!(!tab.remove_pane(1, true));
         // Removing an unknown pane is a no-op.
         let mut tab = Tab::new(7);
-        assert!(tab.remove_pane(42));
+        assert!(tab.remove_pane(42, true));
         assert_eq!(tab.active, 7);
     }
 
@@ -591,13 +596,13 @@ mod tests {
     #[test]
     fn tab_splits_and_closes_rebalance_automatically() {
         let mut tab = Tab::new(1);
-        assert!(tab.split_active(2, Axis::Horizontal));
-        assert!(tab.split_active(3, Axis::Horizontal));
+        assert!(tab.split_active(2, Axis::Horizontal, true));
+        assert!(tab.split_active(3, Axis::Horizontal, true));
         let rects = tab.layout.rects(AREA);
         let widths: Vec<f32> = rects.iter().map(|(_, r)| r.w).collect();
         assert!(widths.iter().cloned().fold(f32::MIN, f32::max) - widths.iter().cloned().fold(f32::MAX, f32::min) <= 2.0, "{rects:?}");
         // Removing a pane rebalances the remaining split.
-        assert!(tab.remove_pane(3));
+        assert!(tab.remove_pane(3, true));
         let rects = tab.layout.rects(AREA);
         assert_eq!(rects[0].1.w, rects[1].1.w);
         // A dragged ratio is reset by the next split.
@@ -606,9 +611,38 @@ mod tests {
         if let Layout::Split { ratio, .. } = &mut tab2.layout {
             *ratio = 0.2;
         }
-        assert!(tab2.split_active(3, Axis::Horizontal));
+        assert!(tab2.split_active(3, Axis::Horizontal, true));
         let rects = tab2.layout.rects(AREA);
         assert_eq!(rects[0].1.h, rects[1].1.h);
+    }
+
+    #[test]
+    fn tab_without_auto_balance_keeps_existing_ratios() {
+        let mut tab = Tab::new(1);
+        assert!(tab.split_active(2, Axis::Horizontal, false));
+        if let Layout::Split { ratio, .. } = &mut tab.layout {
+            *ratio = 0.25;
+        }
+        assert!(tab.split_active(3, Axis::Horizontal, false));
+        let rects = tab.layout.rects(AREA);
+        assert!(rects[0].1.w < 30.0, "outer ratio must not be balanced: {rects:?}");
+        assert!((rects[1].1.w - rects[2].1.w).abs() <= 1.0, "{rects:?}");
+        // Removing a pane leaves the outer split ratio alone too.
+        assert!(tab.remove_pane(3, false));
+        let rects = tab.layout.rects(AREA);
+        assert!(rects[0].1.w < 30.0, "removal must not rebalance: {rects:?}");
+        assert!(rects[1].1.w > 60.0, "{rects:?}");
+        // Automatic balancing restores equal shares when enabled.
+        let mut balanced = Tab::new(1);
+        assert!(balanced.split_active(2, Axis::Horizontal, true));
+        if let Layout::Split { ratio, .. } = &mut balanced.layout {
+            *ratio = 0.25;
+        }
+        assert!(balanced.split_active(3, Axis::Horizontal, true));
+        let widths: Vec<f32> = balanced.layout.rects(AREA).iter().map(|(_, r)| r.w).collect();
+        let max = widths.iter().cloned().fold(f32::MIN, f32::max);
+        let min = widths.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(max - min <= 2.0, "{widths:?}");
     }
 
     #[test]

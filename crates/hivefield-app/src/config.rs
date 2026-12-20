@@ -74,6 +74,9 @@ pub struct PersistedSettings {
     pub visible_agents: Option<Vec<String>>,
     /// Parent directory for auto-created agent worktrees (default `/tmp`).
     pub worktree_base_dir: String,
+    /// Rebalance pane splits automatically when panes are split, closed or
+    /// merged. Explicit "Balance panes" still works when disabled.
+    pub auto_balance_panes: bool,
 }
 
 impl Default for PersistedSettings {
@@ -92,6 +95,7 @@ impl Default for PersistedSettings {
             default_agent: None,
             visible_agents: None,
             worktree_base_dir: DEFAULT_WORKTREE_BASE_DIR.to_string(),
+            auto_balance_panes: true,
         }
     }
 }
@@ -212,6 +216,7 @@ mod tests {
             default_agent: Some("opencode".into()),
             visible_agents: Some(vec!["opencode".into(), "codex".into()]),
             worktree_base_dir: "/var/tmp/hivefield".into(),
+            auto_balance_panes: false,
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
@@ -242,6 +247,7 @@ mod tests {
             default_agent: Some("  ".into()),
             visible_agents: Some(vec![" opencode ".into(), "".into(), "opencode".into(), "codex".into()]),
             worktree_base_dir: "  ".into(),
+            ..PersistedSettings::default()
         }
         .sanitized();
         assert_eq!(
@@ -302,6 +308,7 @@ mod tests {
         assert_eq!(s.default_agent, None);
         assert_eq!(s.visible_agents, None);
         assert_eq!(s.worktree_base_dir, DEFAULT_WORKTREE_BASE_DIR);
+        assert!(s.auto_balance_panes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
