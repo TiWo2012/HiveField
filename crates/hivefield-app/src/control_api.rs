@@ -253,6 +253,7 @@ pub enum Route {
     Input,
     GetSettings,
     PatchSettings,
+    Accessibility,
 }
 
 pub enum RouteMatch {
@@ -287,6 +288,7 @@ pub fn match_route(method: &str, path: &str) -> RouteMatch {
             "PATCH" => RouteMatch::Found(Route::PatchSettings),
             _ => RouteMatch::MethodNotAllowed(&["GET", "PATCH"]),
         },
+        "/api/accessibility" => allow(method, &["GET"], Route::Accessibility),
         _ => RouteMatch::NotFound,
     }
 }
@@ -806,6 +808,7 @@ mod tests {
                 Route::Input => ApiResponse::ok(json!({ "ok": true, "route": "input" })),
                 Route::GetSettings => ApiResponse::ok(json!({ "ok": true, "route": "get-settings" })),
                 Route::PatchSettings => ApiResponse::ok(json!({ "ok": true, "route": "patch-settings" })),
+                Route::Accessibility => ApiResponse::ok(json!({ "ok": true, "route": "accessibility" })),
             }
         }
     }
@@ -931,6 +934,7 @@ mod tests {
             ("POST", "/api/input", "{\"data\":\"ls\\r\"}", "input"),
             ("GET", "/api/settings", "", "get-settings"),
             ("PATCH", "/api/settings", "{\"zoom\":1.25}", "patch-settings"),
+            ("GET", "/api/accessibility", "", "accessibility"),
         ];
         for (method, path, body, route) in cases {
             let raw = format!(
@@ -942,7 +946,7 @@ mod tests {
             assert_eq!(body_json(&response)["route"], route, "{method} {path}");
         }
         let seen = handler.seen();
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 10);
         let split = seen.iter().find(|r| r.route == Route::SplitPane).unwrap();
         assert_eq!(split.body.as_ref().unwrap()["axis"], "horizontal");
         let patch = seen.iter().find(|r| r.route == Route::PatchSettings).unwrap();

@@ -1,5 +1,6 @@
 //! hivefield — native, Vulkan-rendered terminal.
 
+mod accessibility;
 mod agents;
 mod app;
 mod awareness;

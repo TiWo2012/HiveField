@@ -85,6 +85,7 @@ panes, and edit theme/zoom/font size.
 | POST | `/api/input` | `{ "pane"?: id, "data": "..." }` — write text to that pane's PTY, or the active pane / every live pane under broadcast |
 | GET | `/api/settings` | `{ theme, zoom, font_size, font_family }` |
 | PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` — applied live and persisted |
+| GET | `/api/accessibility` | Current semantic tree: `{ root, focus, nodes: [{ id, role, label, value?, description?, bounds, children, actions?, selected?, checked?, disabled? }] }` |
 
 Errors are JSON `{ "ok": false, "error": "..." }`: unknown route → `404`,
 wrong method → `405`, malformed JSON / missing or invalid fields → `400`.
@@ -266,7 +267,8 @@ Test coverage today (≈220 tests):
 | Git write actions: palette "Git: stage all changes", "Git: commit…" (message prompt), "Git: discard tracked changes…" (requires typing yes); run in the active pane's directory, then refresh the git panel and toast the result | works |
 | Sessions sidebar (Ctrl+Shift+L): workspace slot + launch directory, every pane of the current workspace with title, tab label, colored state word, active highlight and activity dot; click a row to focus it; shortcut reminders | works |
 | Git summary in the status bar (branch, ahead/behind, change count) and the Git changes overlay (Ctrl+Shift+G) listing changed files with status letters | works |
-| Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`), bearer-token auth, `native-api.json` + `--api-info` | works |
+| Local HTTP control API (`/api/status`, `/api/panes`, `/api/tabs`, `/api/panes/split`, `/api/panes/close`, `/api/input`, `/api/settings`, `/api/accessibility`), bearer-token auth, `native-api.json` + `--api-info` | works |
+| Screen-reader accessibility tree via AccessKit (AT-SPI on Linux, NSAccessibility on macOS, UI Automation on Windows): terminal panes exposed as `Terminal` nodes with visible text, tabs/sidebar/status/settings/palette/todo/files/dir picker/form/context-menu controls with roles, names, values, states, bounds and click/increment/decrement/set-value actions; dialogs are modal and focus follows the app's key-routing order; toasts are live alerts | wire-level verified on Linux (runtime tree + actions); platform screen-reader smoke tests on macOS/Windows still open |
 | Embedded web dashboard at `/`: token gate / `?token=`, status, panes, tabs, input + quick keys, new tab, splits, close pane, live theme/zoom/font settings | works |
 | Keyboard encoding incl. app-cursor mode and Kitty protocol flags | works |
 | Mouse reporting (1000/1002/1003/1004/1006/1005), wheel reporting | works |
@@ -314,7 +316,12 @@ In rough priority order:
    compositor and has only been smoke-tested without alpha. Reflow on resize,
    ligature shaping and translucent background blending are implemented.
 
-6. **Accessibility and plugins** — a GPU-drawn grid has no accessibility tree.
-   The native plugin host is declarative (shell-command templates); the JS
-   plugin host from the Tauri app has no webview to run in, so JavaScript
-   plugins/events are not supported natively.
+5. **Accessibility follow-ups** — the AccessKit tree (`crates/hivefield-app/src/accessibility.rs`,
+   `src/app/a11y/`) now exposes the chrome, overlays and terminal text, and
+   actions drive the same handlers as mouse/keyboard input. Remaining:
+   platform screen-reader smoke tests on macOS/Windows, richer terminal text
+   selection/caret geometry for magnifiers, and live-region announcements for
+   agent state changes beyond the existing toast alert.
+6. **Plugins** — the native plugin host is declarative (shell-command
+   templates); the JS plugin host from the Tauri app has no webview to run in,
+   so JavaScript plugins/events are not supported natively.

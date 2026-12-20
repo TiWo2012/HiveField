@@ -42,6 +42,8 @@ use crate::worktree;
 use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, SavedWorkspace, WORKSPACE_SLOTS};
 use crate::Options;
 
+mod a11y;
+
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const UI_PX: f32 = 13.0;
@@ -283,6 +285,10 @@ pub struct App {
     options: Options,
     proxy: EventLoopProxy<UserEvent>,
     window: Option<Arc<Window>>,
+    /// Platform accessibility adapter (AT-SPI / NSAccessibility / UIA).
+    accessibility: Option<accesskit_winit::Adapter>,
+    /// Last tree pushed to AccessKit; maps action node ids back to app actions.
+    a11y_tree: Option<crate::accessibility::AccessibilityTree>,
     renderer: Option<Renderer<VkBackend>>,
     surface: Option<SurfaceId>,
     scale: f32,
@@ -490,6 +496,8 @@ impl App {
             options,
             proxy,
             window: None,
+            accessibility: None,
+            a11y_tree: None,
             renderer: None,
             surface: None,
             scale: 1.0,
@@ -6050,6 +6058,7 @@ impl App {
             window.set_title(&title);
         }
         self.renderer = Some(renderer);
+        self.sync_accessibility();
     }
 
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
@@ -6058,8 +6067,11 @@ impl App {
             .with_title("hiveField")
             .with_inner_size(LogicalSize::new(1100.0, 700.0))
             .with_min_inner_size(LogicalSize::new(420.0, 260.0))
-            .with_transparent(self.options.transparent);
+            .with_transparent(self.options.transparent)
+            // AccessKit must attach before the window is shown for the first time.
+            .with_visible(false);
         let window = event_loop.create_window(attrs).map_err(|e| format!("failed to create window: {e}"))?;
+        let accessibility = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         window.set_ime_allowed(true);
         let window = Arc::new(window);
         let size = window.inner_size();
@@ -6084,6 +6096,7 @@ impl App {
         log::info!("renderer: vulkan device {} (software={})", info.name, info.software);
         self.font_families = renderer.monospace_families();
         self.backend_diag = renderer.rhi().diagnostics();
+        self.accessibility = Some(accessibility);
         self.window = Some(window);
         self.renderer = Some(renderer);
         self.surface = Some(surface);
@@ -6102,6 +6115,9 @@ impl App {
             self.splash_scroll = 0.0;
         }
         self.start_control_api();
+        if let Some(window) = self.window.as_ref() {
+            window.set_visible(true);
+        }
         self.needs_redraw = true;
         Ok(())
     }
@@ -6556,6 +6572,7 @@ impl App {
                 }
                 ApiResponse::ok(json!({ "ok": true, "targets": written }))
             }
+            Route::Accessibility => ApiResponse::ok(self.accessibility_json()),
             Route::GetSettings => ApiResponse::ok(self.api_settings_snapshot().to_json()),
             Route::PatchSettings => {
                 let body = body();
@@ -6619,9 +6636,11 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        // Tear down Vulkan before the window. The driver's Wayland WSI uses the
+        // Tear down platform accessibility before the window it references,
+        // then Vulkan before the window. The driver's Wayland WSI uses the
         // wl_surface during swapchain/surface destruction; dropping `window`
         // first leaves it dangling and segfaults inside libwayland-client.
+        self.accessibility = None;
         self.renderer = None;
         self.surface = None;
         self.window = None;
@@ -6641,6 +6660,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _window_id: WindowId, event: WindowEvent) {
+        if let (Some(adapter), Some(window)) = (self.accessibility.as_mut(), self.window.as_ref()) {
+            adapter.process_event(window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.quit = true;
@@ -6707,8 +6729,9 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::AccessKit(event) => self.on_accesskit_event(event, event_loop),
             UserEvent::Output { pane } => self.drain_pty_output(pane),
             UserEvent::Exit { pane, code } => self.on_pty_exit(pane, code),
             UserEvent::Git { pane, dir, summary } => {

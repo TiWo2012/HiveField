@@ -1,0 +1,346 @@
+//! AccessKit wiring: initial tree requests, screen-reader actions and keeping
+//! the native adapter in sync with app state. Tree construction lives in
+//! `build.rs`; the semantic builder itself is `crate::accessibility`.
+
+mod build;
+
+use accesskit::{Action, ActionData, ActionRequest};
+use winit::event_loop::ActiveEventLoop;
+
+use super::*;
+use crate::accessibility::{AppAction, TextTarget};
+
+impl App {
+    /// Build and push the current tree to AccessKit when accessibility is
+    /// active. Also keeps the last tree around so action requests can be
+    /// resolved back to app actions by node id.
+    pub(super) fn sync_accessibility(&mut self) {
+        let Some(mut adapter) = self.accessibility.take() else { return };
+        adapter.update_if_active(|| {
+            let tree = self.build_accessibility_tree();
+            let update = tree.to_update();
+            self.a11y_tree = Some(tree);
+            update
+        });
+        self.accessibility = Some(adapter);
+    }
+
+    /// Fresh tree snapshot for `GET /api/accessibility`; builds even when no
+    /// screen reader is attached.
+    pub(super) fn accessibility_json(&mut self) -> serde_json::Value {
+        let tree = self.build_accessibility_tree();
+        let json = tree.to_json();
+        self.a11y_tree = Some(tree);
+        json
+    }
+
+    pub(super) fn on_accesskit_event(&mut self, event: accesskit_winit::Event, event_loop: &ActiveEventLoop) {
+        if self.window.as_ref().map(|w| w.id()) != Some(event.window_id) {
+            return;
+        }
+        match event.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                self.needs_redraw = true;
+                self.sync_accessibility();
+            }
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                self.handle_accesskit_action(request, event_loop);
+                self.sync_accessibility();
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                self.a11y_tree = None;
+            }
+        }
+    }
+
+    fn handle_accesskit_action(&mut self, request: ActionRequest, event_loop: &ActiveEventLoop) {
+        let Some(binding) = self.a11y_tree.as_ref().and_then(|tree| tree.binding(request.target_node)).cloned() else {
+            log::debug!("accessibility action {:?} for unknown node {}", request.action, request.target_node.0);
+            return;
+        };
+        match request.action {
+            Action::SetValue => {
+                let Some(target) = binding.set_value else { return };
+                let Some(ActionData::Value(text)) = request.data else { return };
+                self.set_accessibility_value(target, &text);
+            }
+            Action::Click => {
+                let Some(action) = binding.click else { return };
+                self.dispatch_accessibility_action(action, event_loop);
+            }
+            Action::Focus | Action::SetSequentialFocusNavigationStartingPoint => {
+                let Some(action) = binding.focus else { return };
+                self.dispatch_accessibility_action(action, event_loop);
+            }
+            Action::Increment | Action::ScrollDown => {
+                let Some(action) = binding.increment else { return };
+                self.dispatch_accessibility_action(action, event_loop);
+            }
+            Action::Decrement | Action::ScrollUp => {
+                let Some(action) = binding.decrement else { return };
+                self.dispatch_accessibility_action(action, event_loop);
+            }
+            _ => return,
+        }
+        self.needs_redraw = true;
+    }
+
+    fn set_accessibility_value(&mut self, target: TextTarget, value: &str) {
+        match target {
+            TextTarget::PaletteQuery => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.query = value.to_string();
+                    p.selected = 0;
+                    p.scroll = 0;
+                }
+                self.refilter_palette();
+            }
+            TextTarget::SearchQuery => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.query = value.to_string();
+                }
+                self.update_search();
+            }
+            TextTarget::DirPickerInput => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    p.input = value.to_string();
+                    p.error = None;
+                }
+            }
+            TextTarget::RenameTab => {
+                if let Some(ui) = self.rename.as_mut() {
+                    ui.text = value.to_string();
+                }
+            }
+            TextTarget::NtfyPrompt => {
+                if let Some((_, text)) = self.ntfy_prompt.as_mut() {
+                    *text = value.to_string();
+                }
+            }
+            TextTarget::FormField(index) => {
+                if let Some(form) = self.form.as_mut() {
+                    if let Some((_, field)) = form.fields.get_mut(index) {
+                        *field = value.to_string();
+                    }
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    fn dispatch_accessibility_action(&mut self, action: AppAction, event_loop: &ActiveEventLoop) {
+        match action {
+            AppAction::FocusPane(pane) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.layout.contains(pane)) {
+                    tab.active = pane;
+                }
+                self.focus_changed();
+            }
+            AppAction::SelectTab(index) => {
+                if index < self.tabs.len() {
+                    self.select_tab(index);
+                }
+            }
+            AppAction::CloseTab(index) => {
+                if index < self.tabs.len() {
+                    self.close_tab(index);
+                }
+            }
+            AppAction::NewTab => self.new_tab(),
+            AppAction::SplashResume => self.splash_continue(),
+            AppAction::SplashQuick(index) => {
+                if let Some((source, _)) = self.splash_quick_sources().get(index).cloned() {
+                    self.splash_launch_source(source);
+                }
+            }
+            AppAction::SplashRecent(index) => {
+                let recent = self.splash_recent_projects().get(index).cloned();
+                if let Some(project) = recent {
+                    if project.exists {
+                        self.splash_open_project(project.cwd);
+                    }
+                }
+            }
+            AppAction::SplashForget(index) => {
+                let recent = self.splash_recent_projects().get(index).map(|p| p.cwd.clone());
+                if let Some(cwd) = recent {
+                    self.splash_forget_project(&cwd);
+                }
+            }
+            AppAction::SplashSkip => self.splash_skip(),
+            AppAction::LaunchAgent(index) => {
+                if index < self.agents.len() {
+                    self.launch_agent(index, None);
+                }
+            }
+            AppAction::LaunchShell => self.launch_sidebar_source(SidebarSource::Shell),
+            AppAction::FocusSession { tab, pane } => {
+                if let Some(t) = self.tabs.get_mut(tab) {
+                    if t.layout.contains(pane) {
+                        self.active_tab = tab;
+                        t.active = pane;
+                        self.focus_changed();
+                    }
+                }
+            }
+            AppAction::SpecialKey(index) => {
+                if let Some((_, key)) = SPECIAL_KEYS.get(index) {
+                    self.send_special_key(*key);
+                }
+            }
+            AppAction::PaletteSelect(index) => {
+                if let Some(p) = self.palette.as_mut() {
+                    if index < p.items.len() {
+                        p.selected = index;
+                        p.scroll = ui::palette_scroll(index, p.items.len(), 10, p.scroll);
+                    }
+                }
+            }
+            AppAction::PaletteActivate(index) => {
+                let entry = self.palette.as_ref().and_then(|p| p.items.get(index).cloned());
+                if entry.is_none() {
+                    return;
+                }
+                self.palette = None;
+                match entry {
+                    Some(PaletteEntry::Command { cmd, .. }) => self.run_command(cmd, event_loop),
+                    Some(PaletteEntry::Snippet { index, .. }) => self.insert_snippet(index),
+                    Some(PaletteEntry::Agent { index, axis, .. }) => self.launch_agent(index, axis),
+                    Some(PaletteEntry::Env { index, axis, .. }) => self.launch_env(index, axis),
+                    Some(PaletteEntry::Plugin { index, .. }) => self.run_plugin_command(index),
+                    Some(PaletteEntry::RemoveEnv { index, .. }) => self.remove_env(index),
+                    None => {}
+                }
+            }
+            AppAction::SettingsClose => self.settings_open = false,
+            AppAction::SettingsTab(agents) => {
+                self.settings_page = if agents { SettingsPage::Agents } else { SettingsPage::General };
+            }
+            AppAction::SetTheme(index) => self.apply_theme_index(index),
+            AppAction::FontSizeDelta(delta) => self.change_font_size(delta as f32),
+            AppAction::FontFamilyDelta(delta) => self.cycle_font_family(delta),
+            AppAction::LineHeightDelta(delta) => self.change_line_height(delta as f32 * 0.1),
+            AppAction::BoldDelta(delta) => self.change_bold_weight(delta),
+            AppAction::OpacityDelta(delta) => self.change_opacity(delta as f32 * 0.01),
+            AppAction::ToggleCopyOnSelect => {
+                let next = !self.copy_on_select;
+                self.set_copy_on_select(next);
+            }
+            AppAction::ToggleCursorBlink => {
+                let next = !self.cursor_blink;
+                self.set_cursor_blink(next);
+            }
+            AppAction::ToggleLigatures => {
+                let next = !self.ligatures;
+                self.set_ligatures(next);
+            }
+            AppAction::ToggleDesktopNotifications => {
+                let next = !self.notifications.desktop;
+                self.set_desktop_notifications(next);
+            }
+            AppAction::DefaultAgentDelta(delta) => self.cycle_default_agent(delta),
+            AppAction::EditWorktreeBase => {
+                let current = self.worktree_base_dir.clone();
+                self.open_form("Worktree base dir", vec![("Base dir".to_string(), current)], FormAction::EditWorktreeBase);
+            }
+            AppAction::ToggleAgentVisible(id) => self.toggle_visible_agent(&id),
+            AppAction::TodoSelect(index) => {
+                if index < self.todo_items.len() {
+                    self.todo_selected = index;
+                    let lay = self.todo_list_layout();
+                    self.todo_reveal_selection(lay.visible);
+                }
+            }
+            AppAction::TodoToggle(index) => {
+                if index < self.todo_items.len() {
+                    self.todo_selected = index;
+                    self.toggle_todo(index);
+                }
+            }
+            AppAction::FileSelect(index) => {
+                if index < self.files_entries.len() {
+                    self.files_selected = index;
+                }
+            }
+            AppAction::FileActivate(index) => {
+                if index < self.files_entries.len() {
+                    self.files_selected = index;
+                    self.files_activate(index);
+                }
+            }
+            AppAction::HelpClose => self.help_open = false,
+            AppAction::DirPickerSelect(index) => {
+                let lay = ui::dir_picker_layout(self.width as f32, self.height as f32, self.scale);
+                if let Some(p) = self.dirpicker.as_mut() {
+                    if index < p.row_count() {
+                        p.selected = index;
+                        p.scroll = ui::palette_scroll(index, p.row_count(), lay.visible, p.scroll);
+                    }
+                }
+            }
+            AppAction::DirPickerActivate(index) => {
+                if let Some(p) = self.dirpicker.as_mut() {
+                    if index < p.row_count() {
+                        p.selected = index;
+                    }
+                }
+                self.dir_picker_activate(index);
+            }
+            AppAction::FormSelect(index) => {
+                if let Some(form) = self.form.as_mut() {
+                    if index < form.fields.len() {
+                        form.current = index;
+                    }
+                }
+            }
+            AppAction::MenuActivate(index) => {
+                let Some(menu) = self.menu.take() else { return };
+                let Some(item) = menu.items.get(index) else {
+                    self.menu = Some(menu);
+                    return;
+                };
+                if item.enabled {
+                    let action = item.action;
+                    self.activate_menu(action, event_loop);
+                } else {
+                    self.menu = Some(menu);
+                }
+            }
+            AppAction::SearchToggleCase => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.case_sensitive = !ui.case_sensitive;
+                }
+                self.update_search();
+            }
+            AppAction::SearchToggleRegex => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.regex = !ui.regex;
+                }
+                self.update_search();
+            }
+            AppAction::ScrollPane(pane, delta) => {
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    let max = p.term.scrollback_len() as isize;
+                    p.scroll_offset = (p.scroll_offset as isize + delta).clamp(0, max) as usize;
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+}
+
+/// Visible terminal text, one line per grid row (trailing blanks trimmed).
+pub(super) fn pane_visible_text(pane: &PaneState) -> String {
+    let rows = pane.term.rows();
+    let mut out = String::new();
+    for row in 0..rows {
+        let line = pane.term.viewport_line(row, pane.scroll_offset);
+        let mut text = String::new();
+        for cell in line {
+            text.push_str(&cell.symbol.text());
+        }
+        out.push_str(text.trim_end());
+        out.push('\n');
+    }
+    out.trim_end_matches('\n').to_string()
+}

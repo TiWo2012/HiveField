@@ -14,6 +14,8 @@ hivefield-gfx = { path = "../hivefield-gfx" }
 hivefield-gfx-vk = { path = "../hivefield-gfx-vk" }
 hivefield-render = { path = "../hivefield-render" }
 hivefield-term = { path = "../hivefield-term" }
+accesskit = "0.25.1"
+accesskit_winit = "0.34.1"
 winit.workspace = true
 raw-window-handle.workspace = true
 portable-pty.workspace = true

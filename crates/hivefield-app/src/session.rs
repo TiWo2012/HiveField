@@ -13,7 +13,6 @@ use crate::gitinfo::GitSummary;
 use crate::layout::PaneId;
 
 /// Events delivered from PTY reader threads to the UI loop.
-#[derive(Clone)]
 pub enum UserEvent {
     /// Wake-up: the pane's [`Session::take_output`] buffer has new bytes.
     /// Coalesced per pane so a flooding PTY can never swamp the event queue.
@@ -32,6 +31,16 @@ pub enum UserEvent {
     /// Result of a background GitHub release check. `manual` is true for the
     /// palette command (always report) and false for the silent startup check.
     UpdateCheck { result: Result<Option<crate::updater::UpdateInfo>, String>, manual: bool },
+    /// AccessKit asks for the initial tree, forwards a screen-reader action,
+    /// or reports that accessibility was deactivated. Delivered through the
+    /// winit proxy by `accesskit_winit::Adapter`.
+    AccessKit(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        UserEvent::AccessKit(event)
+    }
 }
 
 /// Where PTY threads deliver events (the winit proxy in the app, a channel in
