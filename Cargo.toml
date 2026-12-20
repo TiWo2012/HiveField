@@ -18,7 +18,7 @@ ash = "0.38.0"
 bytemuck = { version = "1.25.0", features = ["derive"] }
 log = "0.4"
 naga = { version = "27.0.3", features = ["wgsl-in", "spv-out"] }
-pollster = "0.4.0"
+pollster = "1.0.3"
 raw-window-handle = "0.6.2"
 thiserror = "2"
 winit = "0.30.13"
