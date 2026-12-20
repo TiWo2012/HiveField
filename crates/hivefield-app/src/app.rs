@@ -5901,7 +5901,13 @@ impl App {
         };
         match renderer.render(surface, clear) {
             Ok(true) => {}
-            Ok(false) => log::warn!("frame skipped (surface not ready)"),
+            Ok(false) => {
+                if renderer.take_redraw_requested() {
+                    self.needs_redraw = true;
+                } else {
+                    log::warn!("frame skipped (surface not ready)");
+                }
+            }
             Err(e) => log::error!("render failed: {e}"),
         }
 
