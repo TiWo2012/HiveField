@@ -164,7 +164,7 @@ pub struct Renderer<R: Rhi> {
     instances: Vec<QuadInstance>,
     fonts: Fonts,
     frame_size: (u32, u32),
-    metrics_cache: Option<(u32, u16, f32, crate::fonts::CellMetrics)>,
+    metrics_cache: Option<(u32, u16, f32, Option<String>, crate::fonts::CellMetrics)>,
     image_textures: HashMap<ImageKey, TextureId>,
     /// Shape runs of terminal cells with cosmic-text so programming ligatures
     /// (`->`, `=>`, `!=`, ...) can be substituted by ligature-capable fonts.
@@ -384,13 +384,13 @@ impl<R: Rhi> Renderer<R> {
         // The family is applied through Fonts::set_family, which invalidates
         // its caches; mirror that in our metrics cache key.
         self.fonts.set_family(FontRole::Terminal, style.family.as_deref());
-        if let Some((p, w, lh, m)) = &self.metrics_cache {
-            if *p == px10 && *w == weight && (*lh - style.line_height).abs() < 1e-4 {
+        if let Some((p, w, lh, family, m)) = &self.metrics_cache {
+            if *p == px10 && *w == weight && (*lh - style.line_height).abs() < 1e-4 && family.as_deref() == style.family.as_deref() {
                 return *m;
             }
         }
         let m = self.fonts.cell_metrics(&mut self.atlas, style.px, weight, style.line_height);
-        self.metrics_cache = Some((px10, weight, style.line_height, m));
+        self.metrics_cache = Some((px10, weight, style.line_height, style.family.clone(), m));
         m
     }
 

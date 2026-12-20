@@ -81,6 +81,11 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
       - name: Install MoltenVK
         run: brew install molten-vk
+      - name: Expose MoltenVK as libvulkan.dylib
+        run: |
+          mkdir -p "$RUNNER_TEMP/vulkan"
+          ln -sf "$(brew --prefix molten-vk)/lib/libMoltenVK.dylib" "$RUNNER_TEMP/vulkan/libvulkan.dylib"
+          echo "DYLD_LIBRARY_PATH=$RUNNER_TEMP/vulkan${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
