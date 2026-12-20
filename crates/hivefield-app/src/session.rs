@@ -59,11 +59,29 @@ const MAX_PENDING_OUTPUT: usize = 256 * 1024;
 
 struct OutputState {
     data: Vec<u8>,
+    /// Bytes at the front of `data` already handed to the UI; avoids shifting
+    /// the remaining buffer on every partial drain.
+    head: usize,
     /// A wake-up `UserEvent::Output` is queued or being processed; no more are
     /// emitted until the UI acknowledges the frame (`Session::ack_output`).
     wake_pending: bool,
     /// No more output will be produced (reader exited or session dropped).
     closed: bool,
+}
+
+impl OutputState {
+    fn pending(&self) -> usize {
+        self.data.len() - self.head
+    }
+
+    fn compact_if_needed(&mut self) {
+        // Drop consumed bytes once they are a meaningful share of the buffer
+        // so a long-lived reader appending chunks cannot grow `data` forever.
+        if self.head > 0 && (self.head >= 64 * 1024 || self.head >= self.data.len() / 2) {
+            self.data.drain(..self.head);
+            self.head = 0;
+        }
+    }
 }
 
 /// Per-pane output buffer shared between the PTY reader thread and the UI.
@@ -77,7 +95,7 @@ struct OutputPipe {
 impl OutputPipe {
     fn new(pane: PaneId, sink: Box<dyn EventSink>) -> Self {
         Self {
-            state: Mutex::new(OutputState { data: Vec::new(), wake_pending: false, closed: false }),
+            state: Mutex::new(OutputState { data: Vec::new(), head: 0, wake_pending: false, closed: false }),
             ready: Condvar::new(),
             sink: Mutex::new(sink),
             pane,
@@ -92,12 +110,13 @@ impl OutputPipe {
     /// Returns false when the session is closed and the reader should stop.
     fn push(&self, bytes: &[u8]) -> bool {
         let mut st = self.lock();
-        while !st.closed && st.data.len() >= MAX_PENDING_OUTPUT {
+        while !st.closed && st.pending() >= MAX_PENDING_OUTPUT {
             st = self.ready.wait(st).unwrap_or_else(|e| e.into_inner());
         }
         if st.closed {
             return false;
         }
+        st.compact_if_needed();
         st.data.extend_from_slice(bytes);
         let wake = !st.wake_pending;
         if wake {
@@ -110,12 +129,25 @@ impl OutputPipe {
         true
     }
 
-    fn take(&self) -> Vec<u8> {
+    /// Take at most `max` buffered bytes from the front, leaving the rest for
+    /// the next frame so one flooding pane cannot stall the UI loop.
+    fn take_limited(&self, max: usize) -> Vec<u8> {
         let mut st = self.lock();
-        let data = std::mem::take(&mut st.data);
+        let pending = st.pending();
+        if pending == 0 || max == 0 {
+            return Vec::new();
+        }
+        let n = pending.min(max);
+        let start = st.head;
+        let out = st.data[start..start + n].to_vec();
+        st.head += n;
+        if st.head >= st.data.len() {
+            st.data.clear();
+            st.head = 0;
+        }
         drop(st);
         self.ready.notify_all();
-        data
+        out
     }
 
     /// Accept the next wake-up after the UI has consumed (and rendered) the
@@ -125,7 +157,7 @@ impl OutputPipe {
         let wake = {
             let mut st = self.lock();
             st.wake_pending = false;
-            if !st.closed && !st.data.is_empty() {
+            if !st.closed && st.pending() > 0 {
                 st.wake_pending = true;
                 true
             } else {
@@ -251,8 +283,15 @@ impl Session {
     /// Drain all buffered output produced since the last call. Does not
     /// acknowledge the wake-up; call [`Self::ack_output`] after the frame that
     /// includes this output has been rendered.
+    #[cfg(test)]
     pub fn take_output(&self) -> Vec<u8> {
-        self.output.take()
+        self.output.take_limited(usize::MAX)
+    }
+
+    /// Like [`Self::take_output`] but capped at `max` bytes; any remainder
+    /// stays buffered and the next [`Self::ack_output`] re-queues a wake-up.
+    pub fn take_output_limited(&self, max: usize) -> Vec<u8> {
+        self.output.take_limited(max)
     }
 
     /// Allow the reader thread to queue the next output wake-up.
@@ -398,7 +437,7 @@ mod tests {
         // Only one wake-up crosses the event queue for the whole burst.
         assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 5 })));
         assert!(rx.try_recv().is_err());
-        assert_eq!(pipe.take(), b"hello world");
+        assert_eq!(pipe.take_limited(usize::MAX), b"hello world");
         // More output while the wake is still pending stays buffered silently.
         assert!(pipe.push(b"!"));
         assert!(rx.try_recv().is_err());
@@ -406,7 +445,34 @@ mod tests {
         pipe.ack();
         assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 5 })));
         assert!(rx.try_recv().is_err());
-        assert_eq!(pipe.take(), b"!");
+        assert_eq!(pipe.take_limited(usize::MAX), b"!");
+        pipe.ack();
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn limited_take_leaves_remainder_and_ack_requeues() {
+        let (tx, rx) = mpsc::channel();
+        let pipe = OutputPipe::new(6, Box::new(tx));
+        assert!(pipe.push(b"abcdefghij"));
+        assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 6 })));
+        assert_eq!(pipe.take_limited(4), b"abcd");
+        // One wake is already in flight; no more until ack.
+        assert!(rx.try_recv().is_err());
+        pipe.ack();
+        assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 6 })));
+        assert_eq!(pipe.take_limited(4), b"efgh");
+        pipe.ack();
+        assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 6 })));
+        assert_eq!(pipe.take_limited(4), b"ij");
+        pipe.ack();
+        assert!(rx.try_recv().is_err());
+        // Interleaved partial takes + pushes keep order and stay bounded.
+        assert!(pipe.push(b"12345678"));
+        assert!(matches!(rx.try_recv(), Ok(UserEvent::Output { pane: 6 })));
+        assert_eq!(pipe.take_limited(3), b"123");
+        assert!(pipe.push(b"9"));
+        assert_eq!(pipe.take_limited(100), b"456789");
         pipe.ack();
         assert!(rx.try_recv().is_err());
     }

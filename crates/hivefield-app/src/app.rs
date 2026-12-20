@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use hivefield_gfx::{ClearValue, Rhi, SurfaceId, SurfaceTarget, WindowTarget};
 use hivefield_gfx_vk::{VkBackend, VkOptions};
-use hivefield_render::{CellMetrics, Rect as DrawRect, Renderer, Rgba, TerminalStyle, TerminalView, Theme};
+use hivefield_render::{CellMetrics, Rect as DrawRect, Renderer, Rgba, TerminalCache, TerminalStyle, TerminalView, Theme};
 use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, Search, Selection, SelectionMode, Term};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::application::ApplicationHandler;
@@ -45,6 +45,10 @@ use crate::Options;
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const UI_PX: f32 = 13.0;
+/// Maximum PTY bytes fed to any one pane's VT parser per frame. Output beyond
+/// this stays buffered in the session and is drained on following frames, so
+/// four flooding panes cannot monopolize the UI thread for a whole frame.
+const PTY_FRAME_BYTES: usize = 32 * 1024;
 
 struct PaneState {
     term: Term,
@@ -73,6 +77,8 @@ struct PaneState {
     block_marks: Vec<BlockMark>,
     /// Output-derived activity tracker for the sessions sidebar/notifications.
     awareness: Awareness,
+    /// Cached per-pane quads; reused on frames where this pane didn't change.
+    render_cache: Option<TerminalCache>,
     /// Throwaway git worktree this pane's agent runs in, if any.
     worktree: Option<PathBuf>,
     /// Repository the worktree belongs to.
@@ -884,6 +890,7 @@ impl App {
                 container,
                 block_marks: Vec::new(),
                 awareness: Awareness::new(Instant::now()),
+                render_cache: None,
                 worktree: None,
                 worktree_repo: None,
             },
@@ -3633,7 +3640,7 @@ impl App {
     /// until the rendered frame completes (see [`Self::ack_pty_output`]).
     fn drain_pty_output(&mut self, pane: PaneId) {
         let data = match self.panes.get(&pane) {
-            Some(p) => p.session.take_output(),
+            Some(p) => p.session.take_output_limited(PTY_FRAME_BYTES),
             None => return,
         };
         if !data.is_empty() {
@@ -3653,10 +3660,12 @@ impl App {
         p.term.feed(data);
         let _ = p.awareness.on_output(Instant::now(), data);
         p.had_output = true;
+        let had_activity = p.has_activity;
         if !visible_tab {
             p.has_activity = true;
         }
         let mut bell = false;
+        let mut title_changed = false;
         let responses = p.term.take_responses();
         if !responses.is_empty() {
             p.session.write(&responses);
@@ -3664,7 +3673,10 @@ impl App {
         for event in p.term.take_events() {
             match event {
                 hivefield_term::TermEvent::Title(t) => {
-                    p.title = t;
+                    if p.title != t {
+                        p.title = t;
+                        title_changed = true;
+                    }
                 }
                 hivefield_term::TermEvent::ClipboardStore(text) => {
                     self.osc52_pending = Some(text);
@@ -3712,7 +3724,11 @@ impl App {
                 }
             }
         }
-        self.needs_redraw = true;
+        // Background-tab output only needs a redraw when something visible
+        // changes (first activity dot or a tab title) — not every frame.
+        if visible_tab || title_changed || !had_activity {
+            self.needs_redraw = true;
+        }
     }
 
     fn on_pty_exit(&mut self, pane: PaneId, code: Option<i32>) {
@@ -4990,7 +5006,7 @@ impl App {
 
         renderer.begin(self.width, self.height);
         for (id, rect) in &rects {
-            let Some(p) = self.panes.get(id) else { continue };
+            let Some(p) = self.panes.get_mut(id) else { continue };
             let view = TerminalView {
                 scroll_offset: p.scroll_offset,
                 selection: p.selection,
@@ -5000,7 +5016,7 @@ impl App {
                 theme: Some(&draw_theme),
             };
             let draw_rect = DrawRect::new(rect.x, rect.y, rect.w, rect.h);
-            let pane_metrics = renderer.draw_terminal(&p.term, draw_rect, &style, &view);
+            let pane_metrics = renderer.draw_terminal_cached(&mut p.render_cache, &p.term, draw_rect, &style, &view);
             let vis_rows = ((rect.h / pane_metrics.height).floor() as usize).max(1).min(p.term.rows());
             let sb = p.term.scrollback_len();
             for row in blocks::separator_rows(&p.block_marks, sb, p.scroll_offset.min(sb), vis_rows) {

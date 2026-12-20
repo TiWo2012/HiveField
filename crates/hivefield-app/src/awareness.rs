@@ -12,6 +12,7 @@
 //! All time is injected (`now: Instant`) so the transitions are unit-testable
 //! without sleeping.
 
+use std::cell::Cell;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -224,6 +225,13 @@ pub struct Awareness {
     updated: Instant,
     saw_output: bool,
     exited: bool,
+    /// Bumped whenever `tail` changes; keys the cached settled classification.
+    tail_rev: u64,
+    /// Cached `(tail_rev, state, reason)` once output has been quiet for a full
+    /// working window. The tail classification runs regexes over up to
+    /// `TAIL_LIMIT` bytes, so it must not be repeated on every event-loop tick
+    /// or per-pane sidebar redraw.
+    settled: Cell<Option<(u64, AgentState, &'static str)>>,
 }
 
 impl Awareness {
@@ -236,6 +244,8 @@ impl Awareness {
             updated: now,
             saw_output: false,
             exited: false,
+            tail_rev: 0,
+            settled: Cell::new(None),
         }
     }
 
@@ -250,7 +260,19 @@ impl Awareness {
             return (AgentState::Starting, "starting up");
         }
         let quiet = now.saturating_duration_since(self.last_output);
-        classify(&self.tail, quiet, true)
+        if quiet < WORKING_WINDOW {
+            // Output is still flowing: the state is Working regardless of what
+            // the tail says, so skip stripping/scanning the tail entirely.
+            return (AgentState::Working, "producing output");
+        }
+        if let Some((rev, state, reason)) = self.settled.get() {
+            if rev == self.tail_rev {
+                return (state, reason);
+            }
+        }
+        let (state, reason) = classify(&self.tail, quiet, true);
+        self.settled.set(Some((self.tail_rev, state, reason)));
+        (state, reason)
     }
 
     fn set(&mut self, next: AgentState, reason: &'static str, now: Instant) {
@@ -268,8 +290,17 @@ impl Awareness {
         }
         self.last_output = now;
         self.saw_output = true;
-        let text = String::from_utf8_lossy(data);
-        self.tail.push_str(&text);
+        // Only the trailing TAIL_LIMIT bytes matter: avoid appending a huge
+        // chunk (or copying a large tail out) only to immediately drain it.
+        if data.len() >= TAIL_LIMIT {
+            let recent = &data[data.len() - TAIL_LIMIT..];
+            let text = String::from_utf8_lossy(recent);
+            self.tail.clear();
+            self.tail.push_str(&text);
+        } else {
+            let text = String::from_utf8_lossy(data);
+            self.tail.push_str(&text);
+        }
         if self.tail.len() > TAIL_LIMIT {
             let mut cut = self.tail.len() - TAIL_LIMIT;
             while cut < self.tail.len() && !self.tail.is_char_boundary(cut) {
@@ -277,6 +308,8 @@ impl Awareness {
             }
             self.tail.drain(..cut);
         }
+        self.tail_rev = self.tail_rev.wrapping_add(1);
+        self.settled.set(None);
         self.set(AgentState::Working, "producing output", now);
         self.state
     }
@@ -443,6 +476,30 @@ mod tests {
         }
         assert!(a.tail.len() <= TAIL_LIMIT);
         assert_eq!(a.last_visible_line_for_test().trim(), "line 499 0123456789abcdef");
+        // A single oversized chunk is trimmed to the tail without growing.
+        let big = format!("{}\nfinal line", "x".repeat(TAIL_LIMIT * 4));
+        a.on_output(now, big.as_bytes());
+        assert!(a.tail.len() <= TAIL_LIMIT);
+        assert!(a.last_visible_line_for_test().ends_with("final line"));
+    }
+
+    #[test]
+    fn settled_classification_is_cheap_and_stable() {
+        let now = t0();
+        let mut a = Awareness::new(now);
+        a.on_output(now, b"Continue? [y/n] ");
+        let t = now + WORKING_WINDOW + Duration::from_millis(1);
+        assert_eq!(a.state(t), AgentState::Waiting);
+        assert_eq!(a.reason(), "asks for confirmation");
+        // Repeated ticks/peeks reuse the cached result; no state change.
+        for _ in 0..10 {
+            assert_eq!(a.state(t + Duration::from_secs(1)), AgentState::Waiting);
+            assert_eq!(a.peek(t + Duration::from_secs(1)), AgentState::Waiting);
+        }
+        // New output invalidates the cached classification.
+        a.on_output(t + Duration::from_secs(2), b"\nthinking");
+        assert_eq!(a.state(t + Duration::from_secs(2) + Duration::from_millis(10)), AgentState::Working);
+        assert_eq!(a.state(t + Duration::from_secs(2) + WORKING_WINDOW + Duration::from_millis(1)), AgentState::Working);
     }
 
     impl Awareness {

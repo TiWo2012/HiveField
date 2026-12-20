@@ -5,12 +5,75 @@
 //! bitmaps, which we pack into an [`Atlas`].
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight};
 use hivefield_gfx::{AddressMode, FilterMode, TextureDesc, TextureFormat};
 
 use crate::atlas::Atlas;
+
+/// Small non-cryptographic hasher for the glyph/metric caches. The hot
+/// per-cell glyph lookup happens tens of thousands of times per frame, so the
+/// default SipHash cost actually matters; these maps are internal and never
+/// exposed to untrusted keys.
+#[derive(Default)]
+struct FastHasher {
+    hash: u64,
+}
+
+impl FastHasher {
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.add(u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let mut rest = 0u64;
+        for (i, &b) in chunks.remainder().iter().enumerate() {
+            rest |= (b as u64) << (i * 8);
+        }
+        self.add(rest);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add(i as u64);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add(i as u64);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add(i as u64);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add(i as u64);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FontRole {
@@ -90,9 +153,9 @@ struct CachedMetrics {
 pub struct Fonts {
     font_system: FontSystem,
     swash: SwashCache,
-    glyphs: HashMap<GlyphKey, Rc<GlyphEntry>>,
-    single: HashMap<SingleGlyphKey, Rc<GlyphEntry>>,
-    metrics: HashMap<MetricsKey, CachedMetrics>,
+    glyphs: FastMap<GlyphKey, Rc<GlyphEntry>>,
+    single: FastMap<SingleGlyphKey, Rc<GlyphEntry>>,
+    metrics: FastMap<MetricsKey, CachedMetrics>,
     families: [Option<String>; 2],
 }
 
@@ -107,9 +170,9 @@ impl Fonts {
         Self {
             font_system: FontSystem::new(),
             swash: SwashCache::new(),
-            glyphs: HashMap::new(),
-            single: HashMap::new(),
-            metrics: HashMap::new(),
+            glyphs: FastMap::default(),
+            single: FastMap::default(),
+            metrics: FastMap::default(),
             families: [None, None],
         }
     }
@@ -117,9 +180,14 @@ impl Fonts {
     /// Override the font family for a role (`None` = default monospace / sans).
     pub fn set_family(&mut self, role: FontRole, family: Option<&str>) {
         let idx = role.index();
-        let next = family.filter(|f| !f.trim().is_empty()).map(|f| f.to_string());
-        if self.families[idx] != next {
-            self.families[idx] = next;
+        let next = family.filter(|f| !f.trim().is_empty());
+        let unchanged = match (&self.families[idx], next) {
+            (None, None) => true,
+            (Some(current), Some(next)) => current == next,
+            _ => false,
+        };
+        if !unchanged {
+            self.families[idx] = next.map(str::to_string);
             self.clear_cache();
         }
     }

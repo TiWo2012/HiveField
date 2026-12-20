@@ -303,6 +303,20 @@ impl Term {
     /// (which discards them) so Kitty graphics payloads reach the graphics
     /// handler, including when a sequence is split across reads.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        // Fast path: no APC introducer (`ESC _`) and no held-back ESC. Feed
+        // the parser zero-copy instead of scanning/copying every byte into a
+        // temporary plain buffer. This is the path virtually all PTY output
+        // takes (including normal CSI colour/cursor sequences).
+        if !self.collecting_apc && !self.apc_pending_esc && !needs_apc_scan(bytes) {
+            let mut parser = std::mem::replace(&mut self.parser, vte::Parser::new());
+            parser.advance(self, bytes);
+            self.parser = parser;
+            self.touch();
+            return;
+        }
         let mut parser = std::mem::replace(&mut self.parser, vte::Parser::new());
         let mut plain: Vec<u8> = Vec::with_capacity(bytes.len());
         let mut i = 0;
@@ -403,6 +417,22 @@ impl Term {
 
     /// Write one printable character at the cursor.
     pub(crate) fn print(&mut self, c: char) {
+        // Common fast path: printable ASCII is always single-width.
+        if c.is_ascii() {
+            if c.is_ascii_control() {
+                return;
+            }
+            if self.pending_wrap {
+                if self.modes.auto_wrap {
+                    self.grid[self.cursor.row].wrapped = true;
+                    self.cursor.col = 0;
+                    self.line_feed();
+                }
+                self.pending_wrap = false;
+            }
+            self.put_cell(c, 1);
+            return;
+        }
         let width = UnicodeWidthChar::width(c).unwrap_or(0);
         if c.is_control() {
             return;
@@ -909,7 +939,18 @@ impl Term {
 
     // ---- SGR ----
 
-    pub(crate) fn sgr(&mut self, params: &[Vec<u16>]) {
+    pub(crate) fn sgr(&mut self, params: &vte::Params) {
+        // Stack-copy the group slices so the SGR hot path allocates nothing.
+        let mut groups: [&[u16]; 32] = [&[]; 32];
+        let mut len = 0;
+        for group in params.iter() {
+            if len == groups.len() {
+                break;
+            }
+            groups[len] = group;
+            len += 1;
+        }
+        let params = &groups[..len];
         if params.is_empty() {
             self.pen.fg = Color::Default;
             self.pen.bg = Color::Default;
@@ -983,8 +1024,9 @@ impl Term {
 
     // ---- modes ----
 
-    pub(crate) fn set_mode(&mut self, params: &[u16], private: bool, set: bool) {
-        for &p in params {
+    pub(crate) fn set_mode(&mut self, params: &vte::Params, private: bool, set: bool) {
+        for group in params.iter() {
+            let p = group.first().copied().unwrap_or(0);
             if !private {
                 match p {
                     4 => self.modes.insert = set,
@@ -1192,14 +1234,15 @@ impl Term {
 
     /// Kitty keyboard protocol stack commands (`CSI > flags u`,
     /// `CSI < n u`, `CSI = flags u`, `CSI ? u`).
-    pub(crate) fn kitty_keyboard_csi(&mut self, inter: u8, p: &[Vec<u16>]) {
+    pub(crate) fn kitty_keyboard_csi(&mut self, inter: u8, p: &vte::Params) {
+        let first = || p.iter().next().and_then(|g| g.first()).copied();
         match inter {
             b'>' => {
                 self.kitty_stack.push(self.modes.kitty_keyboard);
-                self.modes.kitty_keyboard = p.first().and_then(|g| g.first()).copied().unwrap_or(0) as u8;
+                self.modes.kitty_keyboard = first().unwrap_or(0) as u8;
             }
             b'<' => {
-                let n = p.first().and_then(|g| g.first()).copied().filter(|v| *v > 0).unwrap_or(1);
+                let n = first().filter(|v| *v > 0).unwrap_or(1);
                 for _ in 0..n {
                     if let Some(v) = self.kitty_stack.pop() {
                         self.modes.kitty_keyboard = v;
@@ -1207,7 +1250,7 @@ impl Term {
                 }
             }
             b'=' => {
-                self.modes.kitty_keyboard = p.first().and_then(|g| g.first()).copied().unwrap_or(0) as u8;
+                self.modes.kitty_keyboard = first().unwrap_or(0) as u8;
             }
             b'?' => {
                 let reply = format!("\x1b[?{}u", self.modes.kitty_keyboard);
@@ -1514,8 +1557,8 @@ fn default_tabs(cols: usize) -> Vec<bool> {
 
 /// Parse SGR 38/48 extended colour starting at `params[i]`. Returns the colour
 /// and how many extra parameter groups were consumed.
-fn parse_extended_color(params: &[Vec<u16>], i: usize) -> Option<(Color, usize)> {
-    let group = &params[i];
+fn parse_extended_color(params: &[&[u16]], i: usize) -> Option<(Color, usize)> {
+    let group = params[i];
     // Colon form: 38:5:n or 38:2:cs:r:g:b (colons arrive as sub-parameters).
     if group.len() > 1 {
         match group[1] {
@@ -1547,6 +1590,23 @@ fn parse_extended_color(params: &[Vec<u16>], i: usize) -> Option<(Color, usize)>
         }
         _ => None,
     }
+}
+
+fn needs_apc_scan(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i..].iter().position(|&b| b == 0x1b) {
+            Some(rel) => {
+                let pos = i + rel;
+                if pos + 1 == bytes.len() || bytes[pos + 1] == b'_' {
+                    return true;
+                }
+                i = pos + 1;
+            }
+            None => return false,
+        }
+    }
+    false
 }
 
 #[allow(dead_code)]

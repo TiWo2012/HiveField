@@ -9,7 +9,7 @@ use hivefield_gfx::{
     TextureDesc, TextureFormat, TextureId, TextureUpdate, VertexAttribute, VertexBufferLayout,
     VertexFormat, VertexStep,
 };
-use hivefield_term::{Selection, Symbol, Term, Underline};
+use hivefield_term::{Cursor, Selection, Symbol, Term, Underline};
 
 use crate::atlas::Atlas;
 use crate::fonts::{FontRole, Fonts};
@@ -160,6 +160,8 @@ pub struct Renderer<R: Rhi> {
     ib_capacity: usize,
     atlas: Atlas,
     atlas_texture: TextureId,
+    /// Bumped whenever the atlas is reset (all cached glyph UVs change).
+    atlas_generation: u64,
     white_uv: [f32; 4],
     instances: Vec<QuadInstance>,
     fonts: Fonts,
@@ -170,6 +172,83 @@ pub struct Renderer<R: Rhi> {
     /// (`->`, `=>`, `!=`, ...) can be substituted by ligature-capable fonts.
     /// Off by default so per-cell rendering stays byte-for-byte unchanged.
     ligatures: bool,
+}
+
+/// Cached quads for one terminal pane. Unchanged panes (same terminal
+/// revision, geometry, style and view state) reuse their instance list instead
+/// of re-resolving every cell and looking up every glyph each frame.
+pub struct TerminalCache {
+    instances: Vec<QuadInstance>,
+    metrics: crate::fonts::CellMetrics,
+    term_revision: u64,
+    term_cleared: u64,
+    cursor: Cursor,
+    rect: Rect,
+    style: TerminalStyle,
+    scroll_offset: usize,
+    selection: Option<Selection>,
+    focused: bool,
+    cursor_on: bool,
+    theme: Option<Theme>,
+    ligatures: bool,
+    atlas_generation: u64,
+}
+
+impl TerminalCache {
+    fn matches(
+        &self,
+        term: &Term,
+        rect: Rect,
+        style: &TerminalStyle,
+        view: &TerminalView<'_>,
+        ligatures: bool,
+        atlas_generation: u64,
+    ) -> bool {
+        self.term_revision == term.revision()
+            && self.term_cleared == term.cleared_revision()
+            && self.cursor == term.cursor()
+            && self.rect == rect
+            && self.style == *style
+            && self.scroll_offset == view.scroll_offset
+            && self.selection == view.selection
+            && self.focused == view.focused
+            && self.cursor_on == view.cursor_on
+            && self.ligatures == ligatures
+            && self.atlas_generation == atlas_generation
+            && match (self.theme.as_ref(), view.theme) {
+                (Some(cached), Some(current)) => cached == current,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    fn update(
+        &mut self,
+        term: &Term,
+        rect: Rect,
+        style: &TerminalStyle,
+        view: &TerminalView<'_>,
+        ligatures: bool,
+        atlas_generation: u64,
+        metrics: crate::fonts::CellMetrics,
+        instances: &[QuadInstance],
+    ) {
+        self.term_revision = term.revision();
+        self.term_cleared = term.cleared_revision();
+        self.cursor = term.cursor();
+        self.rect = rect;
+        self.style = style.clone();
+        self.scroll_offset = view.scroll_offset;
+        self.selection = view.selection;
+        self.focused = view.focused;
+        self.cursor_on = view.cursor_on;
+        self.theme = view.theme.cloned();
+        self.ligatures = ligatures;
+        self.atlas_generation = atlas_generation;
+        self.metrics = metrics;
+        self.instances.clear();
+        self.instances.extend_from_slice(instances);
+    }
 }
 
 impl<R: Rhi> Renderer<R> {
@@ -226,6 +305,7 @@ impl<R: Rhi> Renderer<R> {
             ib_capacity: initial_cap,
             atlas,
             atlas_texture,
+            atlas_generation: 0,
             white_uv,
             instances: Vec::new(),
             fonts: Fonts::new(),
@@ -314,6 +394,7 @@ impl<R: Rhi> Renderer<R> {
     }
 
     fn reset_atlas(&mut self) {
+        self.atlas_generation = self.atlas_generation.wrapping_add(1);
         self.fonts.clear_cache();
         self.atlas = Atlas::new(ATLAS_SIZE, ATLAS_SIZE);
         let white = self.atlas.alloc(8, 8).expect("atlas origin");
@@ -392,6 +473,60 @@ impl<R: Rhi> Renderer<R> {
         let m = self.fonts.cell_metrics(&mut self.atlas, style.px, weight, style.line_height);
         self.metrics_cache = Some((px10, weight, style.line_height, style.family.clone(), m));
         m
+    }
+
+    /// Draw a terminal view into `rect`, reusing `cache` when the pane has not
+    /// changed since its quads were last built. Returns the cell metrics used.
+    pub fn draw_terminal_cached(
+        &mut self,
+        cache: &mut Option<TerminalCache>,
+        term: &Term,
+        rect: Rect,
+        style: &TerminalStyle,
+        view: &TerminalView<'_>,
+    ) -> crate::fonts::CellMetrics {
+        // Search highlights change without touching the terminal revision; just
+        // bypass the cache for those frames.
+        if view.search.is_some() {
+            return self.draw_terminal(term, rect, style, view);
+        }
+        let ligatures = self.ligatures;
+        if let Some(cached) = cache.as_ref() {
+            if cached.matches(term, rect, style, view, ligatures, self.atlas_generation) {
+                self.instances.extend_from_slice(&cached.instances);
+                return cached.metrics;
+            }
+        }
+        let start = self.instances.len();
+        let metrics = self.draw_terminal(term, rect, style, view);
+        let atlas_generation = self.atlas_generation;
+        let cached = cache.get_or_insert(TerminalCache {
+            instances: Vec::new(),
+            metrics,
+            term_revision: 0,
+            term_cleared: 0,
+            cursor: Cursor::default(),
+            rect,
+            style: style.clone(),
+            scroll_offset: 0,
+            selection: None,
+            focused: false,
+            cursor_on: false,
+            theme: None,
+            ligatures,
+            atlas_generation,
+        });
+        cached.update(
+            term,
+            rect,
+            style,
+            view,
+            ligatures,
+            atlas_generation,
+            metrics,
+            &self.instances[start..],
+        );
+        metrics
     }
 
     /// Draw a terminal view into `rect`. Returns the cell metrics used.
