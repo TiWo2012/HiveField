@@ -241,6 +241,7 @@ enum Drag {
     Divider(Vec<bool>),
     Selection(PaneId),
     Scrollbar(PaneId),
+    TodoScrollbar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1874,6 +1875,26 @@ impl App {
         self.font_family.clone().unwrap_or_else(|| "System monospace".to_string())
     }
 
+    fn todo_list_layout(&self) -> ui::TodoListLayout {
+        ui::todo_list_layout(self.width as f32, self.height as f32, self.scale, self.extra_bottom())
+    }
+
+    fn todo_reveal_selection(&mut self, visible: usize) {
+        self.todo_scroll = ui::palette_scroll(self.todo_selected, self.todo_items.len(), visible, self.todo_scroll);
+    }
+
+    fn todo_clamp_selection_to_view(&mut self, visible: usize) {
+        let total = self.todo_items.len();
+        if total == 0 {
+            self.todo_selected = 0;
+            self.todo_scroll = 0;
+            return;
+        }
+        self.todo_scroll = ui::clamp_list_scroll(self.todo_scroll, total, visible);
+        let last = (self.todo_scroll + visible.max(1) - 1).min(total - 1);
+        self.todo_selected = self.todo_selected.clamp(self.todo_scroll, last);
+    }
+
     fn refresh_todo(&mut self) {
         let Some(dir) = self.todo_dir.clone() else { return };
         let path = todo::todo_path(&dir);
@@ -1895,6 +1916,8 @@ impl App {
                 self.todo_error = Some(format!("Could not read todo.txt: {e}"));
             }
         }
+        let lay = self.todo_list_layout();
+        self.todo_clamp_selection_to_view(lay.visible);
     }
 
     fn open_todo(&mut self) {
@@ -1925,6 +1948,8 @@ impl App {
                 self.todo_error = Some(format!("Could not update todo.txt: {e}"));
             }
         }
+        let lay = self.todo_list_layout();
+        self.todo_clamp_selection_to_view(lay.visible);
         self.needs_redraw = true;
     }
 
@@ -1935,21 +1960,48 @@ impl App {
         if keys::shortcut(key, mods).is_some() {
             return false;
         }
+        let lay = self.todo_list_layout();
+        let total = self.todo_items.len();
+        let page = lay.visible.saturating_sub(1).max(1);
         match key {
             WKey::Named(NamedKey::Escape) => self.todo_open = false,
             WKey::Named(NamedKey::ArrowUp) => {
-                if !self.todo_items.is_empty() {
-                    self.todo_selected = commands::move_selection(self.todo_selected, self.todo_items.len(), -1);
+                if total > 0 {
+                    self.todo_selected = commands::move_selection(self.todo_selected, total, -1);
+                    self.todo_reveal_selection(lay.visible);
                 }
             }
             WKey::Named(NamedKey::ArrowDown) => {
-                if !self.todo_items.is_empty() {
-                    self.todo_selected = commands::move_selection(self.todo_selected, self.todo_items.len(), 1);
+                if total > 0 {
+                    self.todo_selected = commands::move_selection(self.todo_selected, total, 1);
+                    self.todo_reveal_selection(lay.visible);
+                }
+            }
+            WKey::Named(NamedKey::PageUp) => {
+                self.todo_scroll = ui::scroll_list(self.todo_scroll, -(page as isize), total, lay.visible);
+                self.todo_clamp_selection_to_view(lay.visible);
+            }
+            WKey::Named(NamedKey::PageDown) => {
+                self.todo_scroll = ui::scroll_list(self.todo_scroll, page as isize, total, lay.visible);
+                self.todo_clamp_selection_to_view(lay.visible);
+            }
+            WKey::Named(NamedKey::Home) => {
+                if total > 0 {
+                    self.todo_selected = 0;
+                    self.todo_scroll = 0;
+                }
+            }
+            WKey::Named(NamedKey::End) => {
+                if total > 0 {
+                    self.todo_selected = total - 1;
+                    self.todo_scroll = ui::clamp_list_scroll(total, total, lay.visible);
                 }
             }
             WKey::Named(NamedKey::Enter) | WKey::Named(NamedKey::Space) => {
-                let idx = self.todo_selected;
-                self.toggle_todo(idx);
+                if total > 0 {
+                    let idx = self.todo_selected;
+                    self.toggle_todo(idx);
+                }
             }
             _ => {}
         }
@@ -4067,13 +4119,15 @@ impl App {
                     }
                 }
                 if self.todo_open && left {
-                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
-                    if panel.contains(x, y) {
-                        let row_h = 24.0 * self.scale;
-                        let list_y = panel.y + 44.0 * self.scale;
-                        let list_h = (panel.h - 56.0 * self.scale).max(0.0);
-                        if let Some(idx) = ui::list_row_at(list_y, list_h, y, self.todo_scroll, row_h) {
-                            if idx < self.todo_items.len() {
+                    let lay = self.todo_list_layout();
+                    if lay.panel.contains(x, y) {
+                        let total = self.todo_items.len();
+                        if total > lay.visible && ui::todo_scrollbar_contains(lay, x, y, self.scale) {
+                            self.todo_scroll = ui::list_scroll_at(y, lay.list_y, lay.list_h, lay.visible, total);
+                            self.todo_clamp_selection_to_view(lay.visible);
+                            self.drag = Some(Drag::TodoScrollbar);
+                        } else if let Some(idx) = ui::list_row_at(lay.list_y, lay.list_h, y, self.todo_scroll, lay.row_h) {
+                            if idx < total {
                                 self.todo_selected = idx;
                                 self.toggle_todo(idx);
                             }
@@ -4305,6 +4359,10 @@ impl App {
                         self.drop_tab_drag(drag, x, y);
                         return;
                     }
+                    if matches!(self.drag, Some(Drag::TodoScrollbar)) {
+                        self.drag = None;
+                        return;
+                    }
                 }
                 if !left {
                     let Some(pane) = self.pane_at(x, y) else { return };
@@ -4393,6 +4451,13 @@ impl App {
                     self.needs_redraw = true;
                 }
             }
+            Some(Drag::TodoScrollbar) => {
+                let lay = self.todo_list_layout();
+                let total = self.todo_items.len();
+                self.todo_scroll = ui::list_scroll_at(y, lay.list_y, lay.list_h, lay.visible, total);
+                self.todo_clamp_selection_to_view(lay.visible);
+                self.needs_redraw = true;
+            }
             Some(Drag::Selection(pane)) => {
                 let dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
                 if !dragging {
@@ -4449,6 +4514,16 @@ impl App {
             return;
         }
         let (x, y) = self.pointer;
+        if self.todo_open {
+            let lay = self.todo_list_layout();
+            if lay.panel.contains(x, y) {
+                let step = -(lines * 3.0).round() as isize;
+                self.todo_scroll = ui::scroll_list(self.todo_scroll, step, self.todo_items.len(), lay.visible);
+                self.todo_clamp_selection_to_view(lay.visible);
+                self.needs_redraw = true;
+                return;
+            }
+        }
         if self.sidebar_visible() {
             let sb = ui::sidebar_box(self.height as f32, self.scale, self.extra_bottom());
             if sb.contains(x, y) {
@@ -5657,7 +5732,8 @@ impl App {
 
         // ---- todo.txt panel ----
         if self.todo_open {
-            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
+            let lay = ui::todo_list_layout(self.width as f32, self.height as f32, scale, self.extra_bottom());
+            let panel = lay.panel;
             renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
             renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
             let dir_text = self
@@ -5668,11 +5744,12 @@ impl App {
             let title = truncate_ui(&mut renderer, &format!("Todo.txt  ·  {dir_text}"), 14.0 * scale, 700, panel.w - 24.0 * scale);
             renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.0 * scale, 700, theme.chrome_fg);
             renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 34.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
-            let row_h = 24.0 * scale;
-            let list_y = panel.y + 44.0 * scale;
-            let list_h = (panel.h - 56.0 * scale).max(0.0);
-            let visible = ((list_h / row_h).floor() as usize).max(1);
-            self.todo_scroll = ui::palette_scroll(self.todo_selected, self.todo_items.len(), visible, self.todo_scroll);
+            let row_h = lay.row_h;
+            let list_y = lay.list_y;
+            let list_h = lay.list_h;
+            let visible = lay.visible;
+            let total = self.todo_items.len();
+            self.todo_scroll = ui::clamp_list_scroll(self.todo_scroll, total, visible);
             if let Some(err) = &self.todo_error {
                 let msg = truncate_ui(&mut renderer, err, UI_PX * scale, 400, panel.w - 24.0 * scale);
                 renderer.draw_text(panel.x + 12.0 * scale, list_y, &msg, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.7));
@@ -5692,10 +5769,20 @@ impl App {
                 };
                 renderer.draw_text(panel.x + 12.0 * scale, ry + 4.0 * scale, mark, UI_PX * scale, 700, mark_color);
                 let fg = if item.done { theme.chrome_fg.scale_rgb(0.5) } else { theme.chrome_fg };
-                let label = truncate_ui(&mut renderer, &item.text, UI_PX * scale, if item.done { 400 } else { 500 }, panel.w - 56.0 * scale);
+                let label = truncate_ui(&mut renderer, &item.text, UI_PX * scale, if item.done { 400 } else { 500 }, panel.w - 64.0 * scale);
                 renderer.draw_text(panel.x + 42.0 * scale, ry + 4.0 * scale, &label, UI_PX * scale, if item.done { 400 } else { 500 }, fg);
             }
-            let hint = "Space/Enter toggle · Up/Down select · Esc close";
+            if total > visible && list_h > 0.0 {
+                let track_w = 8.0 * scale;
+                let track_x = panel.x + panel.w - track_w;
+                renderer.fill_rect(DrawRect::new(track_x, list_y, track_w, list_h), theme.chrome_bg.with_alpha(0.6));
+                let thumb_h = (list_h * visible as f32 / total as f32).max(20.0 * scale).min(list_h);
+                let max_scroll = total - visible;
+                let frac = if max_scroll > 0 { self.todo_scroll as f32 / max_scroll as f32 } else { 0.0 };
+                let thumb_y = list_y + (list_h - thumb_h) * frac.clamp(0.0, 1.0);
+                renderer.fill_rect(DrawRect::new(track_x + 2.0 * scale, thumb_y, 4.0 * scale, thumb_h), theme.accent.with_alpha(0.7));
+            }
+            let hint = "Space/Enter toggle · Up/Down select · PgUp/PgDn scroll · Esc";
             renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 20.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
         }
 

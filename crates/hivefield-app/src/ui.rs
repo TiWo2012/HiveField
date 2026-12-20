@@ -498,6 +498,60 @@ pub fn palette_scroll(selected: usize, count: usize, visible: usize, current_scr
     scroll
 }
 
+/// Clamp a top-based list scroll offset to the valid range for `count` rows
+/// with `visible` rows on screen.
+pub fn clamp_list_scroll(scroll: usize, count: usize, visible: usize) -> usize {
+    scroll.min(count.saturating_sub(visible.max(1)))
+}
+
+/// Scroll a top-based list by `delta` rows (negative scrolls towards the top),
+/// clamped to its valid range.
+pub fn scroll_list(scroll: usize, delta: isize, count: usize, visible: usize) -> usize {
+    let max = count.saturating_sub(visible.max(1)) as isize;
+    (scroll.min(max as usize) as isize).saturating_add(delta).clamp(0, max) as usize
+}
+
+/// Map a pointer y on a top-based list's scrollbar track to a first-visible-row
+/// offset. Mirrors the thumb geometry used when drawing the todo.txt panel:
+/// thumb height scales with visible/count with a 20 px minimum, and the
+/// pointer targets the thumb centre.
+pub fn list_scroll_at(y: f32, top: f32, height: f32, visible: usize, count: usize) -> usize {
+    if visible == 0 || count <= visible || height <= 0.0 {
+        return 0;
+    }
+    let max = count - visible;
+    let thumb_h = (height * visible as f32 / count as f32).max(20.0).min(height);
+    let travel = (height - thumb_h).max(0.0);
+    let frac = if travel > 0.0 { ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0) } else { 0.0 };
+    ((max as f32) * frac).round().clamp(0.0, max as f32) as usize
+}
+
+/// Geometry of the scrollable task list inside the todo.txt overlay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TodoListLayout {
+    pub panel: Box2,
+    pub list_y: f32,
+    pub list_h: f32,
+    pub row_h: f32,
+    pub visible: usize,
+}
+
+/// Size and list metrics for the todo.txt panel at the current window scale.
+pub fn todo_list_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> TodoListLayout {
+    let panel = git_panel_box(window_w, window_h, scale, extra_bottom);
+    let row_h = 24.0 * scale;
+    let list_y = panel.y + 44.0 * scale;
+    let list_h = (panel.h - 56.0 * scale).max(0.0);
+    let visible = if row_h > 0.0 { ((list_h / row_h).floor() as usize).max(1) } else { 1 };
+    TodoListLayout { panel, list_y, list_h, row_h, visible }
+}
+
+/// Whether `(x, y)` is on the todo.txt list's scrollbar track.
+pub fn todo_scrollbar_contains(lay: TodoListLayout, x: f32, y: f32, scale: f32) -> bool {
+    let track_w = 8.0 * scale;
+    x >= lay.panel.x + lay.panel.w - track_w && y >= lay.list_y && y <= lay.list_y + lay.list_h && lay.list_h > 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,6 +657,45 @@ mod tests {
         assert_eq!(palette_scroll(10, 20, 10, 0), 1);
         assert_eq!(palette_scroll(1, 20, 10, 5), 1);
         assert_eq!(palette_scroll(19, 20, 10, 0), 10);
+    }
+
+    #[test]
+    fn list_scroll_clamps_and_wheel_tracks_map_to_rows() {
+        assert_eq!(clamp_list_scroll(0, 5, 10), 0);
+        assert_eq!(clamp_list_scroll(9, 20, 10), 9);
+        assert_eq!(clamp_list_scroll(99, 20, 10), 10);
+        assert_eq!(clamp_list_scroll(99, 0, 10), 0);
+        assert_eq!(scroll_list(0, -3, 20, 10), 0);
+        assert_eq!(scroll_list(0, 3, 20, 10), 3);
+        assert_eq!(scroll_list(5, -2, 20, 10), 3);
+        assert_eq!(scroll_list(9, 5, 20, 10), 10);
+        assert_eq!(scroll_list(0, 3, 5, 10), 0);
+        // Top of the track maps to the first row, bottom to the last window.
+        assert_eq!(list_scroll_at(0.0, 0.0, 100.0, 10, 20), 0);
+        assert_eq!(list_scroll_at(100.0, 0.0, 100.0, 10, 20), 10);
+        // Track shorter than the minimum thumb stays at the top.
+        assert_eq!(list_scroll_at(10.0, 0.0, 15.0, 5, 10), 0);
+        // Non-overflowing or degenerate lists never scroll.
+        assert_eq!(list_scroll_at(50.0, 0.0, 100.0, 10, 10), 0);
+        assert_eq!(list_scroll_at(50.0, 0.0, 0.0, 10, 20), 0);
+        assert_eq!(list_scroll_at(50.0, 0.0, 100.0, 0, 20), 0);
+    }
+
+    #[test]
+    fn todo_list_layout_reserves_header_hint_and_scrollbar() {
+        let lay = todo_list_layout(1000.0, 700.0, 1.0, 0.0);
+        assert_eq!(lay.row_h, 24.0);
+        assert_eq!(lay.list_y, lay.panel.y + 44.0);
+        assert_eq!(lay.list_h, lay.panel.h - 56.0);
+        assert_eq!(lay.visible, (lay.list_h / lay.row_h).floor() as usize);
+        assert!(todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 4.0, lay.list_y + 4.0, 1.0));
+        assert!(!todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 40.0, lay.list_y + 4.0, 1.0));
+        assert!(!todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 4.0, lay.list_y - 2.0, 1.0));
+        // Scale applies to the row height and geometry.
+        let scaled = todo_list_layout(1000.0, 700.0, 2.0, 0.0);
+        assert_eq!(scaled.row_h, 48.0);
+        assert_eq!(scaled.list_y, scaled.panel.y + 88.0);
+        assert_eq!(scaled.visible, (scaled.list_h / scaled.row_h).floor() as usize);
     }
 
     #[test]

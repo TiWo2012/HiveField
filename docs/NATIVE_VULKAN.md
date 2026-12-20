@@ -236,7 +236,7 @@ Test coverage today (≈220 tests):
 | Open Directory picker (Ctrl+Shift+O, palette "Open directory…"): modal folder browser with editable path field (`~` and relative paths accepted, Ctrl+U clears), Up/Down/PageUp/PageDown selection, Enter opens the highlighted folder or typed path, click support; switching projects saves the old workspace, closes its panes, and restores/starts the chosen directory's workspace | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME text and paste go to every live pane; status-bar indicator | works |
 | Mouse drag auto-scroll: dragging a selection above/below a pane scrolls one line per tick and extends the selection | works |
-| Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select | works |
+| Todo.txt panel (Ctrl+Shift+U): lists `todo.txt` from the pane's directory, Space/Enter or click toggles completion (writes `x YYYY-MM-DD` / restores the creation date), Up/Down select, wheel/PgUp/PgDn/Home/End and the scrollbar scroll long lists | works |
 | Settings overlay font-family picker: ‹ › cycles "System monospace" and every detected monospace family; persisted | works |
 | Settings overlay extras: font ligatures toggle (renderer ligature shaping), desktop-notifications toggle (writes `native-notifications.json`), default-agent picker (cycles Shell and every agent for new tabs/fresh workspaces, persisted as `default_agent`); palette "Set ntfy topic…" edits the ntfy topic inline | works |
 | Background opacity (0.4–1.0, persisted): scales terminal background alpha on the window clear (opaque black by default; `--transparent` for compositor alpha) | works |
