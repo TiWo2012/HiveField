@@ -127,9 +127,10 @@ pub fn load_notifications(config_dir: &Path) -> NotificationConfig {
 
 /// Pure decision: should a transition from `prev` to `next` notify the user?
 ///
-/// Only transitions where a pane finishes a working burst (to `Waiting`,
-/// `Idle`, or `Exited`) or a waiting agent exits are worth interrupting for,
-/// and only when the pane is not the active focused pane.
+/// Only transitions where a pane needs user input (`Waiting`), exits, or a
+/// waiting agent exits are worth interrupting for, and only when the pane is
+/// not the active focused pane. Output merely settling to `Idle` is not
+/// notified (it is too noisy during normal work).
 pub fn should_notify(prev: AgentState, next: AgentState, pane_is_active_and_focused: bool) -> bool {
     if pane_is_active_and_focused || prev == next {
         return false;
@@ -137,7 +138,6 @@ pub fn should_notify(prev: AgentState, next: AgentState, pane_is_active_and_focu
     matches!(
         (prev, next),
         (AgentState::Working, AgentState::Waiting)
-            | (AgentState::Working, AgentState::Idle)
             | (AgentState::Working, AgentState::Exited)
             | (AgentState::Waiting, AgentState::Exited)
     )
@@ -256,21 +256,22 @@ mod tests {
     #[test]
     fn should_notify_only_for_background_finish_transitions() {
         use AgentState::*;
-        // Background pane: working -> waiting / idle / exited notify.
+        // Background pane: working -> waiting / exited and waiting -> exited notify.
         assert!(should_notify(Working, Waiting, false));
-        assert!(should_notify(Working, Idle, false));
         assert!(should_notify(Working, Exited, false));
         assert!(should_notify(Waiting, Exited, false));
+        // Output settling to idle is not a notification.
+        assert!(!should_notify(Working, Idle, false));
+        assert!(!should_notify(Starting, Idle, false));
+        assert!(!should_notify(Idle, Waiting, false));
         // Active focused pane is never interrupted.
         assert!(!should_notify(Working, Waiting, true));
         assert!(!should_notify(Working, Idle, true));
         assert!(!should_notify(Working, Exited, true));
         // Other transitions are not notifications.
         assert!(!should_notify(Starting, Working, false));
-        assert!(!should_notify(Starting, Idle, false));
         assert!(!should_notify(Waiting, Working, false));
         assert!(!should_notify(Working, Working, false));
-        assert!(!should_notify(Idle, Waiting, false));
         assert!(!should_notify(Idle, Exited, false));
         assert!(!should_notify(Exited, Exited, false));
     }
