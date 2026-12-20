@@ -172,6 +172,12 @@ pub struct Renderer<R: Rhi> {
     /// (`->`, `=>`, `!=`, ...) can be substituted by ligature-capable fonts.
     /// Off by default so per-cell rendering stays byte-for-byte unchanged.
     ligatures: bool,
+    /// Bumped whenever the atlas is replaced. A frame records the generation
+    /// before drawing; if it changes mid-frame, quads queued before the reset
+    /// hold UVs into the old atlas and the frame must not be presented.
+    atlas_generation: u64,
+    frame_atlas_generation: u64,
+    redraw_requested: bool,
 }
 
 /// Cached quads for one terminal pane. Unchanged panes (same terminal
@@ -313,6 +319,9 @@ impl<R: Rhi> Renderer<R> {
             metrics_cache: None,
             image_textures: HashMap::new(),
             ligatures: false,
+            atlas_generation: 0,
+            frame_atlas_generation: 0,
+            redraw_requested: false,
         })
     }
 
@@ -342,6 +351,13 @@ impl<R: Rhi> Renderer<R> {
         self.instances.len()
     }
 
+    /// True when the last rendered frame was discarded because the glyph atlas
+    /// overflowed while it was being built; the caller should schedule an
+    /// immediate redraw so the rebuilt frame is shown instead of a stale one.
+    pub fn take_redraw_requested(&mut self) -> bool {
+        std::mem::take(&mut self.redraw_requested)
+    }
+
     /// Monospace families available for the terminal font picker.
     pub fn monospace_families(&self) -> Vec<String> {
         self.fonts.monospace_families()
@@ -367,6 +383,8 @@ impl<R: Rhi> Renderer<R> {
     pub fn begin(&mut self, width: u32, height: u32) {
         self.frame_size = (width.max(1), height.max(1));
         self.instances.clear();
+        self.frame_atlas_generation = self.atlas_generation;
+        self.redraw_requested = false;
     }
 
     fn push_quad(&mut self, rect: Rect, uv: [f32; 4], color: Rgba, mode: f32) {
@@ -955,6 +973,14 @@ impl<R: Rhi> Renderer<R> {
     /// to `surface`, and present it. Returns `false` when the surface skipped
     /// the frame (minimised / out of date).
     pub fn render(&mut self, surface: SurfaceId, clear: ClearValue) -> GfxResult<bool> {
+        // The atlas was replaced while this frame was being built, so quads
+        // queued before the reset point still reference UVs in the discarded
+        // atlas. Dropping the frame keeps the previous complete frame on
+        // screen; the next redraw rebuilds every glyph against the new atlas.
+        if self.atlas_generation != self.frame_atlas_generation {
+            self.redraw_requested = true;
+            return Ok(false);
+        }
         self.flush_atlas()?;
         self.ensure_instance_capacity()?;
         if !self.instances.is_empty() {
@@ -991,3 +1017,36 @@ impl<R: Rhi> Renderer<R> {
 
 #[allow(dead_code)]
 fn _unused(_: FilterMode, _: Scissor) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hivefield_gfx::SurfaceTarget;
+    use hivefield_gfx::mock::MockBackend;
+
+    #[test]
+    fn frame_is_dropped_and_redrawn_when_atlas_resets_mid_frame() {
+        let mut r = Renderer::new(MockBackend::new()).unwrap();
+        assert!(r.atlas_is_initialised());
+        let surface = r
+            .rhi_mut()
+            .create_surface(SurfaceTarget::Offscreen { width: 64, height: 64 })
+            .unwrap();
+        let clear = ClearValue { color: [0.0, 0.0, 0.0, 1.0] };
+
+        r.begin(64, 64);
+        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
+        // Simulate an atlas overflow part-way through building the frame.
+        r.reset_atlas();
+        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
+        assert!(!r.render(surface, clear).unwrap(), "stale frame must not be presented");
+        assert!(r.take_redraw_requested());
+        assert!(!r.take_redraw_requested());
+
+        // The next frame builds entirely against the new atlas and presents.
+        r.begin(64, 64);
+        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
+        assert!(r.render(surface, clear).unwrap());
+        assert!(!r.take_redraw_requested());
+    }
+}

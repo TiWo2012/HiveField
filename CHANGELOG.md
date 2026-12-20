@@ -23,6 +23,11 @@ is part of the release tag rather than the app version.
 
 ### Fixed
 
+- Rendering no longer goes mostly blank (with only newly drawn glyphs
+  visible) until the next redraw when the glyph atlas fills up mid-frame.
+  Shaped ligature runs now share atlas bitmaps by glyph image and the run
+  cache is bounded, and a frame whose atlas was reset while being built is
+  dropped and redrawn immediately instead of presenting stale glyph UVs.
 - Intermittent lag when a terminal streams output: PTY reads now coalesce in
   a per-pane buffer that hands the UI at most one wake-up per rendered frame,
   with backpressure when the reader gets ahead (instead of queueing one event

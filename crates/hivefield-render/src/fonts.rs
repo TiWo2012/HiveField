@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight};
+use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight};
 use hivefield_gfx::{AddressMode, FilterMode, TextureDesc, TextureFormat};
 
 use crate::atlas::Atlas;
@@ -150,11 +150,39 @@ struct CachedMetrics {
     ascent: f32,
 }
 
+/// One rasterised bitmap packed into the atlas, shared by every shaped run
+/// that uses the same glyph image (via cosmic-text's cache key).
+#[derive(Clone, Copy)]
+struct AtlasGlyph {
+    uv: [f32; 4],
+}
+
+struct PendingGlyph {
+    ox: i32,
+    oy: i32,
+    w: u32,
+    h: u32,
+    color: bool,
+    pixels: Option<Vec<u8>>,
+    cache_key: CacheKey,
+    cluster_start: usize,
+    cluster_end: usize,
+}
+
+/// Upper bound on distinct multi-character shaped runs kept in memory. Single
+/// character glyphs live in their own bounded cache; run entries are cleared
+/// wholesale when this fills so dynamic terminal text cannot grow forever.
+const MAX_RUN_CACHE: usize = 2048;
+
 pub struct Fonts {
     font_system: FontSystem,
     swash: SwashCache,
     glyphs: FastMap<GlyphKey, Rc<GlyphEntry>>,
     single: FastMap<SingleGlyphKey, Rc<GlyphEntry>>,
+    /// Atlas regions keyed by the underlying glyph image, so the same glyph
+    /// shape is only rasterised once even when it appears in many ligature
+    /// runs / clusters with different surrounding text.
+    atlas_glyphs: FastMap<CacheKey, AtlasGlyph>,
     metrics: FastMap<MetricsKey, CachedMetrics>,
     families: [Option<String>; 2],
 }
@@ -172,6 +200,7 @@ impl Fonts {
             swash: SwashCache::new(),
             glyphs: FastMap::default(),
             single: FastMap::default(),
+            atlas_glyphs: FastMap::default(),
             metrics: FastMap::default(),
             families: [None, None],
         }
@@ -195,6 +224,7 @@ impl Fonts {
     pub fn clear_cache(&mut self) {
         self.glyphs.clear();
         self.single.clear();
+        self.atlas_glyphs.clear();
         self.metrics.clear();
     }
 
@@ -254,7 +284,9 @@ impl Fonts {
             let key = GlyphKey { role, text: text.into(), px10, weight, italic };
             let entry = self.rasterize(atlas, &key, px, atlas_full);
             let rc = Rc::new(entry);
-            self.single.insert(single_key, rc.clone());
+            if !*atlas_full {
+                self.single.insert(single_key, rc.clone());
+            }
             return rc;
         }
         let key = GlyphKey { role, text: text.into(), px10, weight, italic };
@@ -263,7 +295,12 @@ impl Fonts {
         }
         let entry = self.rasterize(atlas, &key, px, atlas_full);
         let rc = Rc::new(entry);
-        self.glyphs.insert(key, rc.clone());
+        if !*atlas_full {
+            if self.glyphs.len() >= MAX_RUN_CACHE {
+                self.glyphs.clear();
+            }
+            self.glyphs.insert(key, rc.clone());
+        }
         rc
     }
 
@@ -283,7 +320,7 @@ impl Fonts {
         let baseline = run.line_y;
         // Collect physical glyphs/images first so the font_system borrow ends
         // before touching the atlas.
-        let mut images: Vec<(i32, i32, u32, u32, bool, Vec<u8>, usize, usize)> = Vec::new();
+        let mut images: Vec<PendingGlyph> = Vec::new();
         for glyph in run.glyphs {
             let cluster = (glyph.start, glyph.end);
             let physical = glyph.physical((0.0, 0.0), 1.0);
@@ -296,49 +333,75 @@ impl Fonts {
                 continue;
             }
             let color = matches!(image.content, SwashContent::Color);
-            let pixels: Vec<u8> = match image.content {
-                SwashContent::Mask => {
-                    let mut px = Vec::with_capacity((w * h * 4) as usize);
-                    for &m in &image.data {
-                        px.extend_from_slice(&[m, m, m, 255]);
+            // Only decode/copy the bitmap when this glyph image is not already
+            // in the atlas: shaped runs with different text but the same
+            // underlying glyphs share one atlas region.
+            let pixels = if self.atlas_glyphs.contains_key(&physical.cache_key) {
+                None
+            } else {
+                Some(match image.content {
+                    SwashContent::Mask => {
+                        let mut px = Vec::with_capacity((w * h * 4) as usize);
+                        for &m in &image.data {
+                            px.extend_from_slice(&[m, m, m, 255]);
+                        }
+                        px
                     }
-                    px
-                }
-                SwashContent::Color => image.data.clone(),
-                SwashContent::SubpixelMask => {
-                    let mut px = Vec::with_capacity((w * h * 4) as usize);
-                    for chunk in image.data.chunks_exact(3) {
-                        let m = chunk[0].max(chunk[1]).max(chunk[2]);
-                        px.extend_from_slice(&[m, m, m, 255]);
+                    SwashContent::Color => image.data.clone(),
+                    SwashContent::SubpixelMask => {
+                        let mut px = Vec::with_capacity((w * h * 4) as usize);
+                        for chunk in image.data.chunks_exact(3) {
+                            let m = chunk[0].max(chunk[1]).max(chunk[2]);
+                            px.extend_from_slice(&[m, m, m, 255]);
+                        }
+                        px
                     }
-                    px
-                }
+                })
             };
             let ox = physical.x + image.placement.left;
             // `placement.top` is the distance above the baseline (positive = up).
             let oy = physical.y - image.placement.top;
-            images.push((ox, oy, w, h, color, pixels, cluster.0, cluster.1));
-        }
-        for (ox, oy, w, h, color, pixels, cluster_start, cluster_end) in images {
-            let Some(region) = atlas.alloc(w, h) else {
-                *atlas_full = true;
-                return GlyphEntry { parts: Vec::new(), advance };
-            };
-            atlas.write(region, &pixels);
-            let inv_w = 1.0 / atlas.width as f32;
-            let inv_h = 1.0 / atlas.height as f32;
-            parts.push(GlyphPart {
-                uv: [
-                    region.x as f32 * inv_w,
-                    region.y as f32 * inv_h,
-                    (region.x + region.width) as f32 * inv_w,
-                    (region.y + region.height) as f32 * inv_h,
-                ],
-                offset: [ox as f32, oy as f32],
-                size: [w as f32, h as f32],
+            images.push(PendingGlyph {
+                ox,
+                oy,
+                w,
+                h,
                 color,
-                cluster_start,
-                cluster_end,
+                pixels,
+                cache_key: physical.cache_key,
+                cluster_start: cluster.0,
+                cluster_end: cluster.1,
+            });
+        }
+        for pending in images {
+            let uv = match self.atlas_glyphs.get(&pending.cache_key) {
+                Some(glyph) => glyph.uv,
+                None => {
+                    let Some(pixels) = pending.pixels else { continue };
+                    let Some(region) = atlas.alloc(pending.w, pending.h) else {
+                        *atlas_full = true;
+                        return GlyphEntry { parts: Vec::new(), advance };
+                    };
+                    atlas.write(region, &pixels);
+                    let inv_w = 1.0 / atlas.width as f32;
+                    let inv_h = 1.0 / atlas.height as f32;
+                    let uv = [
+                        region.x as f32 * inv_w,
+                        region.y as f32 * inv_h,
+                        (region.x + region.width) as f32 * inv_w,
+                        (region.y + region.height) as f32 * inv_h,
+                    ];
+                    self.atlas_glyphs.insert(pending.cache_key, AtlasGlyph { uv });
+                    uv
+                }
+            };
+            parts.push(GlyphPart {
+                uv,
+                offset: [pending.ox as f32, pending.oy as f32],
+                size: [pending.w as f32, pending.h as f32],
+                color: pending.color,
+                cluster_start: pending.cluster_start,
+                cluster_end: pending.cluster_end,
             });
         }
         GlyphEntry { parts, advance }
@@ -371,7 +434,9 @@ impl Fonts {
                 // Baseline: bottom of the M bitmap sits on the baseline.
                 let ascent = entry.parts.iter().map(|p| p.offset[1] + p.size[1]).fold(0.0f32, f32::max);
                 let ascent = if ascent > 0.0 { ascent } else { px * 0.8 };
-                self.metrics.insert(key, CachedMetrics { width, ascent });
+                if !full {
+                    self.metrics.insert(key, CachedMetrics { width, ascent });
+                }
                 (width, ascent)
             }
         };
@@ -396,5 +461,48 @@ impl Fonts {
             filter: FilterMode::Nearest,
             address: AddressMode::ClampToEdge,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shaped_runs_share_atlas_bitmaps() {
+        let mut fonts = Fonts::new();
+        let mut atlas = Atlas::new(1024, 1024);
+        let mut full = false;
+        let first = fonts.glyph(&mut atlas, FontRole::Terminal, "ab", 16.0, 400, false, &mut full);
+        assert!(!full);
+        let after_first = fonts.atlas_glyphs.len();
+        assert_eq!(after_first, 2, "two glyph bitmaps for 'a' and 'b'");
+        let second = fonts.glyph(&mut atlas, FontRole::Terminal, "ac", 16.0, 400, false, &mut full);
+        assert!(!full);
+        // 'a' is reused from the atlas; only 'c' adds a new bitmap.
+        assert_eq!(fonts.atlas_glyphs.len(), after_first + 1);
+        assert_eq!(first.parts[0].uv, second.parts[0].uv);
+        // Both shaped runs stay cached.
+        assert_eq!(fonts.glyphs.len(), 2);
+    }
+
+    #[test]
+    fn run_cache_is_bounded_and_keeps_single_glyphs() {
+        let mut fonts = Fonts::new();
+        let mut atlas = Atlas::new(1024, 1024);
+        let mut full = false;
+        let single = fonts.glyph(&mut atlas, FontRole::Terminal, "a", 16.0, 400, false, &mut full);
+        assert!(!full);
+        let entry = Rc::new(GlyphEntry { parts: single.parts.clone(), advance: single.advance });
+        for i in 0..MAX_RUN_CACHE {
+            fonts.glyphs.insert(
+                GlyphKey { role: FontRole::Terminal, text: format!("run{i}").into(), px10: 160, weight: 400, italic: false },
+                entry.clone(),
+            );
+        }
+        fonts.glyph(&mut atlas, FontRole::Terminal, "zz", 16.0, 400, false, &mut full);
+        assert!(!full);
+        assert!(fonts.glyphs.len() <= MAX_RUN_CACHE);
+        assert_eq!(fonts.single.len(), 1, "single-char cache survives run eviction");
     }
 }
