@@ -82,3 +82,4 @@ x 2026-12-20 2026-12-20 add normal scrolling to the todo.txt panel (wheel, PgUp/
 x 2026-12-20 2026-12-20 fix multi-pane streaming lag with 4+ panes (bounded per-frame PTY parsing, allocation-free VT/CSI hot paths, cached awareness scans + pane draw lists, no background-tab redraws)
 x 2026-12-20 2026-12-20 fix pane rendering going mostly blank until refresh when the glyph atlas overflows mid-frame
 x 2026-12-20 2026-12-20 keep native agent worktrees under the configurable worktree base dir (default /tmp) instead of the app config dir
+x 2026-12-20 2026-12-20 add mouse copy in terminals (Shift+drag bypasses mouse reporting; copy on drag, double-click word and triple-click line)

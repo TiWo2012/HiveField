@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use hivefield_gfx::{ClearValue, Rhi, SurfaceId, SurfaceTarget, WindowTarget};
 use hivefield_gfx_vk::{VkBackend, VkOptions};
 use hivefield_render::{CellMetrics, Rect as DrawRect, Renderer, Rgba, TerminalCache, TerminalStyle, TerminalView, Theme};
-use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, Search, Selection, SelectionMode, Term};
+use hivefield_term::{encode_key, encode_mouse, encode_paste, link_at, Key, Mods, MouseButton, MouseEventKind, MouseMode, Search, Selection, SelectionMode, Term};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -3956,6 +3956,14 @@ impl App {
         }
     }
 
+    /// Whether the terminal UI should handle this mouse event itself instead
+    /// of forwarding it to the program running in the pane. Hold Shift to
+    /// bypass mouse reporting (the standard terminal escape hatch) so text
+    /// can still be selected and copied from full-screen TUIs.
+    fn local_mouse(&self, mode: MouseMode) -> bool {
+        mode == MouseMode::None || self.modifiers.shift_key()
+    }
+
     fn on_mouse_input(&mut self, state: ElementState, button: WinitMouseButton, event_loop: &ActiveEventLoop) {
         let (x, y) = self.pointer;
         let Some(mb) = self.mouse_button(button) else { return };
@@ -4303,13 +4311,14 @@ impl App {
                         self.search = None;
                     }
                 }
-                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                if mb == MouseButton::Middle && mouse_mode == hivefield_term::MouseMode::None {
+                let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                let local_mouse = self.local_mouse(mouse_mode);
+                if mb == MouseButton::Middle && local_mouse {
                     self.paste_clipboard();
                     return;
                 }
                 if !left {
-                    if mb == MouseButton::Right && mouse_mode == hivefield_term::MouseMode::None {
+                    if mb == MouseButton::Right && local_mouse {
                         self.open_context_menu(pane, x, y);
                         return;
                     }
@@ -4325,7 +4334,7 @@ impl App {
                 }
                 // Scrollbar drag (strip at the right edge of the pane).
                 let sb = self.panes.get(&pane).map(|p| p.term.scrollback_len()).unwrap_or(0);
-                if sb > 0 && mouse_mode == hivefield_term::MouseMode::None {
+                if sb > 0 && local_mouse {
                     if let Some(rect) = self.pane_rects.get(&pane).copied() {
                         if x >= rect.x + rect.w - 8.0 {
                             let rows = self.panes.get(&pane).map(|p| p.rows).unwrap_or(1);
@@ -4339,7 +4348,7 @@ impl App {
                         }
                     }
                 }
-                if mouse_mode != hivefield_term::MouseMode::None {
+                if !local_mouse {
                     if let Some(hit) = self.cell_at(pane, x, y) {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
                     }
@@ -4401,28 +4410,25 @@ impl App {
                 }
                 if !left {
                     let Some(pane) = self.pane_at(x, y) else { return };
-                    if let Some(hit) = self.cell_at(pane, x, y) {
-                        self.send_mouse(pane, MouseEventKind::Release, mb, hit.col, hit.row);
+                    let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                    if !self.local_mouse(mode) {
+                        if let Some(hit) = self.cell_at(pane, x, y) {
+                            self.send_mouse(pane, MouseEventKind::Release, mb, hit.col, hit.row);
+                        }
                     }
                     return;
                 }
                 if let Some(Drag::Selection(pane)) = self.drag.take() {
-                    let was_dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
+                    let copies = self.panes.get(&pane).and_then(|p| p.selection).map(|sel| !is_single_click(&sel)).unwrap_or(false);
                     if let Some(p) = self.panes.get_mut(&pane) {
                         p.select_dragging = false;
                     }
-                    if was_dragging && self.copy_on_select {
+                    if copies && self.copy_on_select {
                         self.copy_pane_selection(pane);
                     }
-                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if mouse_mode != hivefield_term::MouseMode::None {
-                        if let Some(hit) = self.cell_at(pane, x, y) {
-                            self.send_mouse(pane, MouseEventKind::Release, MouseButton::Left, hit.col, hit.row);
-                        }
-                    }
                 } else if let Some(pane) = self.pane_at(x, y) {
-                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if mouse_mode != hivefield_term::MouseMode::None {
+                    let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                    if !self.local_mouse(mouse_mode) {
                         if let Some(hit) = self.cell_at(pane, x, y) {
                             self.send_mouse(pane, MouseEventKind::Release, MouseButton::Left, hit.col, hit.row);
                         }
@@ -4508,12 +4514,14 @@ impl App {
             }
             None => {
                 // Drag-reporting modes (1002/1003) with the button held.
-                if let Some(pane) = self.pane_at(x, y) {
-                    let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-                    if matches!(mode, hivefield_term::MouseMode::Drag | hivefield_term::MouseMode::Motion) {
-                        if let Some(hit) = self.cell_at(pane, x, y) {
-                            let button = if mode == hivefield_term::MouseMode::Motion { MouseButton::None } else { MouseButton::Left };
-                            self.send_mouse(pane, MouseEventKind::Motion, button, hit.col, hit.row);
+                if !self.modifiers.shift_key() {
+                    if let Some(pane) = self.pane_at(x, y) {
+                        let mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+                        if matches!(mode, MouseMode::Drag | MouseMode::Motion) {
+                            if let Some(hit) = self.cell_at(pane, x, y) {
+                                let button = if mode == MouseMode::Motion { MouseButton::None } else { MouseButton::Left };
+                                self.send_mouse(pane, MouseEventKind::Motion, button, hit.col, hit.row);
+                            }
                         }
                     }
                 }
@@ -4581,8 +4589,8 @@ impl App {
             }
         }
         let Some(pane) = self.pane_at(x, y) else { return };
-        let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(hivefield_term::MouseMode::None);
-        if mouse_mode != hivefield_term::MouseMode::None {
+        let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
+        if !self.local_mouse(mouse_mode) {
             let button = if lines > 0.0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
             let count = lines.abs().ceil().min(10.0) as usize;
             if let Some(hit) = self.cell_at(pane, x, y) {
@@ -6107,6 +6115,13 @@ impl App {
     }
 }
 
+/// A single click creates a Simple selection with anchor == focus; that is
+/// a cursor placement, not something worth copying on release. Dragged
+/// selections and word/line selections (double/triple click) do copy.
+fn is_single_click(sel: &Selection) -> bool {
+    sel.anchor == sel.focus && sel.mode == SelectionMode::Simple
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpecialKey {
     Esc,
@@ -7051,6 +7066,18 @@ mod tests {
         assert_eq!(prompt_target(&dup, 9, false), Some(5));
         assert_eq!(prompt_target(&dup, 6, false), Some(5));
         assert_eq!(prompt_target(&dup, 5, true), Some(9));
+    }
+
+    #[test]
+    fn mouse_multi_click_selections_copy_but_single_click_does_not() {
+        let click = Selection::new(2, 3, SelectionMode::Simple);
+        assert!(is_single_click(&click));
+        let drag = Selection { anchor: (2, 3), focus: (2, 5), mode: SelectionMode::Simple };
+        assert!(!is_single_click(&drag));
+        let word = Selection::word_at(&Term::new(10, 2), 0, 0).unwrap();
+        assert!(!is_single_click(&word));
+        let line = Selection::line_at(1, 0);
+        assert!(!is_single_click(&line));
     }
 
     #[test]

@@ -224,7 +224,7 @@ Test coverage today (≈220 tests):
 | Translucent theme backgrounds (alpha-blended over content below; glyphs/selection stay opaque) | works |
 | Tabs, split panes, draggable dividers, focus, close pane, tab cycling | works |
 | Scrollback (10k lines), wheel scrolling, Ctrl+Shift+Home/End, scrollbar | works |
-| Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste) | works |
+| Selection (simple, double-click word, triple-click line, block), copy/paste (bracketed paste); Shift+drag/Shift+wheel bypasses mouse reporting so text stays selectable in full-screen TUIs; copy-on-select on drag and double/triple click | works |
 | Search bar (regex via Alt+R, case-sensitive via Alt+C, indicator chips), highlights, next/prev, jump to match | works |
 | Command palette (fuzzy substring filter, shortcuts shown) | works |
 | Themes (Hive Dark/Light, Nord, Gruvbox), zoom, help overlay, exited banner + Enter to restart | works |
