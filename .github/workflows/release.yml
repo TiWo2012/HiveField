@@ -95,7 +95,7 @@ jobs:
           cp target/release/hivefield asset/hivefield
           cp "$MK/lib/libMoltenVK.dylib" asset/libMoltenVK.dylib
           cp "$MK/lib/libMoltenVK.dylib" asset/libvulkan.dylib
-          cp "$MK/share/vulkan/icd.d/MoltenVK_icd.json" asset/MoltenVK_icd.json
+          cp "$MK/etc/vulkan/icd.d/MoltenVK_icd.json" asset/MoltenVK_icd.json
           cp assets/icons/hivefield.icns asset/hivefield.icns
           tar -czf "hivefield-macos-arm64.tar.gz" -C asset \
             hivefield libMoltenVK.dylib libvulkan.dylib MoltenVK_icd.json hivefield.icns

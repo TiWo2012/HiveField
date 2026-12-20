@@ -94,7 +94,7 @@ jobs:
         run: cargo build --workspace --release
       - name: Run workspace tests with MoltenVK
         run: |
-          export VK_DRIVER_FILES="$(brew --prefix molten-vk)/share/vulkan/icd.d/MoltenVK_icd.json"
+          export VK_DRIVER_FILES="$(brew --prefix molten-vk)/etc/vulkan/icd.d/MoltenVK_icd.json"
           export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
           cargo test --workspace
 
