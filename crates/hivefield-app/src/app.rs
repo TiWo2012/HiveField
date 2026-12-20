@@ -145,6 +145,7 @@ enum FormAction {
     AddSshEnv,
     GitCommit,
     GitDiscardConfirm,
+    EditWorktreeBase,
 }
 
 struct FormUi {
@@ -297,6 +298,7 @@ pub struct App {
     search: Option<SearchUi>,
     default_agent: Option<String>,
     visible_agents: Option<Vec<String>>,
+    worktree_base_dir: String,
     palette: Option<PaletteUi>,
     dirpicker: Option<DirPickerUi>,
     help_open: bool,
@@ -476,6 +478,7 @@ impl App {
         let cursor_blink = persisted.cursor_blink;
         let default_agent = persisted.default_agent.clone();
         let visible_agents = persisted.visible_agents.clone();
+        let worktree_base_dir = persisted.worktree_base_dir.clone();
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
         let agents = agents::load_agents(config_dir.as_deref());
@@ -502,6 +505,7 @@ impl App {
             search: None,
             default_agent,
             visible_agents,
+            worktree_base_dir,
             palette: None,
             dirpicker: None,
             help_open: false,
@@ -1090,6 +1094,7 @@ impl App {
             ligatures: self.ligatures,
             default_agent: self.default_agent.clone(),
             visible_agents: self.visible_agents.clone(),
+            worktree_base_dir: self.worktree_base_dir.clone(),
         };
         if let Err(e) = config::save_settings(dir, &settings) {
             log::warn!("could not save settings: {e}");
@@ -1789,6 +1794,13 @@ impl App {
                     self.git_query = None;
                 }
             }
+            FormAction::EditWorktreeBase => {
+                let raw = value(0);
+                let base = worktree::resolve_base_dir(&raw);
+                self.worktree_base_dir = base.to_string_lossy().into_owned();
+                self.persist_settings();
+                self.toast = Some((format!("Worktree base dir: {}", self.worktree_base_dir), Instant::now()));
+            }
         }
         self.needs_redraw = true;
     }
@@ -1836,6 +1848,7 @@ impl App {
         let settings = config::load_settings(&dir);
         self.default_agent = settings.default_agent;
         self.visible_agents = settings.visible_agents;
+        self.worktree_base_dir = settings.worktree_base_dir;
         self.agent_scroll = self.agent_scroll.min(self.sidebar_sources().len().saturating_sub(1));
         if self.files_open {
             self.refresh_files();
@@ -2445,7 +2458,8 @@ impl App {
                 Some(format!("{}: no git repository here; started in {}", agent.label, base_cwd.display())),
             );
         };
-        let wt = worktree::worktree_path(self.config_dir.as_deref(), &repo, self.next_pane);
+        let base = worktree::resolve_base_dir(&self.worktree_base_dir);
+        let wt = worktree::worktree_path(&base, &repo, self.next_pane);
         match worktree::create_worktree(&repo, &wt) {
             Ok(()) => {
                 let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
@@ -4099,6 +4113,11 @@ impl App {
                                 self.cycle_default_agent(1);
                                 return;
                             }
+                            if lay.worktree_base.contains(x, y) {
+                                let current = self.worktree_base_dir.clone();
+                                self.open_form("Worktree base dir", vec![("Base dir".to_string(), current)], FormAction::EditWorktreeBase);
+                                return;
+                            }
                             return;
                         }
                         SettingsPage::Agents => {
@@ -5637,6 +5656,13 @@ impl App {
                         500,
                         theme.chrome_fg,
                     );
+                    let worktree_y = lay.worktree_base.y;
+                    let worktree_label = format!("Worktree base dir: {}", self.worktree_base_dir);
+                    let worktree_label = truncate_ui(&mut renderer, &worktree_label, UI_PX * scale, 500, lay.panel.w - 100.0 * scale);
+                    renderer.draw_text(lay.panel.x + 16.0 * scale, worktree_y + 3.0 * scale, &worktree_label, UI_PX * scale, 500, theme.chrome_fg);
+                    let edit_label = "Edit…";
+                    let ew = renderer.text_width(edit_label, 12.0 * scale, 500);
+                    renderer.draw_text(lay.panel.x + lay.panel.w - ew - 16.0 * scale, worktree_y + 4.0 * scale, edit_label, 12.0 * scale, 500, theme.accent);
                     let opacity_y = lay.opacity_minus.y;
                     let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
                     renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
@@ -5654,7 +5680,7 @@ impl App {
                     let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
                     renderer.draw_text(
                         lay.panel.x + 16.0 * scale,
-                        lay.default_agent_prev.y + 34.0 * scale,
+                        lay.worktree_base.y + 34.0 * scale,
                         &hint,
                         11.5 * scale,
                         400,

@@ -21,6 +21,7 @@ pub const DEFAULT_BOLD_WEIGHT: u16 = 700;
 pub const MIN_OPACITY: f32 = 0.4;
 pub const MAX_OPACITY: f32 = 1.0;
 pub const DEFAULT_OPACITY: f32 = 1.0;
+pub const DEFAULT_WORKTREE_BASE_DIR: &str = "/tmp";
 
 /// Clamp the terminal background opacity into its supported range. Non-finite
 /// values fall back to fully opaque.
@@ -71,6 +72,8 @@ pub struct PersistedSettings {
     /// Agent ids offered in the left sidebar; `None` shows every agent.
     /// The configured default agent is always shown even when omitted here.
     pub visible_agents: Option<Vec<String>>,
+    /// Parent directory for auto-created agent worktrees (default `/tmp`).
+    pub worktree_base_dir: String,
 }
 
 impl Default for PersistedSettings {
@@ -88,6 +91,7 @@ impl Default for PersistedSettings {
             ligatures: false,
             default_agent: None,
             visible_agents: None,
+            worktree_base_dir: DEFAULT_WORKTREE_BASE_DIR.to_string(),
         }
     }
 }
@@ -129,6 +133,10 @@ impl PersistedSettings {
             }
             out
         });
+        self.worktree_base_dir = self.worktree_base_dir.trim().to_string();
+        if self.worktree_base_dir.is_empty() {
+            self.worktree_base_dir = DEFAULT_WORKTREE_BASE_DIR.to_string();
+        }
         self
     }
 }
@@ -203,6 +211,7 @@ mod tests {
             ligatures: true,
             default_agent: Some("opencode".into()),
             visible_agents: Some(vec!["opencode".into(), "codex".into()]),
+            worktree_base_dir: "/var/tmp/hivefield".into(),
         };
         save_settings(&dir, &settings).unwrap();
         assert_eq!(load_settings(&dir), settings);
@@ -232,6 +241,7 @@ mod tests {
             ligatures: false,
             default_agent: Some("  ".into()),
             visible_agents: Some(vec![" opencode ".into(), "".into(), "opencode".into(), "codex".into()]),
+            worktree_base_dir: "  ".into(),
         }
         .sanitized();
         assert_eq!(
@@ -291,6 +301,7 @@ mod tests {
         assert_eq!(s.opacity, DEFAULT_OPACITY);
         assert_eq!(s.default_agent, None);
         assert_eq!(s.visible_agents, None);
+        assert_eq!(s.worktree_base_dir, DEFAULT_WORKTREE_BASE_DIR);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

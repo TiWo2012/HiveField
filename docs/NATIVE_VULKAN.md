@@ -109,7 +109,9 @@ corrupt files fall back to these defaults.
 
 Coding agents launched with worktree isolation (every built-in except Editor,
 and custom agents unless `"worktree": false`) get a throwaway detached git
-worktree at `<config dir>/dev.hivefield.terminal/worktrees/<repo>-<pane>`
+worktree under the **Worktree base dir** setting (default `/tmp`, editable via
+Settings → General or `native-settings.json` `worktree_base_dir`) at
+`<base dir>/hivefield-worktrees/<repo>-<pane>`
 (temp dir when no config dir is available), spawned in that directory. Closing
 the pane removes it with `git worktree remove --force`; uncommitted changes in
 the worktree are discarded and that is reported in a toast/log line. Outside a

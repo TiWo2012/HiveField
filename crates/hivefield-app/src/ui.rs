@@ -225,6 +225,7 @@ pub struct SettingsLayout {
     pub desktop_notifications: Box2,
     pub default_agent_prev: Box2,
     pub default_agent_next: Box2,
+    pub worktree_base: Box2,
     pub tab_general: Box2,
     pub tab_agents: Box2,
     pub close: Box2,
@@ -239,9 +240,10 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     // One row each: font size, font family, line height, bold weight,
     // copy-on-select, cursor blink, opacity, ligatures, desktop
-    // notifications and default agent, plus 30px for the hint line.
+    // notifications, default agent and worktree base dir, plus 30px for the
+    // hint line.
     let font_y_off = 60.0 * scale + rows_h + 16.0 * scale;
-    let h = font_y_off + 10.0 * SETTINGS_ROW_STEP * scale + 30.0 * scale;
+    let h = font_y_off + 11.0 * SETTINGS_ROW_STEP * scale + 30.0 * scale;
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let mut theme_rows = Vec::with_capacity(theme_count);
@@ -278,6 +280,8 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let default_agent_y = notify_y + SETTINGS_ROW_STEP * scale;
     let default_agent_prev = Box2::new(minus_x, default_agent_y, btn_w, btn_h);
     let default_agent_next = Box2::new(plus_x, default_agent_y, btn_w, btn_h);
+    let worktree_y = default_agent_y + SETTINGS_ROW_STEP * scale;
+    let worktree_base = Box2::new(x + 16.0 * scale, worktree_y, w - 32.0 * scale, btn_h);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
     let (tab_general, tab_agents) = settings_tab_boxes(panel, scale);
     SettingsLayout {
@@ -299,6 +303,7 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
         desktop_notifications,
         default_agent_prev,
         default_agent_next,
+        worktree_base,
         tab_general,
         tab_agents,
         close,
@@ -781,6 +786,7 @@ mod tests {
         assert!(l.opacity_minus.x < l.opacity_plus.x);
         assert!(l.default_agent_prev.y > l.desktop_notifications.y, "default agent is below desktop notifications");
         assert!(l.default_agent_prev.x < l.default_agent_next.x);
+        assert!(l.worktree_base.y > l.default_agent_prev.y, "worktree base dir is below default agent");
         assert!(l_controls_inside(&l));
         assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w && l.close.y >= l.panel.y);
         // The full 10-theme panel fits inside the default 1100x700 window.
@@ -808,6 +814,7 @@ mod tests {
             && inside(l.opacity_plus)
             && inside(l.default_agent_prev)
             && inside(l.default_agent_next)
+            && inside(l.worktree_base)
     }
 
     #[test]

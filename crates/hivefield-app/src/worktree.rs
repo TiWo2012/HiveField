@@ -2,9 +2,9 @@
 //!
 //! When an agent with `worktree: true` is launched from a pane sitting inside
 //! a git repository, a detached worktree is created at
-//! `<config dir>/worktrees/<repo-name>-<pane-id>` (`<config dir>` is already
-//! `.../dev.hivefield.terminal`; a temp directory is used when no config dir
-//! exists) and the agent is spawned there.
+//! `<base dir>/hivefield-worktrees/<repo-name>-<pane-id>`, where `<base dir>`
+//! comes from the `worktree_base_dir` setting (default `/tmp`), and the agent
+//! is spawned there.
 //!
 //! On pane close the worktree is removed with `git worktree remove --force`.
 //! If the worktree still had uncommitted changes they are discarded; the
@@ -13,10 +13,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::config::DEFAULT_WORKTREE_BASE_DIR;
 use crate::layout::PaneId;
 
-/// Directory name used when no config directory is available.
-const TEMP_WORKTREES_DIR: &str = "hivefield-worktrees";
+/// Subdirectory under the configured base dir that holds our worktrees.
+const WORKTREES_DIR: &str = "hivefield-worktrees";
+/// Legacy subdirectory used by earlier builds under the config dir.
+const LEGACY_WORKTREES_DIR: &str = "worktrees";
 
 /// Safe directory component for a repository path.
 pub fn repo_dir_name(repo: &Path) -> String {
@@ -41,13 +44,29 @@ pub fn repo_dir_name(repo: &Path) -> String {
     }
 }
 
+/// Resolve the configured worktree base directory, expanding `~` and falling
+/// back to `/tmp` when blank.
+pub fn resolve_base_dir(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PathBuf::from(DEFAULT_WORKTREE_BASE_DIR);
+    }
+    if trimmed == "~" {
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(DEFAULT_WORKTREE_BASE_DIR));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 /// Pure path derivation for a pane's worktree.
-pub fn worktree_path(config_dir: Option<&Path>, repo: &Path, pane_id: PaneId) -> PathBuf {
-    let base = match config_dir {
-        Some(dir) => dir.join("worktrees"),
-        None => std::env::temp_dir().join(TEMP_WORKTREES_DIR),
-    };
-    base.join(format!("{}-{}", repo_dir_name(repo), pane_id))
+pub fn worktree_path(base_dir: &Path, repo: &Path, pane_id: PaneId) -> PathBuf {
+    base_dir
+        .join(WORKTREES_DIR)
+        .join(format!("{}-{}", repo_dir_name(repo), pane_id))
 }
 
 /// Create a detached worktree of `repo` at `path` (`git worktree add --detach
@@ -126,7 +145,7 @@ fn resolve_repo(repo: &Path, path: &Path) -> PathBuf {
 fn safe_to_force_delete(path: &Path, repo: &Path) -> bool {
     let Some(parent) = path.parent() else { return false };
     let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if (parent_name != "worktrees" && parent_name != TEMP_WORKTREES_DIR) || path.file_name().is_none() {
+    if (parent_name != WORKTREES_DIR && parent_name != LEGACY_WORKTREES_DIR) || path.file_name().is_none() {
         return false;
     }
     let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
@@ -226,11 +245,11 @@ fn worktree_is_dirty(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Remove the `worktrees` directory (or temp base) when it is empty.
+/// Remove the worktrees directory when it is empty.
 fn cleanup_empty_parent(path: &Path) {
     let Some(parent) = path.parent() else { return };
     let name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if name == "worktrees" || name == TEMP_WORKTREES_DIR {
+    if name == WORKTREES_DIR || name == LEGACY_WORKTREES_DIR {
         let _ = std::fs::remove_dir(parent);
     }
 }
@@ -251,13 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn worktree_path_is_derived_from_config_dir_repo_name_and_pane() {
-        let cfg = Path::new("/home/u/.config/dev.hivefield.terminal");
-        let repo = Path::new("/work/my project/.git");
-        let path = worktree_path(Some(cfg), Path::new("/work/my project"), 7);
-        assert_eq!(path, cfg.join("worktrees").join("my-project-7"));
+    fn worktree_path_is_derived_from_base_dir_repo_name_and_pane() {
+        let base = Path::new("/tmp");
+        let path = worktree_path(base, Path::new("/work/my project"), 7);
+        assert_eq!(path, base.join("hivefield-worktrees").join("my-project-7"));
         // Stable across calls and dependent on pane id.
-        assert_ne!(path, worktree_path(Some(cfg), Path::new("/work/my project"), 8));
+        assert_ne!(path, worktree_path(base, Path::new("/work/my project"), 8));
+    }
+
+    #[test]
+    fn resolve_base_dir_defaults_to_tmp_and_expands_home() {
+        assert_eq!(resolve_base_dir(""), PathBuf::from(DEFAULT_WORKTREE_BASE_DIR));
+        assert_eq!(resolve_base_dir("  "), PathBuf::from(DEFAULT_WORKTREE_BASE_DIR));
+        assert_eq!(resolve_base_dir("/var/tmp"), PathBuf::from("/var/tmp"));
+        assert_eq!(resolve_base_dir("~"), dirs::home_dir().unwrap());
+        assert_eq!(resolve_base_dir("~/wt"), dirs::home_dir().unwrap().join("wt"));
     }
 
     #[test]
@@ -269,9 +296,10 @@ mod tests {
     }
 
     #[test]
-    fn worktree_path_without_config_dir_uses_temp_dir() {
-        let path = worktree_path(None, Path::new("/srv/proj"), 3);
-        assert!(path.starts_with(std::env::temp_dir().join(TEMP_WORKTREES_DIR)));
+    fn worktree_path_with_default_base_dir_lands_in_tmp() {
+        let base = resolve_base_dir("");
+        let path = worktree_path(&base, Path::new("/srv/proj"), 3);
+        assert!(path.starts_with(Path::new(DEFAULT_WORKTREE_BASE_DIR).join(WORKTREES_DIR)));
         assert_eq!(path.file_name().unwrap().to_str().unwrap(), "proj-3");
     }
 
@@ -307,9 +335,8 @@ mod tests {
             return;
         }
 
-        let cfg = root.join("config");
-        std::fs::create_dir_all(&cfg).unwrap();
-        let wt = worktree_path(Some(&cfg), &repo, 42);
+        let base = root.join("base");
+        let wt = worktree_path(&base, &repo, 42);
         create_worktree(&repo, &wt).expect("worktree created");
         assert!(wt.is_dir());
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
@@ -321,14 +348,14 @@ mod tests {
         let dirty = remove_worktree(&repo, &wt).expect("worktree removed");
         assert!(dirty, "uncommitted changes should be reported as discarded");
         assert!(!wt.exists());
-        assert!(!cfg.join("worktrees").exists(), "empty worktrees parent pruned");
+        assert!(!base.join(WORKTREES_DIR).exists(), "empty worktrees parent pruned");
         // Git's worktree list no longer mentions it.
         let list = Command::new("git").arg("-C").arg(&repo).args(["worktree", "list", "--porcelain"]).output().unwrap();
         let list = String::from_utf8_lossy(&list.stdout);
         assert!(!list.contains(&wt.to_string_lossy().to_string()));
 
         // Clean worktree removal reports false.
-        let wt2 = worktree_path(Some(&cfg), &repo, 43);
+        let wt2 = worktree_path(&base, &repo, 43);
         create_worktree(&repo, &wt2).expect("second worktree created");
         let dirty2 = remove_worktree(&repo, &wt2).expect("second worktree removed");
         assert!(!dirty2);
@@ -340,7 +367,7 @@ mod tests {
     #[test]
     fn create_worktree_fails_cleanly_outside_a_repo() {
         let root = temp_dir("norepo");
-        let wt = worktree_path(Some(&root.join("cfg")), &root, 1);
+        let wt = worktree_path(&root.join("base"), &root, 1);
         let err = create_worktree(&root, &wt).unwrap_err();
         assert!(!err.is_empty());
         assert!(!wt.exists());
@@ -385,12 +412,12 @@ mod tests {
             let _ = std::fs::remove_dir_all(&root);
             return;
         }
-        let cfg = root.join("config");
-        let parent = worktree_path(Some(&cfg), &repo, 100);
+        let base = root.join("base");
+        let parent = worktree_path(&base, &repo, 100);
         create_worktree(&repo, &parent).expect("parent worktree created");
         // A worktree created from inside another worktree has that worktree as
         // its nominal repo. Deleting the parent first must not strand the child.
-        let child = worktree_path(Some(&cfg), &parent, 101);
+        let child = worktree_path(&base, &parent, 101);
         create_worktree(&parent, &child).expect("child worktree created");
         std::fs::remove_dir_all(&parent).unwrap();
 
