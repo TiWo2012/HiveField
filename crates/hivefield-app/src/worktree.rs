@@ -1,10 +1,10 @@
 //! Throwaway git worktrees for isolated coding-agent sessions.
 //!
 //! When an agent with `worktree: true` is launched from a pane sitting inside
-//! a git repository, a detached worktree is created at
-//! `<base dir>/hivefield-worktrees/<repo-name>-<pane-id>`, where `<base dir>`
-//! comes from the `worktree_base_dir` setting (default `/tmp`), and the agent
-//! is spawned there.
+//! a git repository, a detached worktree is created directly under the base
+//! dir (default `/tmp`) named `<repo-name>-<HHMM>-<DD>-<adjective>-<animal>`,
+//! and the agent is spawned there. Existing paths are never reused or
+//! overwritten; a fresh adjective/animal pair is picked until the path is free.
 //!
 //! On pane close the worktree is removed with `git worktree remove --force`.
 //! If the worktree still had uncommitted changes they are discarded; the
@@ -12,14 +12,49 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::DEFAULT_WORKTREE_BASE_DIR;
-use crate::layout::PaneId;
 
-/// Subdirectory under the configured base dir that holds our worktrees.
-const WORKTREES_DIR: &str = "hivefield-worktrees";
-/// Legacy subdirectory used by earlier builds under the config dir.
-const LEGACY_WORKTREES_DIR: &str = "worktrees";
+/// Legacy subdirectories used by earlier builds.
+const LEGACY_DIRS: [&str; 2] = ["hivefield-worktrees", "worktrees"];
+
+const ADJECTIVES: [&str; 32] = [
+    "amber", "brave", "calm", "clever", "crisp", "eager", "fancy", "gentle",
+    "glad", "golden", "happy", "humble", "jolly", "keen", "lively", "lucky",
+    "mellow", "merry", "misty", "nimble", "noble", "plucky", "proud", "quick",
+    "quiet", "rapid", "shiny", "silent", "smooth", "sunny", "swift", "witty",
+];
+const ANIMALS: [&str; 32] = [
+    "badger", "beaver", "crane", "deer", "dingo", "dolphin", "eagle", "falcon",
+    "ferret", "fox", "gecko", "heron", "ibex", "koala", "lemur", "lynx",
+    "marten", "moose", "otter", "owl", "panda", "puffin", "quail", "rabbit",
+    "raven", "seal", "shark", "sloth", "sparrow", "tiger", "walrus", "wombat",
+];
+
+/// Sanitized directory name for a repository path, shared by worktree names
+/// and collision checks.
+fn is_managed_name(name: &str) -> bool {
+    // `<repo>-<HHMM>-<DD>-<adjective>-<animal>` where repo itself may contain
+    // hyphens, so match from the right.
+    let mut parts: Vec<&str> = name.rsplitn(5, '-').collect();
+    if parts.len() != 5 {
+        return false;
+    }
+    let animal = parts.remove(0);
+    let adjective = parts.remove(0);
+    let day = parts.remove(0);
+    let hm = parts.remove(0);
+    let repo = parts.remove(0);
+    !repo.is_empty()
+        && hm.len() == 4
+        && hm.bytes().all(|b| b.is_ascii_digit())
+        && day.len() == 2
+        && day.bytes().all(|b| b.is_ascii_digit())
+        && ANIMALS.contains(&animal)
+        && ADJECTIVES.contains(&adjective)
+}
 
 /// Safe directory component for a repository path.
 pub fn repo_dir_name(repo: &Path) -> String {
@@ -62,18 +97,56 @@ pub fn resolve_base_dir(raw: &str) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-/// Pure path derivation for a pane's worktree.
-pub fn worktree_path(base_dir: &Path, repo: &Path, pane_id: PaneId) -> PathBuf {
-    base_dir
-        .join(WORKTREES_DIR)
-        .join(format!("{}-{}", repo_dir_name(repo), pane_id))
+static NAME_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Current local time as `HHMM-DD`, falling back to UTC if `date` is missing.
+pub fn now_timestamp() -> String {
+    if let Ok(output) = Command::new("date").arg("+%H%M-%d").stdin(Stdio::null()).output() {
+        if output.status.success() {
+            let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if s.len() == 7 && s.as_bytes()[4] == b'-' && s.bytes().filter(|b| *b != b'-').all(|b| b.is_ascii_digit()) {
+                return s;
+            }
+        }
+    }
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (hh, mm) = (rem / 3600, (rem % 3600) / 60);
+    // Civil-ish day-of-month approximation for the fallback only.
+    let day = (days % 31) + 1;
+    format!("{hh:02}{mm:02}-{day:02}")
+}
+
+/// Pure candidate path for a worktree, given timestamp and adjective/animal.
+pub fn worktree_path(base_dir: &Path, repo: &Path, timestamp: &str, adjective: &str, animal: &str) -> PathBuf {
+    base_dir.join(format!("{}-{timestamp}-{adjective}-{animal}", repo_dir_name(repo)))
+}
+
+/// Pick a fresh worktree path under `base_dir`, checking the filesystem and
+/// re-rolling the adjective/animal pair until no existing path is reused.
+pub fn allocate_worktree_path(base_dir: &Path, repo: &Path, timestamp: &str) -> PathBuf {
+    loop {
+        let mut seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        seed ^= (std::process::id() as u64).rotate_left(17)
+            ^ NAME_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let adjective = ADJECTIVES[(seed as usize) % ADJECTIVES.len()];
+        let animal = ANIMALS[((seed >> 32) as usize) % ANIMALS.len()];
+        let path = worktree_path(base_dir, repo, timestamp, adjective, animal);
+        if !path.exists() {
+            return path;
+        }
+    }
 }
 
 /// Create a detached worktree of `repo` at `path` (`git worktree add --detach
-/// <path> HEAD`). Cleans up a stale directory at `path` first.
+/// <path> HEAD`). Refuses to overwrite an existing path.
 pub fn create_worktree(repo: &Path, path: &Path) -> Result<(), String> {
     if path.exists() {
-        remove_worktree(repo, path).map_err(|e| format!("could not clear {}: {e}", path.display()))?;
+        return Err(format!("worktree path already exists: {}", path.display()));
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
@@ -144,8 +217,10 @@ fn resolve_repo(repo: &Path, path: &Path) -> PathBuf {
 /// the process's current directory.
 fn safe_to_force_delete(path: &Path, repo: &Path) -> bool {
     let Some(parent) = path.parent() else { return false };
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false };
     let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if (parent_name != WORKTREES_DIR && parent_name != LEGACY_WORKTREES_DIR) || path.file_name().is_none() {
+    let legacy = LEGACY_DIRS.contains(&parent_name);
+    if !legacy && !is_managed_name(name) {
         return false;
     }
     let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
@@ -154,6 +229,10 @@ fn safe_to_force_delete(path: &Path, repo: &Path) -> bool {
     }
     // A `.git` directory means this is a main repository, not a linked worktree.
     if path.join(".git").is_dir() {
+        return false;
+    }
+    // Only a linked worktree may live directly in `/tmp` (or another base).
+    if !legacy && !path.join(".git").is_file() {
         return false;
     }
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -245,11 +324,11 @@ fn worktree_is_dirty(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Remove the worktrees directory when it is empty.
+/// Remove a legacy worktrees directory when it is empty.
 fn cleanup_empty_parent(path: &Path) {
     let Some(parent) = path.parent() else { return };
     let name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if name == WORKTREES_DIR || name == LEGACY_WORKTREES_DIR {
+    if LEGACY_DIRS.contains(&name) {
         let _ = std::fs::remove_dir(parent);
     }
 }
@@ -270,12 +349,13 @@ mod tests {
     }
 
     #[test]
-    fn worktree_path_is_derived_from_base_dir_repo_name_and_pane() {
-        let base = Path::new("/tmp");
-        let path = worktree_path(base, Path::new("/work/my project"), 7);
-        assert_eq!(path, base.join("hivefield-worktrees").join("my-project-7"));
-        // Stable across calls and dependent on pane id.
-        assert_ne!(path, worktree_path(base, Path::new("/work/my project"), 8));
+    fn worktree_path_is_repo_timestamp_adjective_animal_under_base() {
+        let path = worktree_path(Path::new("/tmp"), Path::new("/work/my project"), "1430-20", "brave", "otter");
+        assert_eq!(path, Path::new("/tmp").join("my-project-1430-20-brave-otter"));
+        assert!(is_managed_name("my-project-1430-20-brave-otter"));
+        assert!(!is_managed_name("my-project"));
+        assert!(!is_managed_name("notes-1234-56-notadj-otter"));
+        assert!(!is_managed_name("repo-1430-20-brave-notanimal"));
     }
 
     #[test]
@@ -296,11 +376,29 @@ mod tests {
     }
 
     #[test]
-    fn worktree_path_with_default_base_dir_lands_in_tmp() {
-        let base = resolve_base_dir("");
-        let path = worktree_path(&base, Path::new("/srv/proj"), 3);
-        assert!(path.starts_with(Path::new(DEFAULT_WORKTREE_BASE_DIR).join(WORKTREES_DIR)));
-        assert_eq!(path.file_name().unwrap().to_str().unwrap(), "proj-3");
+    fn allocate_worktree_path_skips_existing_paths() {
+        let root = temp_dir("alloc");
+        let repo = Path::new("/srv/proj");
+        let ts = "1430-20";
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..64 {
+            let p = allocate_worktree_path(&root, repo, ts);
+            let name = p.file_name().unwrap().to_str().unwrap().to_string();
+            assert!(name.starts_with("proj-1430-20-"));
+            assert!(is_managed_name(&name), "{name}");
+            assert!(!p.exists());
+            assert!(seen.insert(p.clone()), "allocated a duplicate path");
+            std::fs::create_dir(&p).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn now_timestamp_has_hhmm_dd_shape() {
+        let ts = now_timestamp();
+        assert_eq!(ts.len(), 7, "{ts}");
+        assert_eq!(ts.as_bytes()[4], b'-');
+        assert!(ts.bytes().filter(|b| *b != b'-').all(|b| b.is_ascii_digit()));
     }
 
     #[test]
@@ -336,10 +434,13 @@ mod tests {
         }
 
         let base = root.join("base");
-        let wt = worktree_path(&base, &repo, 42);
+        std::fs::create_dir_all(&base).unwrap();
+        let wt = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &wt).expect("worktree created");
         assert!(wt.is_dir());
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
+        // Existing paths are never overwritten.
+        assert!(create_worktree(&repo, &wt).unwrap_err().contains("already exists"));
         // The worktree shares history but is detached and isolated from the repo.
         std::fs::write(wt.join("agent.txt"), "changes\n").unwrap();
         assert!(!repo.join("agent.txt").exists());
@@ -348,14 +449,13 @@ mod tests {
         let dirty = remove_worktree(&repo, &wt).expect("worktree removed");
         assert!(dirty, "uncommitted changes should be reported as discarded");
         assert!(!wt.exists());
-        assert!(!base.join(WORKTREES_DIR).exists(), "empty worktrees parent pruned");
         // Git's worktree list no longer mentions it.
         let list = Command::new("git").arg("-C").arg(&repo).args(["worktree", "list", "--porcelain"]).output().unwrap();
         let list = String::from_utf8_lossy(&list.stdout);
         assert!(!list.contains(&wt.to_string_lossy().to_string()));
 
         // Clean worktree removal reports false.
-        let wt2 = worktree_path(&base, &repo, 43);
+        let wt2 = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &wt2).expect("second worktree created");
         let dirty2 = remove_worktree(&repo, &wt2).expect("second worktree removed");
         assert!(!dirty2);
@@ -367,7 +467,7 @@ mod tests {
     #[test]
     fn create_worktree_fails_cleanly_outside_a_repo() {
         let root = temp_dir("norepo");
-        let wt = worktree_path(&root.join("base"), &root, 1);
+        let wt = allocate_worktree_path(&root, &root, "1015-20");
         let err = create_worktree(&root, &wt).unwrap_err();
         assert!(!err.is_empty());
         assert!(!wt.exists());
@@ -413,11 +513,12 @@ mod tests {
             return;
         }
         let base = root.join("base");
-        let parent = worktree_path(&base, &repo, 100);
+        std::fs::create_dir_all(&base).unwrap();
+        let parent = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &parent).expect("parent worktree created");
         // A worktree created from inside another worktree has that worktree as
         // its nominal repo. Deleting the parent first must not strand the child.
-        let child = worktree_path(&base, &parent, 101);
+        let child = allocate_worktree_path(&base, &parent, "1015-20");
         create_worktree(&parent, &child).expect("child worktree created");
         std::fs::remove_dir_all(&parent).unwrap();
 

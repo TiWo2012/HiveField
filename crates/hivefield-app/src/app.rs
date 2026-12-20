@@ -2459,7 +2459,8 @@ impl App {
             );
         };
         let base = worktree::resolve_base_dir(&self.worktree_base_dir);
-        let wt = worktree::worktree_path(&base, &repo, self.next_pane);
+        let timestamp = worktree::now_timestamp();
+        let wt = worktree::allocate_worktree_path(&base, &repo, &timestamp);
         match worktree::create_worktree(&repo, &wt) {
             Ok(()) => {
                 let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
