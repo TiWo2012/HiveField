@@ -30,7 +30,14 @@ fn instance_extension_available(entry: &ash::Entry, name: &CStr) -> bool {
     }
 }
 
+/// Serialises backend creation. MoltenVK's lazy global config and layer
+/// initialisation use non-atomic double-checked locking, so concurrent
+/// `VkBackend::new` calls on macOS (e.g. parallel tests) can observe a
+/// half-initialised layer with no instance extensions enabled.
+static CREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn create_backend(options: &VkOptions, window: Option<WindowTarget>) -> GfxResult<VkBackend> {
+    let _guard = CREATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     unsafe { create_backend_inner(options, window) }
 }
 
