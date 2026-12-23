@@ -263,6 +263,7 @@ enum MenuAction {
     RerunLastCommand,
     SplitRight,
     SplitDown,
+    MaximizePane,
     BalancePanes,
     ClosePane,
 }
@@ -717,7 +718,7 @@ impl App {
             return None;
         }
         let tab = self.tabs.get(self.active_tab)?;
-        let (pane, rect) = tab.layout.rects(area).into_iter().find(|(_, r)| r.contains(x, y))?;
+        let (pane, rect) = tab.visible_rects(area).into_iter().find(|(_, r)| r.contains(x, y))?;
         let (axis, before) = drop_zone(rect, x, y);
         const PLACEHOLDER: PaneId = PaneId::MAX;
         let mut preview = tab.layout.clone();
@@ -773,7 +774,7 @@ impl App {
     fn default_grid(&mut self) -> (usize, usize) {
         let area = self.content_rect();
         if let Some(tab) = self.tabs.get(self.active_tab) {
-            if let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) {
+            if let Some((_, rect)) = tab.visible_rects(area).into_iter().find(|(id, _)| *id == tab.active) {
                 return self.grid_for_rect(rect);
             }
         }
@@ -787,8 +788,7 @@ impl App {
     fn pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
         self.tabs
             .get(self.active_tab)?
-            .layout
-            .rects(self.content_rect())
+            .visible_rects(self.content_rect())
             .into_iter()
             .find(|(_, r)| r.contains(x, y))
             .map(|(id, _)| id)
@@ -964,9 +964,12 @@ impl App {
     }
 
     fn split_active(&mut self, axis: Axis) {
-        let Some(tab) = self.tabs.get(self.active_tab) else { return };
         let area = self.content_rect();
-        let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        // Splitting while zoomed first restores the underlying split tree so
+        // the new pane is sized against the pane's real slot.
+        tab.clear_maximize();
+        let Some((_, rect)) = tab.visible_rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
         // Approximate the new pane's share of the split.
         let ratio = 0.5f32;
         let new_rect = match axis {
@@ -992,8 +995,17 @@ impl App {
         }
     }
 
+    fn toggle_maximize_active(&mut self) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        let pane = tab.active;
+        if tab.toggle_maximize(pane) {
+            self.focus_changed();
+        }
+    }
+
     fn balance_panes(&mut self) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        tab.clear_maximize();
         tab.layout.balance();
         self.focus_changed();
         self.save_workspace();
@@ -1203,7 +1215,12 @@ impl App {
                 continue;
             };
             let active = map.get(&saved_tab.active).copied().unwrap_or_else(|| map.values().next().copied().unwrap_or(0));
-            tabs.push(Tab { layout: live, active, name: saved_tab.name.clone().filter(|n| !n.trim().is_empty()) });
+            tabs.push(Tab {
+                layout: live,
+                active,
+                name: saved_tab.name.clone().filter(|n| !n.trim().is_empty()),
+                maximized: None,
+            });
         }
         if tabs.is_empty() {
             return None;
@@ -1506,9 +1523,13 @@ impl App {
         };
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if tab.layout.contains(pane) {
+                if tab.active != pane {
+                    tab.clear_maximize();
+                }
                 tab.active = pane;
             }
         }
+        let maximized = self.tabs.get(self.active_tab).map(|t| t.is_maximized(pane)).unwrap_or(false);
         let has_block = self.panes.get(&pane).map(|p| blocks::last_block(&p.block_marks, &p.term).is_some()).unwrap_or(false);
         let items = vec![
             MenuItem { action: MenuAction::Copy, label: "Copy", shortcut: "Ctrl+Shift+C", enabled: has_selection },
@@ -1519,6 +1540,12 @@ impl App {
             MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command", shortcut: "", enabled: has_block },
             MenuItem { action: MenuAction::SplitRight, label: "Split right", shortcut: "Ctrl+Shift+D", enabled: true },
             MenuItem { action: MenuAction::SplitDown, label: "Split down", shortcut: "Ctrl+Shift+E", enabled: true },
+            MenuItem {
+                action: MenuAction::MaximizePane,
+                label: if maximized { "Restore pane size" } else { "Maximize pane" },
+                shortcut: "Ctrl+Shift+M",
+                enabled: true,
+            },
             MenuItem { action: MenuAction::BalancePanes, label: "Balance panes", shortcut: "Ctrl+Shift+A", enabled: true },
             MenuItem { action: MenuAction::ClosePane, label: "Close pane", shortcut: "Ctrl+Shift+W", enabled: true },
         ];
@@ -1553,6 +1580,7 @@ impl App {
             MenuAction::RerunLastCommand => self.rerun_last_command(),
             MenuAction::SplitRight => self.split_active(Axis::Horizontal),
             MenuAction::SplitDown => self.split_active(Axis::Vertical),
+            MenuAction::MaximizePane => self.toggle_maximize_active(),
             MenuAction::BalancePanes => self.balance_panes(),
             MenuAction::ClosePane => self.close_active_pane(),
         }
@@ -2154,6 +2182,9 @@ impl App {
             let Some(idx) = ui::list_row_at(lay.sessions.y, lay.sessions.h, y, self.sidebar_scroll, row_h) else { return };
             let Some(row) = rows.get(idx) else { return };
             if let Some(tab) = self.tabs.get_mut(row.tab) {
+                if tab.active != row.pane {
+                    tab.clear_maximize();
+                }
                 tab.active = row.pane;
             }
             self.active_tab = row.tab;
@@ -2197,6 +2228,7 @@ impl App {
                 let mut inserted = false;
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if tab.layout.split_side(target.pane, id, target.axis, target.before) {
+                        tab.clear_maximize();
                         if self.auto_balance_panes {
                             tab.layout.balance();
                         }
@@ -2242,8 +2274,11 @@ impl App {
             Some(tab) => {
                 let active = tab.active;
                 let merged = tab.layout.merge_split(active, moved_tab.layout.clone(), axis, 0.5);
-                if merged && self.auto_balance_panes {
-                    tab.layout.balance();
+                if merged {
+                    tab.clear_maximize();
+                    if self.auto_balance_panes {
+                        tab.layout.balance();
+                    }
                 }
                 merged
             }
@@ -2596,9 +2631,10 @@ impl App {
                 }
             }
             Some(axis) => {
-                let Some(tab) = self.tabs.get(self.active_tab) else { return };
                 let area = self.content_rect();
-                let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
+                let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+                tab.clear_maximize();
+                let Some((_, rect)) = tab.visible_rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
                 let new_rect = match axis {
                     Axis::Horizontal => layout::Rect::new(rect.x + rect.w * 0.5, rect.y, rect.w * 0.5, rect.h),
                     Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
@@ -2654,9 +2690,10 @@ impl App {
                 }
             }
             Some(axis) => {
-                let Some(tab) = self.tabs.get(self.active_tab) else { return };
                 let area = self.content_rect();
-                let Some((_, rect)) = tab.layout.rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
+                let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+                tab.clear_maximize();
+                let Some((_, rect)) = tab.visible_rects(area).into_iter().find(|(id, _)| *id == tab.active) else { return };
                 let new_rect = match axis {
                     Axis::Horizontal => layout::Rect::new(rect.x + rect.w * 0.5, rect.y, rect.w * 0.5, rect.h),
                     Axis::Vertical => layout::Rect::new(rect.x, rect.y + rect.h * 0.5, rect.w, rect.h * 0.5),
@@ -3483,6 +3520,10 @@ impl App {
             Command::SplitDown => {
                 self.help_open = false;
                 self.split_active(Axis::Vertical);
+            }
+            Command::MaximizePane => {
+                self.help_open = false;
+                self.toggle_maximize_active();
             }
             Command::BalancePanes => {
                 self.help_open = false;
@@ -4328,14 +4369,17 @@ impl App {
                 }
                 // Divider drag.
                 if let Some(tab) = self.tabs.get(self.active_tab) {
-                    if let Some((path, _)) = tab.layout.divider_at(self.content_rect(), x, y) {
-                        self.drag = Some(Drag::Divider(path));
-                        return;
+                    if !tab.has_maximized() {
+                        if let Some((path, _)) = tab.layout.divider_at(self.content_rect(), x, y) {
+                            self.drag = Some(Drag::Divider(path));
+                            return;
+                        }
                     }
                 }
                 let Some(pane) = self.pane_at(x, y) else { return };
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     if tab.active != pane {
+                        tab.clear_maximize();
                         tab.active = pane;
                         self.search = None;
                     }
@@ -4677,7 +4721,10 @@ impl App {
         if self.stashed_workspaces.len() < WORKSPACE_SLOTS {
             self.stashed_workspaces.resize_with(WORKSPACE_SLOTS, || None);
         }
-        let tabs = std::mem::take(&mut self.tabs);
+        let mut tabs = std::mem::take(&mut self.tabs);
+        for tab in &mut tabs {
+            tab.clear_maximize();
+        }
         self.stashed_workspaces[self.active_workspace] = Some((tabs, self.active_tab));
         match self.stashed_workspaces[slot].take() {
             Some((tabs, active)) if !tabs.is_empty() => {
@@ -5038,9 +5085,13 @@ impl App {
         let rects: Vec<(PaneId, layout::Rect)> = self
             .tabs
             .get(active_tab)
-            .map(|t| t.layout.rects(content))
+            .map(|t| t.visible_rects(content))
             .unwrap_or_default();
-        let dividers: Vec<(layout::Rect, Axis)> = self.tabs.get(active_tab).map(|t| t.layout.dividers(content)).unwrap_or_default();
+        let dividers: Vec<(layout::Rect, Axis)> = self
+            .tabs
+            .get(active_tab)
+            .map(|t| t.visible_dividers(content))
+            .unwrap_or_default();
         let active_pane = self.tabs.get(active_tab).map(|t| t.active);
         let search_pane = self.search.as_ref().map(|s| s.pane);
 

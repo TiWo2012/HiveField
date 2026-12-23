@@ -132,6 +132,9 @@ impl App {
         match action {
             AppAction::FocusPane(pane) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.layout.contains(pane)) {
+                    if tab.active != pane {
+                        tab.clear_maximize();
+                    }
                     tab.active = pane;
                 }
                 self.focus_changed();
@@ -177,6 +180,9 @@ impl App {
             AppAction::FocusSession { tab, pane } => {
                 if let Some(t) = self.tabs.get_mut(tab) {
                     if t.layout.contains(pane) {
+                        if t.active != pane {
+                            t.clear_maximize();
+                        }
                         self.active_tab = tab;
                         t.active = pane;
                         self.focus_changed();
