@@ -36,6 +36,7 @@ use crate::snippets::{self, Snippet};
 use crate::splash::{self, SplashHit, SplashLayout};
 use crate::tmux;
 use crate::todo;
+use crate::transcript;
 use crate::updater;
 use crate::ui::{self, Box2, TabHit};
 use crate::worktree;
@@ -149,6 +150,7 @@ enum FormAction {
     GitCommit,
     GitDiscardConfirm,
     EditWorktreeBase,
+    SaveTranscript,
 }
 
 struct FormUi {
@@ -260,6 +262,8 @@ enum MenuAction {
     Paste,
     SelectAll,
     ClearScrollback,
+    CopyTranscript,
+    SaveTranscript,
     CopyLastOutput,
     RerunLastCommand,
     SplitRight,
@@ -1518,8 +1522,8 @@ impl App {
     // ---- context menu / settings ----
 
     fn open_context_menu(&mut self, pane: PaneId, x: f32, y: f32) {
-        let (has_selection, has_scrollback) = match self.panes.get(&pane) {
-            Some(p) => (p.selection.is_some(), p.term.scrollback_len() > 0),
+        let (has_selection, has_scrollback, has_transcript) = match self.panes.get(&pane) {
+            Some(p) => (p.selection.is_some(), p.term.scrollback_len() > 0, !p.term.transcript().is_empty()),
             None => return,
         };
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
@@ -1536,6 +1540,8 @@ impl App {
             MenuItem { action: MenuAction::Copy, label: "Copy", shortcut: "Ctrl+Shift+C", enabled: has_selection },
             MenuItem { action: MenuAction::Paste, label: "Paste", shortcut: "Ctrl+Shift+V", enabled: true },
             MenuItem { action: MenuAction::SelectAll, label: "Select all", shortcut: "", enabled: true },
+            MenuItem { action: MenuAction::CopyTranscript, label: "Copy transcript", shortcut: "", enabled: has_transcript },
+            MenuItem { action: MenuAction::SaveTranscript, label: "Save transcript…", shortcut: "", enabled: has_transcript },
             MenuItem { action: MenuAction::ClearScrollback, label: "Clear scrollback", shortcut: "", enabled: has_scrollback },
             MenuItem { action: MenuAction::CopyLastOutput, label: "Copy last command output", shortcut: "", enabled: has_block },
             MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command", shortcut: "", enabled: has_block },
@@ -1577,6 +1583,8 @@ impl App {
                     }
                 }
             }
+            MenuAction::CopyTranscript => self.copy_transcript(),
+            MenuAction::SaveTranscript => self.start_save_transcript(),
             MenuAction::CopyLastOutput => self.copy_last_output(),
             MenuAction::RerunLastCommand => self.rerun_last_command(),
             MenuAction::SplitRight => self.split_active(Axis::Horizontal),
@@ -1841,6 +1849,37 @@ impl App {
                     };
                     self.toast = Some((msg, Instant::now()));
                     self.git_query = None;
+                }
+            }
+            FormAction::SaveTranscript => {
+                let raw = value(0);
+                let Some(id) = self.active_pane_id() else {
+                    self.toast = Some(("No active pane to export".to_string(), Instant::now()));
+                    self.needs_redraw = true;
+                    return;
+                };
+                let text = self.panes.get(&id).map(|p| p.term.transcript()).unwrap_or_default();
+                if text.is_empty() {
+                    self.toast = Some(("Nothing to export in this pane".to_string(), Instant::now()));
+                    self.needs_redraw = true;
+                    return;
+                }
+                let cwd = self
+                    .pane_cwd(id)
+                    .or_else(|| self.panes.get(&id).and_then(|p| p.cwd.clone()))
+                    .unwrap_or_else(|| self.launch_dir.clone());
+                let home = dirs::home_dir();
+                let outcome = transcript::resolve_export_path(&raw, &cwd, home.as_deref())
+                    .and_then(|path| transcript::write_new(&path, &text).map(|()| path));
+                match outcome {
+                    Ok(path) => {
+                        let shown = files::display_path(&path, home.as_deref());
+                        self.toast = Some((format!("Saved transcript to {shown}"), Instant::now()));
+                    }
+                    Err(e) => {
+                        log::warn!("could not save transcript: {e}");
+                        self.toast = Some((format!("Could not save transcript: {e}"), Instant::now()));
+                    }
                 }
             }
             FormAction::EditWorktreeBase => {
@@ -3297,6 +3336,67 @@ impl App {
         blocks::last_block(&p.block_marks, &p.term)
     }
 
+    /// Default save-form value for the active pane's transcript: a unique
+    /// `~/hivefield-<title>-<UTC timestamp>.txt` (falling back to the pane's
+    /// cwd when no home directory is known).
+    fn transcript_default_input(&self, pane: PaneId) -> String {
+        let Some(p) = self.panes.get(&pane) else { return String::new() };
+        let home = dirs::home_dir();
+        let dir = home
+            .clone()
+            .or_else(|| self.pane_cwd(pane))
+            .or_else(|| p.cwd.clone())
+            .unwrap_or_else(|| self.launch_dir.clone());
+        let title = pane_label(p);
+        let name = transcript::default_file_name(&title, &transcript::utc_timestamp());
+        let path = transcript::unique_path(&dir, &name);
+        files::display_path(&path, home.as_deref())
+    }
+
+    /// Copy the active pane's plain-text scrollback + visible grid (current
+    /// buffer, no escape sequences) to the system clipboard.
+    fn copy_transcript(&mut self) {
+        let Some(id) = self.active_pane_id() else { return };
+        let text = self.panes.get(&id).map(|p| p.term.transcript()).unwrap_or_default();
+        if text.is_empty() {
+            self.toast = Some(("Nothing to export in this pane".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        let lines = text.lines().count();
+        if let Some(cb) = self.clipboard() {
+            match cb.set_text(text) {
+                Ok(()) => self.toast = Some((format!("Copied transcript ({lines} lines)"), Instant::now())),
+                Err(e) => self.toast = Some((format!("Could not copy transcript: {e}"), Instant::now())),
+            }
+        } else {
+            self.toast = Some(("Clipboard unavailable".to_string(), Instant::now()));
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Open the save-path form for the active pane's transcript.
+    fn start_save_transcript(&mut self) {
+        let Some(id) = self.active_pane_id() else {
+            self.toast = Some(("No active pane to export".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        };
+        let has_text = self.panes.get(&id).map(|p| !p.term.transcript().is_empty()).unwrap_or(false);
+        if !has_text {
+            self.toast = Some(("Nothing to export in this pane".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        let default_path = self.transcript_default_input(id);
+        self.palette = None;
+        self.search = None;
+        self.help_open = false;
+        self.settings_open = false;
+        self.menu = None;
+        self.open_form("Save transcript", vec![("File path".to_string(), default_path)], FormAction::SaveTranscript);
+    }
+
     fn copy_last_output(&mut self) {
         let Some(block) = self.active_block() else {
             self.toast = Some(("No completed command block yet".to_string(), Instant::now()));
@@ -3632,6 +3732,8 @@ impl App {
             Command::CopyLastOutput => self.copy_last_output(),
             Command::CopyLastCommand => self.copy_last_command(),
             Command::RerunLastCommand => self.rerun_last_command(),
+            Command::CopyTranscript => self.copy_transcript(),
+            Command::SaveTranscript => self.start_save_transcript(),
             Command::Sidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 self.sidebar_hover_open = false;

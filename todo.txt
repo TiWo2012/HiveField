@@ -88,3 +88,4 @@ x 2026-12-20 2026-12-20 add an option to disable the auto pane balance
 x 2026-12-20 2026-12-20 add screen-reader accessibility tree (AccessKit) for the native UI and terminal panes
 x 2026-12-23 2026-12-23 add whole-word search toggle in the search bar (regex + case already exist)
 x 2026-12-23 2026-12-23 add pane maximize/zoom back in the native app (Ctrl+Shift+M)
+x 2026-12-23 2026-12-23 session transcript export (save/copy scrollback)

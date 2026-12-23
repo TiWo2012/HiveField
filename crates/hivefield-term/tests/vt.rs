@@ -743,6 +743,34 @@ fn resize_same_size_is_noop() {
 }
 
 #[test]
+fn transcript_exports_scrollback_and_visible_grid_as_plain_text() {
+    let mut t = Term::new(12, 3);
+    t.feed(b"\x1b[31mfirst\x1b[0m line\r\nsecond\r\nthird\r\nfourth\r\nfifth   ");
+    // Three-row grid: two lines scrolled into scrollback, three visible.
+    assert_eq!(t.scrollback_len(), 2);
+    assert_eq!(
+        t.transcript(),
+        "first line\nsecond\nthird\nfourth\nfifth"
+    );
+    // Empty panes export nothing, and trailing blank grid rows are omitted.
+    assert_eq!(Term::new(10, 3).transcript(), "");
+    let mut blank = Term::new(10, 4);
+    blank.feed(b"top\r\n\r\nmiddle");
+    assert_eq!(blank.transcript(), "top\n\nmiddle");
+    // Wide characters are emitted once (continuation cells don't add spaces).
+    let mut wide = Term::new(8, 2);
+    wide.feed("a世b".as_bytes());
+    assert_eq!(wide.transcript(), "a世b");
+    // Alternate-screen contents are exported while active; primary returns
+    // with its scrollback intact afterward.
+    let mut alt = Term::new(8, 2);
+    alt.feed(b"primary\r\nkeep\x1b[?1049halt");
+    assert_eq!(alt.transcript(), "alt");
+    alt.feed(b"\x1b[?1049l");
+    assert_eq!(alt.transcript(), "primary\nkeep");
+}
+
+#[test]
 fn selection_simple_word_line_and_block_text() {
     let mut t = Term::new(12, 4);
     t.feed(b"hello world\r\nfoo bar\r\nbaz qux");
