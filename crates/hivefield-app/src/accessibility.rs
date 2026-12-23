@@ -65,6 +65,8 @@ pub enum AppAction {
     SettingsClose,
     /// `false` = General page, `true` = Agents page.
     SettingsTab(bool),
+    /// Tab index in `ui::SETTINGS_TABS`.
+    SettingsTabIndex(usize),
     SetTheme(usize),
     FontSizeDelta(i32),
     FontFamilyDelta(i32),
@@ -80,6 +82,7 @@ pub enum AppAction {
     DefaultAgentDelta(i32),
     EditWorktreeBase,
     ToggleAgentVisible(String),
+    EditAgent(Option<String>),
     TodoSelect(usize),
     TodoToggle(usize),
     FileSelect(usize),

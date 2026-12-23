@@ -61,9 +61,11 @@ removed Tauri/xterm.js app. Architecture and testing live in
 
 `native-environments.json` defines `{ "profiles": [...] }` with Docker or SSH
 profiles. The palette offers `Add Docker environment…`, `Add SSH environment…`
-(basic forms) and `remove env <name>`; advanced fields are edited in the JSON
-file. Profiles appear as **Env: `<name>` (new tab)** and **Env: `<name>`
-(split right)** in the palette.
+and `remove env <name>`; the full profiles (including X11, root, privileged,
+host networking, mount-cwd, identity file, port and extra args) can also be
+added, edited and deleted in **Settings → Envs**. Profiles appear as
+**Env: `<name>` (new tab)** and **Env: `<name>` (split right)** in the
+palette.
 
 - **Docker** (`kind: "docker"`) — each pane runs
   `docker run --rm -it --init --name hivefield-<pane>-<slug> --hostname
@@ -215,6 +217,23 @@ returns `EBADIMAGE` / `ENOIMAGE`.
     persist.
   - **Agents**: default-agent stepper and a two-column checklist controlling
     which agents appear in the sidebar/splash (default agent always shown).
+    Click a name to edit that agent (built-ins become a same-id custom
+    override), **Add agent…** creates a custom agent, and custom overrides can
+    be removed from the edit form; edits save `native-agents.json`.
+  - **Snippets**: list, add, edit (multi-line text) and delete snippets in
+    `snippets.json`.
+  - **Envs**: list, add Docker/SSH, edit all fields and remove execution
+    environments in `native-environments.json`.
+  - **Plugins**: list every plugin directory (including disabled/broken
+    manifests with their errors), add/edit `plugin.json` in a multi-line JSON
+    editor and delete plugin folders. Saved changes are validated and applied
+    immediately.
+  - **Keys**: scrollable list of every command with its current binding; click
+    a row and press a chord to rebind it, Backspace/Delete to unbind, or
+    **Reset all** to return to defaults. Bindings persist in
+    `native-keybindings.json` (custom bindings take precedence over defaults
+    when chords conflict); the palette, help overlay, menus and global key
+    handling use the active bindings.
 - **Context menu** — right-click a pane for Copy, Paste, Select all, Clear
   scrollback, Copy last command output, Rerun last command, Split right, Split
   down, Balance panes and Close pane. `↑`/`↓` move, Enter activates; disabled
@@ -225,9 +244,14 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   profiles (`env <name|kind>`), `remove env <name>`, and plugin commands
   (`plugin <plugin|name|title>`). `↑`/`↓` navigate with scrolling, Enter runs,
   Esc closes. There is no live-match highlighting in the palette.
-- **Form / prompt overlays** — git commit/discard, Docker/SSH add, worktree
-  base dir, and ntfy topic/server prompts: Tab/Up/Down move fields, Enter
-  advances/submits, Esc cancels, Backspace deletes.
+- **Form / prompt overlays** — git commit/discard, Docker/SSH/snippet/agent/
+  plugin editors, worktree base dir, and ntfy topic/server prompts. Fields
+  support a movable cursor, Shift-selection, Ctrl+Left/Right word movement,
+  Home/End, Ctrl+Backspace/Delete word deletion, Ctrl+A select-all, Ctrl+U/K
+  line kill, Ctrl+V paste, IME commits, toggle fields and multi-line text
+  areas (Enter inserts a newline, Ctrl+Enter saves). Tab/Shift+Tab and
+  Up/Down move between fields, Enter advances/submits single-line forms and
+  Esc cancels; validation errors keep the form open.
 - **Keyboard shortcuts overlay** (`F1` or palette **Keyboard shortcuts**) —
   lists every built-in command and its default shortcut.
 - **Diagnostics** — palette **Copy diagnostics** copies sorted `key: value`
@@ -325,8 +349,9 @@ shared `native-api.json` discovery file is overwritten by each new window, so
 `snippets.json` in the config directory holds `[{ "name", "text" }]`. Entries
 are offered in the palette as **Snippet: `<name>`** (filter `snippet <name>`)
 and inserting one writes its text into the active pane (or all input targets
-while broadcasting). There are no built-in snippets and no snippet editor UI;
-edit the file and run **Reload configuration files**.
+while broadcasting). There are no built-in snippets; add/edit/delete them in
+**Settings → Snippets** (or edit the file and run **Reload configuration
+files**).
 
 ## Drag & Drop
 
@@ -339,10 +364,13 @@ edit the file and run **Reload configuration files**.
 
 ## Keybindings
 
-Shortcuts are fixed in this build (there is no keybinding editor or keybinding
-search). Global shortcuts are handled before terminal input; unmatched keys go
-to the active pane (or all live panes during broadcast). `Ctrl+C` without
-Shift is not a shortcut and reaches the shell.
+Defaults are listed below; **Settings → Keys** edits them and saves overrides
+to `native-keybindings.json` (`{ "bindings": { "<command id>": "Ctrl+Alt+T" } }`,
+with `null`/empty to unbind). Custom chords must include Ctrl/Alt/Super or be a
+function key; conflicts let the custom binding win. Global shortcuts are
+handled before terminal input; unmatched keys go to the active pane (or all
+live panes during broadcast). `Ctrl+C` without Shift is not a shortcut and
+reaches the shell.
 
 | Action | Default |
 |---|---|
@@ -383,8 +411,10 @@ fields):
   visible agents, worktree base dir, auto-balance panes.
 - `native-workspace-<hash>.json` — ten saved workspace slots per directory.
 - `native-agents.json`, `snippets.json`, `native-environments.json`,
-  `native-notifications.json`, `native-sessions.json`, `plugins/` — loaded at
-  startup and on **Reload configuration files**.
+  `native-keybindings.json`, `native-notifications.json`,
+  `native-sessions.json`, `plugins/` — loaded at startup and on **Reload
+  configuration files** (the settings editors save and apply changes
+  immediately).
 - `native-api.json` — control API discovery for the running window.
 - `logs/hivefield.log` — append-only info-level log.
 

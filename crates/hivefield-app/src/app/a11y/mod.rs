@@ -119,8 +119,13 @@ impl App {
             }
             TextTarget::FormField(index) => {
                 if let Some(form) = self.form.as_mut() {
-                    if let Some((_, field)) = form.fields.get_mut(index) {
-                        *field = value.to_string();
+                    if let Some(field) = form.fields.get_mut(index) {
+                        if field.kind == FormFieldKind::Toggle {
+                            field.toggle = matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes");
+                        } else {
+                            field.input.replace_text(value);
+                        }
+                        form.error = None;
                     }
                 }
             }
@@ -216,6 +221,17 @@ impl App {
             AppAction::SettingsTab(agents) => {
                 self.settings_page = if agents { SettingsPage::Agents } else { SettingsPage::General };
             }
+            AppAction::SettingsTabIndex(index) => {
+                let page = match index {
+                    0 => SettingsPage::General,
+                    1 => SettingsPage::Agents,
+                    2 => SettingsPage::Snippets,
+                    3 => SettingsPage::Envs,
+                    4 => SettingsPage::Plugins,
+                    _ => SettingsPage::Keybindings,
+                };
+                self.switch_settings_page(page);
+            }
             AppAction::SetTheme(index) => self.apply_theme_index(index),
             AppAction::FontSizeDelta(delta) => self.change_font_size(delta as f32),
             AppAction::FontFamilyDelta(delta) => self.cycle_font_family(delta),
@@ -241,9 +257,10 @@ impl App {
             AppAction::DefaultAgentDelta(delta) => self.cycle_default_agent(delta),
             AppAction::EditWorktreeBase => {
                 let current = self.worktree_base_dir.clone();
-                self.open_form("Worktree base dir", vec![("Base dir".to_string(), current)], FormAction::EditWorktreeBase);
+                self.open_form("Worktree base dir", vec![FormField::text("Base dir", &current)], FormAction::EditWorktreeBase);
             }
             AppAction::ToggleAgentVisible(id) => self.toggle_visible_agent(&id),
+            AppAction::EditAgent(id) => self.open_agent_form(id),
             AppAction::TodoSelect(index) => {
                 if index < self.todo_items.len() {
                     self.todo_selected = index;

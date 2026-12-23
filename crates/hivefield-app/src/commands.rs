@@ -1,6 +1,6 @@
 //! Commands shared by keyboard shortcuts and the command palette.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Command {
     NewTab,
     NewWindow,
@@ -108,6 +108,78 @@ impl Command {
         Command::Help,
         Command::Quit,
     ];
+
+    /// Stable identifier used for keybinding overrides and config files.
+    pub fn id(self) -> &'static str {
+        match self {
+            Command::NewTab => "new_tab",
+            Command::NewWindow => "new_window",
+            Command::OpenDirectory => "open_directory",
+            Command::SplitRight => "split_right",
+            Command::SplitDown => "split_down",
+            Command::BalancePanes => "balance_panes",
+            Command::ClosePane => "close_pane",
+            Command::RenameTab => "rename_tab",
+            Command::NextTab => "next_tab",
+            Command::PrevTab => "prev_tab",
+            Command::Copy => "copy",
+            Command::Paste => "paste",
+            Command::Find => "find",
+            Command::Files => "files",
+            Command::Todo => "todo",
+            Command::Git => "git",
+            Command::GitStageAll => "git_stage_all",
+            Command::GitCommit => "git_commit",
+            Command::GitDiscard => "git_discard",
+            Command::Broadcast => "broadcast",
+            Command::Palette => "palette",
+            Command::Settings => "settings",
+            Command::NextTheme => "next_theme",
+            Command::ZoomIn => "zoom_in",
+            Command::ZoomOut => "zoom_out",
+            Command::ZoomReset => "zoom_reset",
+            Command::ScrollTop => "scroll_top",
+            Command::ScrollBottom => "scroll_bottom",
+            Command::PrevPrompt => "prev_prompt",
+            Command::NextPrompt => "next_prompt",
+            Command::Sidebar => "sidebar",
+            Command::SpecialKeys => "special_keys",
+            Command::CopyLastOutput => "copy_last_output",
+            Command::CopyLastCommand => "copy_last_command",
+            Command::RerunLastCommand => "rerun_last_command",
+            Command::Diagnostics => "diagnostics",
+            Command::PersistentSessions => "persistent_sessions",
+            Command::CheckUpdates => "check_updates",
+            Command::SetNtfyTopic => "set_ntfy_topic",
+            Command::SetNtfyServer => "set_ntfy_server",
+            Command::ReloadConfig => "reload_config",
+            Command::AddDockerEnv => "add_docker_env",
+            Command::AddSshEnv => "add_ssh_env",
+            Command::Workspace(1) => "workspace_1",
+            Command::Workspace(2) => "workspace_2",
+            Command::Workspace(3) => "workspace_3",
+            Command::Workspace(4) => "workspace_4",
+            Command::Workspace(5) => "workspace_5",
+            Command::Workspace(6) => "workspace_6",
+            Command::Workspace(7) => "workspace_7",
+            Command::Workspace(8) => "workspace_8",
+            Command::Workspace(9) => "workspace_9",
+            Command::Workspace(_) => "workspace_10",
+            Command::Help => "help",
+            Command::Quit => "quit",
+        }
+    }
+
+    /// Parse the stable identifier written by [`Command::id`].
+    pub fn from_id(id: &str) -> Option<Command> {
+        let id = id.trim();
+        for cmd in Command::ALL {
+            if cmd.id() == id {
+                return Some(*cmd);
+            }
+        }
+        None
+    }
 
     pub fn label(self) -> &'static str {
         match self {
