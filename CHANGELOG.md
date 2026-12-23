@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **Note:** releases `0.2.0` and earlier describe the removed Tauri v2 +
 > xterm.js application. Since the native cutover, hiveField is a native Rust
 > app (custom Vulkan/MoltenVK renderer, own VT core and renderer, winit UI);
-> several earlier Tauri features (for example `--tui`, pane maximize, the JS
-> plugin host, the right git sidebar with graph/branch management, and the
-> `/v1` HTTP API) were **not** carried over. The current feature set is in
+> several earlier Tauri features (for example `--tui`, the JS plugin host, the
+> right git sidebar with graph/branch management, and the `/v1` HTTP API) were
+> **not** carried over. The current feature set is in
 > `docs/FEATURES.md`. Release builds no longer embed a build number; they
 > report the plain `CARGO_PKG_VERSION`.
 
@@ -41,9 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project), selection auto-scroll and scrollbar drag, context menu, command
   palette, help overlay, search bar (`Alt+R` regex, `Alt+C` case), copy-on-
   select, middle-click paste, broadcast input (`Ctrl+Shift+B`), special-keys
-  bar, focus/hover link handling, prompt snippets (`snippets.json`), IME
-  commit, 10 themes (incl. high contrast), zoom, opacity, font family/size/
-  line-height/bold weight/ligatures, cursor blink and log file.
+  bar, focus/hover link handling, pane maximize (`Ctrl+Shift+M`, context menu,
+  palette), prompt snippets (`snippets.json`), IME commit, 10 themes (incl.
+  high contrast), zoom, opacity, font family/size/line-height/bold weight/
+  ligatures, cursor blink and log file.
 - **Coding agents**: built-in launcher (opencode, pi, Codex, Copilot, Claude
   Code, Gemini CLI, Aider, Cursor, Amp, Qwen Code, Goose, Crush, Cody,
   OpenHands, Editor/`$EDITOR`), custom agents from `native-agents.json`,
