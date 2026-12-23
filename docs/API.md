@@ -2,9 +2,10 @@
 
 The native app (`hivefield`) exposes a loopback-only HTTP/1.1 API on
 `127.0.0.1` with an **ephemeral port**, plus an embedded web console at `/`.
-It can inspect status, panes/tabs and settings, open tabs, split/close panes,
-send input and change theme/zoom/font size. It does not expose git, file,
-workspace, window or notification operations. The removed Tauri app's
+It can inspect status, panes/tabs, todo tasks and settings, open tabs,
+split/close panes, send input, dispatch todo tasks to agent sessions, and
+change theme/zoom/font size. It does not expose git, file, workspace, window
+or notification operations. The removed Tauri app's
 fixed-port `/v1` API no longer exists.
 
 ## Discovery
@@ -72,6 +73,14 @@ thread unavailable/timeout. JSON responses carry
 | POST | `/api/input` | `{ "data": "text", "pane"?: <id> }` | Write raw text/bytes to the pane; with no `pane`, writes to the active pane, or to every live pane while broadcast is enabled; skipped exited panes are omitted; `{ ok: true, targets: [ids] }` |
 | GET | `/api/settings` | | `{ theme, zoom, font_size, font_family }` (`font_family` may be null) |
 | PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` | Validate/apply live/persist; returns the updated settings object. `theme` case-insensitive built-in name; `zoom` 0.5–3.0; `font_size` 6–48 |
+| GET | `/api/tasks` | `?cwd=` | Parse `<cwd>/todo.txt` (default: the open todo panel/active pane cwd); `{ cwd, tasks: [{ line, text, raw, done, completion_date, assignment }] }`; `assignment` is `{ key, task, mode, label, pane, at, state, reason }` or null |
+| POST | `/api/tasks/dispatch` | `{ mode?/agent?, cwd?, texts?, includeAssigned? }` | Send each matching open task to its own independent agent tab/session; `{ cwd, mode, dispatched: [assignment…] }`. `mode` defaults to the configured default agent; unknown/non-agent modes → `400`; assigned tasks are skipped unless `includeAssigned` is true |
+
+`POST /api/tasks/dispatch` follows normal per-agent worktree rules, waits for
+the agent to boot (3 s), then types the task text followed by `\r`.
+Dispatching never ticks tasks off — the agent (or a human) writes `todo.txt`
+when done. `texts` filters by normalized task text (trimmed, collapsed
+whitespace); an absent/empty array dispatches every open task.
 
 `POST /api/tabs` ignores any body. The JSON routes accept an object body; an
 empty/missing body or non-object JSON is `400` (`PATCH /api/settings` with `{}`
@@ -93,6 +102,12 @@ curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/panes" | jq
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"pane":2,"data":"echo hello\r"}' "$URL/api/input" | jq
+
+# Inspect todo.txt tasks and dispatch one to a Codex session
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/api/tasks" | jq
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"codex","texts":["write tests"]}' "$URL/api/tasks/dispatch" | jq
 
 # Split vertically, change theme and font size, close a pane
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \

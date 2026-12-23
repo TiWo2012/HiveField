@@ -303,9 +303,9 @@ Test coverage by crate:
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process |
-| `hivefield-term` | reflow on resize (soft-wrap, scrollback/cursor/wide-char preservation, alt screen), VT behaviour through real escape sequences, SGR, wide chars, combining marks, OSC, modes, Kitty graphics/keyboard, selection, regex search, links, key/mouse encoding |
+| `hivefield-term` | reflow on resize (soft-wrap, scrollback/cursor/wide-char preservation, alt screen), VT behaviour through real escape sequences, SGR, wide chars, combining marks, OSC, modes, Kitty graphics/keyboard, selection, regex/whole-word search, links, transcript text, key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature shaping/caching, translucent backgrounds, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen |
-| `hivefield-app` | control API parsing/auth/routing/snapshots/round-trip, updater version/asset/checksum/safe extraction/fixtures, plugins manifest/order/substitution/PTY run, layout/sidebar/palette/context/scroll/todo geometry & hit testing, agent definitions/custom merging/`$EDITOR`, awareness transitions, notifications, worktree create/remove in real repos, git porcelain parsing/actions, file listing/quoting, settings/workspace round-trips, CLI parsing, shell PATH resolution, PTY spawn/IO/resize/kill via `/bin/sh` |
+| `hivefield-app` | control API parsing/auth/routing/snapshots/round-trip, updater version/asset/checksum/safe extraction/fixtures, plugins manifest/order/substitution/PTY run, layout/sidebar/palette/context/scroll/todo geometry & hit testing, agent definitions/custom merging/`$EDITOR`, awareness transitions, notifications, worktree create/remove in real repos, git porcelain parsing/actions, file listing/quoting, transcript naming/path/write safety, settings/workspace round-trips, CLI parsing, shell PATH resolution, PTY spawn/IO/resize/kill via `/bin/sh` |
 
 ## Feature matrix (native app today)
 
@@ -316,10 +316,10 @@ Test coverage by crate:
 | Font ligatures (opt-in via settings/renderer; shaped runs cached per text/style) | works |
 | Translucent terminal backgrounds (alpha blended over opaque black or `--transparent` window; see [TRANSPARENCY.md](TRANSPARENCY.md)) | works |
 | 10 built-in themes: Hive Dark/Light, Nord, Gruvbox Dark, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light | works |
-| Tabs, split panes, draggable dividers, tab drag-to-split, focus, close pane, tab cycling, rename, activity dot; auto-balance on split/close/merge/drop (disable in Settings, explicit Balance still works) | works |
-| Scrollback (10k lines), wheel scrolling, scrollbar drag/track, Ctrl+Shift+Home/End | works |
+| Tabs, split panes, draggable dividers, tab drag-to-split, focus, pane maximize (`Ctrl+Shift+M`, transient), close pane, tab cycling, rename, activity dot; auto-balance on split/close/merge/drop (disable in Settings, explicit Balance still works) | works |
+| Scrollback (10k lines), wheel scrolling, scrollbar drag/track, Ctrl+Shift+Home/End; plain-text transcript export (palette/context Copy transcript, Save transcript… path form) | works |
 | Selection (simple, double-click word, triple-click line, drag auto-scroll), copy/paste bracketed-paste aware, copy-on-select on drag/word/line (not a plain click), middle-click paste; in mouse-reporting panes a plain left drag still selects text locally while a click passes through to the program, and Shift bypasses program mouse reporting for local selection/copy/click/wheel/scrollbar | works |
-| Search bar (substring or regex, case-sensitive toggle, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
+| Search bar (substring or regex, case-sensitive and whole-word toggles, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
 | Command palette (multi-term substring filter over built-in commands, snippets, agents, environments, plugins) | works |
 | Zoom (50–300%), font family/size/line height/bold, cursor blink, opacity, desktop notifications, auto-balance panes, default agent, worktree base dir | works |
 | Links: OSC 8 and bare URLs, Ctrl+click opens in browser, hover pointer + status hint | works |
@@ -327,12 +327,12 @@ Test coverage by crate:
 | Splash screen on every launch: continue/start, quick-start sessions, recent projects with time/missing state, forget, skip, scroll, drag/drop folder/file | works |
 | Left sessions sidebar (pin Ctrl+Shift+L, hover reveal, agent launch/drag-to-split, session list with state/activity/click-focus) | works |
 | File explorer panel (active pane's directory, dirs first, hidden included, Enter/file inserts shell-quoted path, Backspace up) | works |
-| Todo.txt panel (active pane's directory, toggle writes `x YYYY-MM-DD` / preserves creation date, scrolling keys/wheel/scrollbar) | works |
+| Todo.txt panel (active pane's directory, toggle writes `x YYYY-MM-DD` / preserves creation date, scrolling keys/wheel/scrollbar, per-task dispatch to independent agent tabs with live assignment/activity badges) | works |
 | Git status bar summary and Git changes overlay (branch/ahead/behind/change counts, per-file states); palette stage all, commit all, discard tracked changes | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME and paste go to every live pane in the current workspace; status-bar indicator | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
 | OSC 133 prompt marks (A/B/C/D + exit code), Ctrl+Shift+Up/Down prompt jumps, block hover highlight, separators under command-end marks, palette copy last output/last command/rerun last command | works |
-| Context menu: Copy, Paste, Select all, Clear scrollback, Copy last command output, Rerun last command, Split right/down, Balance panes, Close pane | works |
+| Context menu: Copy, Paste, Select all, Copy transcript, Save transcript…, Clear scrollback, Copy last command output, Rerun last command, Split right/down, Maximize/Restore pane, Balance panes, Close pane | works |
 | Drag a file/folder onto a pane inserts its shell-quoted path into the active pane | works |
 | Drag a tab into the terminal area to merge it as a split (indicator overlay, axis from nearer half) | works |
 | Coding-agent launcher: 14 built-in CLI agents + Editor, custom agents from `native-agents.json`, default agent setting/picker | works |
@@ -359,14 +359,12 @@ ported and should not be assumed to exist:
 
 - No TUI (`--tui`), no workspace bootstrap of empty folders, no compatibility
   report overlay or `--demo-prepare`.
-- No pane maximize/zoom, group fullscreen, reopen last closed session, session
-  transcript export, or whole-word search toggle.
+- No group fullscreen or reopen last closed session.
 - No command-block panel, jump-to-failed-command shortcut (`Ctrl+Shift+J`) or
   failure heuristic; only OSC 133-derived blocks and the palette actions above.
 - No custom keybinding editor, snippet/agents/environments UI editors (JSON
   files + the simple add-env forms only), or per-agent profiles (startup
   prompt, extra args beyond `args`, worktree policy is per-agent `worktree`).
-- No task dispatch from todo.txt or task/badge tracking in the todo panel.
 - No git commit graph/history, branch checkout/creation/deletion, fetch/pull/
   push, or rollback UI; git panel is status + stage/commit/discard tracked.
 - No update download/apply UI or stable/dev source selector; updating from the

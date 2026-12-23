@@ -16,10 +16,11 @@ no xterm.js, no browser engine**.
   `--software-vulkan`.
 - **Own VT core** (`hivefield-term`): scrollback, reflow on resize, alternate
   screen, truecolor, wide chars, IME, Kitty graphics + keyboard protocol,
-  mouse reporting, OSC 133 prompt marks, selection, regex search.
+  mouse reporting, OSC 133 prompt marks, selection, regex/whole-word search.
 - **Terminal workflow**: tabs, splits with draggable dividers and
   drag-tab-to-split, ten workspace slots, scrollback search, copy-on-select,
-  broadcast input, command palette, snippets, special-keys bar, splash screen.
+  transcript export, broadcast input, command palette, snippets, special-keys
+  bar, splash screen.
 - **Coding agents**: built-in launcher for opencode, pi, Codex, Copilot,
   Claude Code, Gemini CLI, Aider, Cursor, Amp, Qwen, Goose, Crush, Cody,
   OpenHands and `$EDITOR`, custom agents, per-agent git worktree isolation,

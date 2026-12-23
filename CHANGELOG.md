@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **Note:** releases `0.2.0` and earlier describe the removed Tauri v2 +
 > xterm.js application. Since the native cutover, hiveField is a native Rust
 > app (custom Vulkan/MoltenVK renderer, own VT core and renderer, winit UI);
-> several earlier Tauri features (for example `--tui`, pane maximize, the JS
-> plugin host, the right git sidebar with graph/branch management, and the
-> `/v1` HTTP API) were **not** carried over. The current feature set is in
+> several earlier Tauri features (for example `--tui`, the JS plugin host, the
+> right git sidebar with graph/branch management, and the `/v1` HTTP API) were
+> **not** carried over. The current feature set is in
 > `docs/FEATURES.md`. Release builds no longer embed a build number; they
 > report the plain `CARGO_PKG_VERSION`.
 
@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0/2/7/8/52/133, Kitty graphics (direct/chunked RGB/RGBA/PNG, transmit/
   display/put at cursor) and Kitty keyboard protocol, mouse reporting
   (1000/1002/1003/1004/1005/1006), bracketed paste, app-cursor mode, selection
-  (word/line/simple), regex search and link detection.
+  (word/line/simple), regex search, links and plain-text transcript export.
 - **Terminal UI/workflow**: tabs, split panes with draggable dividers and
   automatic balancing, drag-tab-to-split, tab rename/activity dots, ten
   workspace slots, per-directory workspace restore, splash screen with recent
@@ -41,9 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project), selection auto-scroll and scrollbar drag, context menu, command
   palette, help overlay, search bar (`Alt+R` regex, `Alt+C` case), copy-on-
   select, middle-click paste, broadcast input (`Ctrl+Shift+B`), special-keys
-  bar, focus/hover link handling, prompt snippets (`snippets.json`), IME
-  commit, 10 themes (incl. high contrast), zoom, opacity, font family/size/
-  line-height/bold weight/ligatures, cursor blink and log file.
+  bar, focus/hover link handling, pane maximize (`Ctrl+Shift+M`, context menu,
+  palette), prompt snippets (`snippets.json`), IME commit, 10 themes (incl.
+  high contrast), zoom, opacity, font family/size/line-height/bold weight/
+  ligatures, cursor blink and log file.
 - **Coding agents**: built-in launcher (opencode, pi, Codex, Copilot, Claude
   Code, Gemini CLI, Aider, Cursor, Amp, Qwen Code, Goose, Crush, Cody,
   OpenHands, Editor/`$EDITOR`), custom agents from `native-agents.json`,
@@ -59,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Panels**: left auto-revealed/pinnable sessions sidebar with agent drag
   sources and drag-to-split, file explorer (active pane's directory, shell-
   quoted path insertion), todo.txt panel (toggle completion, keyboard/wheel/
-  scrollbar scrolling), git status summary and changes overlay with palette
+  scrollbar scrolling, right-click/D/A task dispatch to independent agent tabs
+  with live assignment/activity badges), git status summary and changes overlay with palette
   stage-all/commit/discard-tracked actions, and a two-page settings overlay
   (General and Agents).
 - **Automation**: loopback-only HTTP control API on an ephemeral port with
@@ -86,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Shift** to bypass program mouse reporting (Shift also restores local
   right-click/middle-click/wheel/scrollbar handling). A plain single click does
   not copy on release.
+- **Transcript export**: **Copy transcript** and **Save transcript…** in the
+  command palette and pane context menu export the active pane's plain-text
+  scrollback plus visible grid (ANSI styling/OSC/CSI stripped, trailing blanks
+  removed) to the clipboard or a new timestamped file with a `~`/relative path
+  form.
 - **Compatibility demo** (`hivefield --demo`): prepares/uses a sample project
   with `README.md` and `todo.txt` under the config directory and launches there.
 

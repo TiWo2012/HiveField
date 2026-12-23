@@ -277,6 +277,33 @@ impl Term {
         }
     }
 
+    /// Plain-text transcript of the current buffer: every scrollback line
+    /// followed by the live grid, one line per row, with trailing spaces
+    /// removed from each line and trailing blank viewport rows omitted.
+    /// Styling/escape sequences are already parsed away into cells.
+    pub fn transcript(&self) -> String {
+        let mut lines: Vec<String> = Vec::with_capacity(self.absolute_line_count());
+        for index in 0..self.absolute_line_count() {
+            let Some(cells) = self.absolute_line(index) else { continue };
+            let mut line = String::with_capacity(cells.len());
+            for cell in cells {
+                match &cell.symbol {
+                    Symbol::Empty => {}
+                    Symbol::Char(c) => line.push(*c),
+                    Symbol::Text(text) => line.push_str(text),
+                }
+            }
+            while line.ends_with(' ') {
+                line.pop();
+            }
+            lines.push(line);
+        }
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
     pub fn images(&self) -> &HashMap<u32, ImageData> {
         &self.kitty.images
     }

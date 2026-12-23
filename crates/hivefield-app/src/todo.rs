@@ -1,7 +1,14 @@
-//! Minimal todo.txt support for the native todo panel: parsing, completion
-//! toggling (with completion dates) and saving.
+//! Todo.txt support for the native todo panel: parsing, completion toggling
+//! (with completion dates), saving, and task-dispatch assignment tracking.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long to let an agent boot before typing a dispatched task into its
+/// prompt.
+pub const AGENT_BOOT_MS: u64 = 3000;
+pub const AGENT_BOOT: Duration = Duration::from_millis(AGENT_BOOT_MS);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TodoItem {
@@ -17,6 +24,139 @@ pub struct TodoItem {
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b[..4].iter().all(|c| c.is_ascii_digit()) && b[5..7].iter().all(|c| c.is_ascii_digit()) && b[8..].iter().all(|c| c.is_ascii_digit())
+}
+
+/// Normalize task text into the key used to track a dispatch assignment:
+/// surrounding whitespace stripped and internal runs collapsed to one space.
+pub fn task_key(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The text sent to an agent for a parsed task (description, falling back to
+/// the raw line when the description is empty).
+pub fn item_task_text(item: &TodoItem) -> String {
+    let text = item.text.trim();
+    if text.is_empty() {
+        item.raw.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// Epoch milliseconds, used only for ordering/display of assignments.
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
+/// One task handed to an independent agent pane/session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskAssignment {
+    /// Normalized task text used as the assignment key.
+    pub key: String,
+    /// Task text sent to the agent.
+    pub task: String,
+    /// Agent id (the pane's mode).
+    pub mode: String,
+    /// Human-readable agent label.
+    pub label: String,
+    /// Pane/session id owned by the assignment.
+    pub pane: u64,
+    /// Epoch milliseconds when the task was dispatched.
+    pub at: u64,
+}
+
+/// Task dispatch assignments, keyed by normalized task text.
+#[derive(Clone, Debug, Default)]
+pub struct TaskAssignments {
+    by_key: HashMap<String, TaskAssignment>,
+}
+
+impl TaskAssignments {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record an assignment, replacing any previous assignment for the same
+    /// normalized task text. Returns the replaced assignment, if any.
+    pub fn insert(&mut self, assignment: TaskAssignment) -> Option<TaskAssignment> {
+        self.by_key.insert(assignment.key.clone(), assignment)
+    }
+
+    /// The current assignment for a task line, if it has been dispatched.
+    pub fn get(&self, task: &str) -> Option<&TaskAssignment> {
+        self.by_key.get(&task_key(task))
+    }
+
+    pub fn get_by_key(&self, key: &str) -> Option<&TaskAssignment> {
+        self.by_key.get(key)
+    }
+
+    pub fn is_assigned(&self, task: &str) -> bool {
+        self.by_key.contains_key(&task_key(task))
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
+
+    /// Snapshot of every assignment, newest first (ties ordered by key).
+    pub fn all_newest_first(&self) -> Vec<TaskAssignment> {
+        let mut out: Vec<TaskAssignment> = self.by_key.values().cloned().collect();
+        out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.key.cmp(&b.key)));
+        out
+    }
+
+    #[cfg(test)]
+    pub fn clear(&mut self) {
+        self.by_key.clear();
+    }
+}
+
+/// Open tasks that should be dispatched: blank/done tasks are skipped, an
+/// optional `texts` filter restricts to matching task keys, duplicate task
+/// texts are dispatched once, and already-assigned tasks are skipped unless
+/// `include_assigned` is set.
+pub fn tasks_to_dispatch(
+    items: &[TodoItem],
+    texts: Option<&[String]>,
+    include_assigned: bool,
+    assignments: &TaskAssignments,
+) -> Vec<String> {
+    let wanted: Option<Vec<String>> = texts
+        .filter(|t| !t.is_empty())
+        .map(|t| t.iter().map(|s| task_key(s)).collect());
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if item.done {
+            continue;
+        }
+        let text = item_task_text(item);
+        let key = task_key(&text);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(wanted) = &wanted {
+            if !wanted.iter().any(|w| w == &key) {
+                continue;
+            }
+        }
+        if !include_assigned && assignments.get_by_key(&key).is_some() {
+            continue;
+        }
+        if !seen.insert(key) {
+            continue;
+        }
+        out.push(text);
+    }
+    out
 }
 
 /// Parse one todo.txt line.
@@ -207,6 +347,76 @@ mod tests {
         assert!(!items[1].done);
         // Out-of-range toggle is a clean error.
         assert!(toggle_in_file(&path, 99, "2026-12-15").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_key_normalizes_whitespace_but_keeps_tags() {
+        assert_eq!(task_key("  fix   the\tbug  "), "fix the bug");
+        assert_eq!(task_key("Ship it @work +release!"), "Ship it @work +release!");
+        assert_eq!(task_key("   "), "");
+    }
+
+    #[test]
+    fn assignments_track_by_normalized_key_and_replace_duplicates() {
+        let mut store = TaskAssignments::new();
+        assert!(store.is_empty());
+        assert!(store.get("do it").is_none());
+        let a = TaskAssignment {
+            key: task_key("  do   it "),
+            task: "do   it".into(),
+            mode: "codex".into(),
+            label: "Codex".into(),
+            pane: 7,
+            at: 100,
+        };
+        assert!(store.insert(a.clone()).is_none());
+        assert!(store.is_assigned("do it"));
+        assert_eq!(store.get("do   it").map(|x| x.pane), Some(7));
+        assert_eq!(store.len(), 1);
+        // Re-dispatching the same task replaces its assignment.
+        let b = TaskAssignment { pane: 9, at: 200, ..a.clone() };
+        assert_eq!(store.insert(b.clone()).unwrap().pane, 7);
+        assert_eq!(store.get("do it").map(|x| x.pane), Some(9));
+        assert_eq!(store.len(), 1);
+        // Other tasks can be added and snapshot order is newest first.
+        let c = TaskAssignment { key: task_key("later"), task: "later".into(), pane: 3, at: 150, ..a.clone() };
+        store.insert(c.clone());
+        let all = store.all_newest_first();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].pane, 9);
+        assert_eq!(all[1].pane, 3);
+        store.clear();
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn tasks_to_dispatch_skips_done_assigned_and_duplicate_tasks() {
+        let dir = std::env::temp_dir().join(format!("hivefield-todo-dispatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = todo_path(&dir);
+        std::fs::write(&path, "first task\n\nx 2026-01-01 done task\nfirst   task\nsecond task\n").unwrap();
+        let (_, items) = load(&path).unwrap();
+        let mut store = TaskAssignments::new();
+        store.insert(TaskAssignment {
+            key: task_key("second task"),
+            task: "second task".into(),
+            mode: "codex".into(),
+            label: "Codex".into(),
+            pane: 1,
+            at: 1,
+        });
+        assert_eq!(tasks_to_dispatch(&items, None, false, &store), vec!["first task"]);
+        // include_assigned dispatches assigned tasks too, still once each.
+        assert_eq!(tasks_to_dispatch(&items, None, true, &store), vec!["first task", "second task"]);
+        // An explicit text filter is matched by normalized task key.
+        let wanted = vec![" second   task ".to_string()];
+        assert_eq!(tasks_to_dispatch(&items, Some(&wanted), true, &store), vec!["second task"]);
+        let none = vec!["missing".to_string()];
+        assert!(tasks_to_dispatch(&items, Some(&none), true, &store).is_empty());
+        // An empty filter means no filter.
+        assert_eq!(tasks_to_dispatch(&items, Some(&[]), true, &store), vec!["first task", "second task"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
