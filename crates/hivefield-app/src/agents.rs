@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -18,16 +18,16 @@ pub struct Agent {
     pub worktree: bool,
 }
 
-#[derive(Deserialize)]
-struct CustomAgent {
-    id: String,
-    #[serde(default)]
-    label: Option<String>,
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomAgent {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
     #[serde(default = "default_true")]
-    worktree: bool,
+    pub worktree: bool,
 }
 
 fn default_true() -> bool {
@@ -78,6 +78,73 @@ pub fn parse_custom_agents(json: &str) -> Vec<Agent> {
             worktree: c.worktree,
         })
         .collect()
+}
+
+/// Parse the raw custom-agent definitions (preserving the editable fields).
+pub fn parse_custom_agent_entries(json: &str) -> Vec<CustomAgent> {
+    let Ok(list) = serde_json::from_str::<Vec<CustomAgent>>(json) else {
+        return Vec::new();
+    };
+    list.into_iter()
+        .filter(|c| !c.id.trim().is_empty() && !c.command.trim().is_empty())
+        .map(|mut c| {
+            c.id = c.id.trim().to_string();
+            c.command = c.command.trim().to_string();
+            c.label = c.label.and_then(|l| {
+                let l = l.trim().to_string();
+                (!l.is_empty()).then_some(l)
+            });
+            c
+        })
+        .collect()
+}
+
+/// Load only the user-defined agent entries from `native-agents.json`.
+pub fn load_custom_agents(config_dir: Option<&Path>) -> Vec<CustomAgent> {
+    config_dir
+        .map(agents_path)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|text| parse_custom_agent_entries(&text))
+        .unwrap_or_default()
+}
+
+/// Save custom agents as pretty JSON, preserving the file's documented shape.
+pub fn save_custom_agents(config_dir: &Path, agents: &[CustomAgent]) -> std::io::Result<()> {
+    std::fs::create_dir_all(config_dir)?;
+    let path = agents_path(config_dir);
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(agents).map_err(std::io::Error::other)?;
+    std::fs::write(&tmp, format!("{json}\n"))?;
+    std::fs::rename(&tmp, &path)
+}
+
+/// Build the custom definition used when editing an existing (built-in or
+/// custom) agent. `None` label keeps the built-in label when overridden.
+pub fn custom_from_agent(agent: &Agent) -> CustomAgent {
+    CustomAgent {
+        id: agent.id.clone(),
+        label: Some(agent.label.clone()),
+        command: agent.program.clone(),
+        args: agent.args.clone(),
+        worktree: agent.worktree,
+    }
+}
+
+/// Convert a raw custom definition into the runtime agent shape.
+pub fn agent_from_custom(c: &CustomAgent) -> Agent {
+    Agent {
+        id: c.id.trim().to_string(),
+        label: c.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| c.id.trim().to_string()),
+        program: c.command.trim().to_string(),
+        args: c.args.clone(),
+        worktree: c.worktree,
+    }
+}
+
+/// Merge built-ins with a list of raw custom definitions.
+pub fn merge_custom(base: Vec<Agent>, custom: &[CustomAgent]) -> Vec<Agent> {
+    let custom: Vec<Agent> = custom.iter().filter(|c| !c.id.trim().is_empty() && !c.command.trim().is_empty()).map(agent_from_custom).collect();
+    merge_agents(base, custom)
 }
 
 /// Built-in agents with custom agents merged in (a custom agent with the
@@ -204,5 +271,27 @@ mod tests {
     fn palette_labels_are_descriptive() {
         let a = Agent { id: "x".into(), label: "My Agent".into(), program: "x".into(), args: vec![], worktree: true };
         assert_eq!(palette_labels(&a), ("New tab: My Agent".to_string(), "Split right: My Agent".to_string()));
+    }
+
+    #[test]
+    fn custom_agent_entries_roundtrip_and_save() {
+        let dir = std::env::temp_dir().join(format!("hivefield-agents-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let entries = vec![
+            CustomAgent { id: "mybot".into(), label: Some("My Bot".into()), command: "mybot".into(), args: vec!["--fast".into(), "two words".into()], worktree: false },
+            CustomAgent { id: "codex".into(), label: None, command: "codex --yolo".into(), args: vec![], worktree: true },
+        ];
+        save_custom_agents(&dir, &entries).unwrap();
+        assert_eq!(load_custom_agents(Some(&dir)), entries);
+        assert_eq!(load_custom_agents(None), Vec::new());
+        // Custom entries replace built-ins when merged.
+        let agents = load_agents(Some(&dir));
+        assert_eq!(agents.iter().find(|a| a.id == "mybot").unwrap().args, vec!["--fast", "two words"]);
+        assert_eq!(agents.iter().find(|a| a.id == "codex").unwrap().program, "codex --yolo");
+        let from = custom_from_agent(&agents.iter().find(|a| a.id == "claude").unwrap().clone());
+        assert_eq!(from.id, "claude");
+        assert_eq!(from.command, "claude");
+        assert_eq!(from.label.as_deref(), Some("Claude Code"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

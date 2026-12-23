@@ -18,8 +18,10 @@ One directory per plugin under the app config dir:
 | Windows | `%APPDATA%\dev.hivefield.terminal\plugins\<plugin-dir>\plugin.json` |
 
 Plugins are discovered at startup (folder-name order, then sorted for
-display) and re-read by the palette action **Reload configuration files**.
-Nested directories and files without `plugin.json` are ignored.
+display), re-read by the palette action **Reload configuration files**, and
+can be created, edited (multi-line JSON editor), disabled or deleted from
+**Settings → Plugins** (validation errors stay in the form). Nested
+directories and files without `plugin.json` are ignored.
 
 ## Manifest format
 

@@ -5,81 +5,15 @@ use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 
 use crate::commands::Command;
 
-/// Global shortcut (independent of terminal routing). Returns `None` if the
-/// chord is not a hiveField shortcut and should go to the shell.
+/// Global shortcut using the built-in default keybindings. Returns `None` if
+/// the chord is not a hiveField shortcut and should go to the shell.
 pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
-    let ctrl_shift = mods.control_key() && mods.shift_key();
-    let ctrl = mods.control_key();
-    // F1 works anywhere.
-    if let WKey::Named(NamedKey::F1) = key {
-        if !ctrl && !mods.alt_key() {
-            return Some(Command::Help);
-        }
-    }
-    if ctrl_shift && !mods.alt_key() {
-        match key {
-            WKey::Character(s) => {
-                let c = s.chars().next()?.to_ascii_lowercase();
-                return match c {
-                    't' => Some(Command::NewTab),
-                    'n' => Some(Command::NewWindow),
-                    'w' => Some(Command::ClosePane),
-                    'd' => Some(Command::SplitRight),
-                    'e' => Some(Command::SplitDown),
-                    'a' => Some(Command::BalancePanes),
-                    'm' => Some(Command::MaximizePane),
-                    'c' => Some(Command::Copy),
-                    'v' => Some(Command::Paste),
-                    'f' => Some(Command::Find),
-                    'g' => Some(Command::Git),
-                    'o' => Some(Command::OpenDirectory),
-                    'x' => Some(Command::Files),
-                    'b' => Some(Command::Broadcast),
-                    'u' => Some(Command::Todo),
-                    's' => Some(Command::SpecialKeys),
-                    'l' => Some(Command::Sidebar),
-                    'r' => Some(Command::RenameTab),
-                    'p' => Some(Command::Palette),
-                    ',' | '<' => Some(Command::Settings),
-                    'k' => Some(Command::NextTheme),
-                    'q' => Some(Command::Quit),
-                    '+' | '=' => Some(Command::ZoomIn),
-                    '-' | '_' => Some(Command::ZoomOut),
-                    '0' => Some(Command::ZoomReset),
-                    _ => None,
-                };
-            }
-            WKey::Named(NamedKey::Tab) => return Some(Command::PrevTab),
-            WKey::Named(NamedKey::PageUp) => return Some(Command::PrevTab),
-            WKey::Named(NamedKey::PageDown) => return Some(Command::NextTab),
-            WKey::Named(NamedKey::Home) => return Some(Command::ScrollTop),
-            WKey::Named(NamedKey::End) => return Some(Command::ScrollBottom),
-            WKey::Named(NamedKey::ArrowUp) => return Some(Command::PrevPrompt),
-            WKey::Named(NamedKey::ArrowDown) => return Some(Command::NextPrompt),
-            _ => {}
-        }
-    }
-    // Ctrl+Tab (no shift) cycles tabs; Ctrl+1..9/0 switch workspace slots.
-    if ctrl && !mods.shift_key() && !mods.alt_key() {
-        if let WKey::Named(NamedKey::Tab) = key {
-            return Some(Command::NextTab);
-        }
-        if let WKey::Character(s) = key {
-            let mut chars = s.chars();
-            if let (Some(c), None) = (chars.next(), chars.next()) {
-                if let Some(digit) = c.to_digit(10) {
-                    return Some(Command::Workspace(if digit == 0 { 10 } else { digit as u8 }));
-                }
-                if c.eq_ignore_ascii_case(&'v') {
-                    return Some(Command::Paste);
-                }
-            }
-        }
-    }
-    if ctrl && mods.alt_key() && !mods.shift_key() {
-        // no extra bindings
-    }
-    None
+    crate::keybindings::Keybindings::default().resolve(key, mods)
+}
+
+/// Global shortcut with user overrides applied.
+pub fn shortcut_with(key: &WKey, mods: ModifiersState, bindings: &crate::keybindings::Keybindings) -> Option<Command> {
+    bindings.resolve(key, mods)
 }
 
 /// Convert a winit key event into a terminal key + modifiers.

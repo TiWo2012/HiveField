@@ -51,9 +51,7 @@ pub fn load_snippets(config_dir: &Path) -> Vec<Snippet> {
     }
 }
 
-/// Save snippets as pretty JSON (used by tests and tooling; the app only reads
-/// the file).
-#[allow(dead_code)]
+/// Save snippets as pretty JSON.
 pub fn save_snippets(config_dir: &Path, snippets: &[Snippet]) -> std::io::Result<()> {
     std::fs::create_dir_all(config_dir)?;
     let json = serde_json::to_string_pretty(snippets).map_err(std::io::Error::other)?;

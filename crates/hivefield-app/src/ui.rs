@@ -314,14 +314,24 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     }
 }
 
-/// The General / Agents page tabs in the settings overlay title row.
-pub fn settings_tab_boxes(panel: Box2, scale: f32) -> (Box2, Box2) {
-    let w = 58.0 * scale;
+/// Labels and order of the settings overlay tabs.
+pub const SETTINGS_TABS: [&str; 6] = ["General", "Agents", "Snippets", "Envs", "Plugins", "Keys"];
+
+/// Geometry of every settings page tab in the title row, left to right.
+pub fn settings_tab_boxes_all(panel: Box2, scale: f32) -> [Box2; 6] {
+    let gap = 4.0 * scale;
+    let right = panel.x + panel.w - 40.0 * scale;
+    let left = panel.x + 92.0 * scale;
+    let w = (((right - left) - gap * 5.0) / 6.0).max(30.0 * scale);
     let h = 24.0 * scale;
     let y = panel.y + 8.0 * scale;
-    let agents = Box2::new(panel.x + panel.w - 38.0 * scale - w, y, w, h);
-    let general = Box2::new(agents.x - 6.0 * scale - w, y, w, h);
-    (general, agents)
+    std::array::from_fn(|i| Box2::new(left + i as f32 * (w + gap), y, w, h))
+}
+
+/// The General / Agents page tabs in the settings overlay title row.
+pub fn settings_tab_boxes(panel: Box2, scale: f32) -> (Box2, Box2) {
+    let tabs = settings_tab_boxes_all(panel, scale);
+    (tabs[0], tabs[1])
 }
 
 /// Geometry of the settings overlay's Agents page: default-agent stepper,
@@ -330,10 +340,12 @@ pub struct AgentsSettingsLayout {
     pub panel: Box2,
     pub tab_general: Box2,
     pub tab_agents: Box2,
+    pub tabs: [Box2; 6],
     pub close: Box2,
     pub default_agent_prev: Box2,
     pub default_agent_next: Box2,
     pub agent_rows: Vec<Box2>,
+    pub add_agent: Box2,
 }
 
 pub const AGENT_SETTINGS_ROW_H: f32 = 26.0;
@@ -342,11 +354,12 @@ pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, 
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
     let columns = 2usize;
     let row_count = agent_count.div_ceil(columns);
-    let h = (124.0 + row_count as f32 * AGENT_SETTINGS_ROW_H) * scale;
+    let h = (160.0 + row_count as f32 * AGENT_SETTINGS_ROW_H) * scale;
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
-    let (tab_general, tab_agents) = settings_tab_boxes(panel, scale);
+    let tabs = settings_tab_boxes_all(panel, scale);
+    let (tab_general, tab_agents) = (tabs[0], tabs[1]);
     let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
     let btn_w = 30.0 * scale;
     let btn_h = 24.0 * scale;
@@ -366,7 +379,152 @@ pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, 
             22.0 * scale,
         ));
     }
-    AgentsSettingsLayout { panel, tab_general, tab_agents, close, default_agent_prev, default_agent_next, agent_rows }
+    let add_agent = Box2::new(x + w - 136.0 * scale, y + h - 34.0 * scale, 120.0 * scale, 24.0 * scale);
+    AgentsSettingsLayout { panel, tab_general, tab_agents, tabs, close, default_agent_prev, default_agent_next, agent_rows, add_agent }
+}
+
+/// One row of a config list page: the row itself opens the edit form and the
+/// two small buttons on the right edit/delete the entry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListRowLayout {
+    pub row: Box2,
+    pub edit: Box2,
+    pub delete: Box2,
+}
+
+/// Geometry of the Snippets / Environments / Plugins settings pages: a
+/// scrollable single-column list with an Add button.
+pub struct ListSettingsLayout {
+    pub panel: Box2,
+    pub tabs: [Box2; 6],
+    pub close: Box2,
+    pub add: Box2,
+    pub add2: Box2,
+    pub rows: Vec<ListRowLayout>,
+    pub list: Box2,
+    pub row_h: f32,
+    pub visible: usize,
+    pub max_visible: usize,
+    pub hint_y: f32,
+}
+
+pub const LIST_SETTINGS_ROW_H: f32 = 28.0;
+pub const LIST_SETTINGS_MAX_ROWS: usize = 12;
+
+pub fn list_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count: usize) -> ListSettingsLayout {
+    let w = (560.0 * scale).min(window_w - 16.0 * scale);
+    let visible = item_count.clamp(1, LIST_SETTINGS_MAX_ROWS);
+    let h = (122.0 + visible as f32 * LIST_SETTINGS_ROW_H) * scale;
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let tabs = settings_tab_boxes_all(panel, scale);
+    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let add = Box2::new(x + w - 116.0 * scale, y + 44.0 * scale, 100.0 * scale, 24.0 * scale);
+    let add2 = Box2::new(x + w - 228.0 * scale, y + 44.0 * scale, 106.0 * scale, 24.0 * scale);
+    let list_y = y + 78.0 * scale;
+    let row_h = LIST_SETTINGS_ROW_H * scale;
+    let list = Box2::new(x + 12.0 * scale, list_y, w - 24.0 * scale, visible as f32 * row_h);
+    let mut rows = Vec::with_capacity(visible);
+    for i in 0..visible {
+        let ry = list_y + i as f32 * row_h;
+        let delete = Box2::new(x + w - 32.0 * scale, ry + 1.0 * scale, 22.0 * scale, 22.0 * scale);
+        let edit = Box2::new(delete.x - 52.0 * scale, ry + 1.0 * scale, 48.0 * scale, 22.0 * scale);
+        let row = Box2::new(x + 16.0 * scale, ry + 1.0 * scale, (edit.x - x - 16.0 * scale - 6.0 * scale).max(0.0), 22.0 * scale);
+        rows.push(ListRowLayout { row, edit, delete });
+    }
+    ListSettingsLayout {
+        panel,
+        tabs,
+        close,
+        add,
+        add2,
+        rows,
+        list,
+        row_h,
+        visible,
+        max_visible: LIST_SETTINGS_MAX_ROWS,
+        hint_y: y + h - 26.0 * scale,
+    }
+}
+
+/// Geometry of the Settings -> Keys page: scrollable command rows, click a
+/// row to capture a new chord, plus a "Reset all" button.
+pub struct KeybindingsSettingsLayout {
+    pub panel: Box2,
+    pub tabs: [Box2; 6],
+    pub close: Box2,
+    pub rows: Vec<Box2>,
+    pub list: Box2,
+    pub row_h: f32,
+    pub visible: usize,
+    pub max_visible: usize,
+    pub reset_all: Box2,
+    pub hint_y: f32,
+}
+
+pub const KEYBINDING_SETTINGS_ROW_H: f32 = 26.0;
+pub const KEYBINDING_SETTINGS_MAX_ROWS: usize = 13;
+
+pub fn keybindings_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count: usize) -> KeybindingsSettingsLayout {
+    let w = (520.0 * scale).min(window_w - 16.0 * scale);
+    let visible = item_count.clamp(1, KEYBINDING_SETTINGS_MAX_ROWS);
+    let h = (94.0 + visible as f32 * KEYBINDING_SETTINGS_ROW_H + 38.0) * scale;
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let tabs = settings_tab_boxes_all(panel, scale);
+    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let list_y = y + 54.0 * scale;
+    let row_h = KEYBINDING_SETTINGS_ROW_H * scale;
+    let list = Box2::new(x + 12.0 * scale, list_y, w - 24.0 * scale, visible as f32 * row_h);
+    let mut rows = Vec::with_capacity(visible);
+    for i in 0..visible {
+        rows.push(Box2::new(x + 16.0 * scale, list_y + i as f32 * row_h + 1.0 * scale, w - 32.0 * scale, 22.0 * scale));
+    }
+    let reset_all = Box2::new(x + w - 116.0 * scale, y + h - 34.0 * scale, 100.0 * scale, 24.0 * scale);
+    KeybindingsSettingsLayout {
+        panel,
+        tabs,
+        close,
+        rows,
+        list,
+        row_h,
+        visible,
+        max_visible: KEYBINDING_SETTINGS_MAX_ROWS,
+        reset_all,
+        hint_y: y + h - 22.0 * scale,
+    }
+}
+
+/// Modal form overlay geometry from the per-field heights (unscaled logical
+/// pixels: 30 for a single-line/toggle row, more for a multi-line editor).
+pub struct FormLayout {
+    pub panel: Box2,
+    pub fields: Vec<Box2>,
+    pub footer_y: f32,
+}
+
+/// Text field heights: single-line row height and per-line height for
+/// multi-line editors.
+pub const FORM_ROW_H: f32 = 32.0;
+pub const FORM_MULTILINE_LINE_H: f32 = 17.0;
+
+pub fn form_layout(window_w: f32, window_h: f32, scale: f32, field_heights: &[f32]) -> FormLayout {
+    let w = (560.0 * scale).min(window_w - 20.0 * scale);
+    let body: f32 = field_heights.iter().map(|h| (h + 6.0) * scale).sum::<f32>();
+    let h = (58.0 * scale + body + 34.0 * scale).min(window_h - 20.0 * scale);
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let mut fields = Vec::with_capacity(field_heights.len());
+    let mut cy = y + 42.0 * scale;
+    for h_logical in field_heights {
+        let fh = h_logical * scale;
+        fields.push(Box2::new(x + 10.0 * scale, cy, w - 20.0 * scale, fh));
+        cy += (h_logical + 6.0) * scale;
+    }
+    FormLayout { panel, fields, footer_y: y + h - 24.0 * scale }
 }
 
 /// Top tab bar, inset to the right of the sidebar when it is visible.
@@ -992,5 +1150,39 @@ mod tests {
         // Narrow window still yields a usable bar inside the window.
         let bar = search_bar(300.0, 34.0);
         assert!(bar.w >= 200.0 && bar.x >= 0.0 && bar.x + bar.w <= 300.0);
+    }
+
+    #[test]
+    fn settings_tabs_fit_six_pages_and_new_layouts_stay_on_screen() {
+        let g = settings_layout(1100.0, 700.0, 4, 1.0);
+        assert_eq!(SETTINGS_TABS.len(), 6);
+        let tabs = settings_tab_boxes_all(g.panel, 1.0);
+        assert!(tabs[0].x >= g.panel.x + 80.0);
+        for pair in tabs.windows(2) {
+            assert!(pair[1].x > pair[0].x);
+            assert!(pair[1].x + pair[1].w <= g.close.x + 0.01);
+        }
+        for l in [list_settings_layout(1100.0, 700.0, 1.0, 3), list_settings_layout(1100.0, 700.0, 1.0, 30)] {
+            assert!(l.panel.x >= 0.0 && l.panel.x + l.panel.w <= 1100.0);
+            assert!(l.panel.y >= 0.0 && l.panel.y + l.panel.h <= 700.0);
+            assert_eq!(l.rows.len(), l.visible);
+            assert!(l.visible <= l.max_visible);
+            for r in &l.rows {
+                assert!(r.row.x >= l.panel.x && r.delete.x + r.delete.w <= l.panel.x + l.panel.w);
+                assert!(r.row.x + r.row.w <= r.edit.x);
+            }
+            assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w);
+            assert!(l.add.x + l.add.w <= l.panel.x + l.panel.w);
+        }
+        let k = keybindings_settings_layout(1100.0, 700.0, 1.0, 55);
+        assert_eq!(k.rows.len(), k.max_visible);
+        assert!(k.panel.y >= 0.0 && k.panel.y + k.panel.h <= 700.0);
+        assert!(k.reset_all.y > k.list.y + k.list.h - 0.01);
+        let f = form_layout(1100.0, 700.0, 1.0, &[30.0, 30.0, 120.0]);
+        assert_eq!(f.fields.len(), 3);
+        assert!(f.fields[2].h > f.fields[0].h);
+        assert!(f.fields[2].y + f.fields[2].h < f.footer_y + 20.0);
+        let small = form_layout(300.0, 200.0, 1.0, &[30.0, 200.0]);
+        assert!(small.panel.w <= 300.0 && small.panel.h <= 200.0 && small.panel.x >= 0.0 && small.panel.y >= 0.0);
     }
 }

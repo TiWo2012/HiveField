@@ -84,10 +84,10 @@ Themes, zoom, fonts, ligatures, line height, opacity, default agent, worktree
 base directory and other settings persist under
 `<config>/dev.hivefield.terminal/native-settings.json`, alongside per-directory
 workspace layouts (`native-workspace-<hash>.json`), snippets, custom agents,
-environments, notification settings, tmux session settings and plugins.
-Run **Reload configuration files** in the command palette to re-read snippets,
-agents, environments, notifications, plugins, tmux settings and the default
-agent / visible agents / worktree base dir without restarting.
+environments, keybindings (`native-keybindings.json`), notification settings,
+tmux session settings and plugins. The Settings overlay edits snippets,
+agents, environments, plugins and keybindings directly; **Reload configuration
+files** in the command palette re-reads all config files without restarting.
 
 Control API clients and scripts can read `hivefield --api-info` for the
 loopback URL and bearer token; the web dashboard is served at that URL. See

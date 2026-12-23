@@ -19,7 +19,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, UserAttentionType, Window, WindowId};
 
-use crate::agents::{self, Agent};
+use crate::agents::{self, Agent, CustomAgent};
 use crate::awareness::{AgentState, Awareness};
 use crate::blocks::{self, BlockMark, CommandBlock};
 use crate::commands::{self, Command};
@@ -27,13 +27,15 @@ use crate::config::{self, PersistedSettings};
 use crate::envs::{self, EnvProfile};
 use crate::files::{self, FileEntry};
 use crate::gitinfo::{self, FileState, GitSummary};
+use crate::keybindings::{self, KeyChord, Keybindings};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
 use crate::notify::{self, NotificationConfig};
-use crate::nplugins::{self, PluginCommand};
+use crate::nplugins::{self, PluginCommand, PluginManifestSummary};
 use crate::session::{spawn_session, EventSink, Session, SpawnOptions, UserEvent};
 use crate::snippets::{self, Snippet};
 use crate::splash::{self, SplashHit, SplashLayout};
+use crate::text_input::TextInput;
 use crate::tmux;
 use crate::todo;
 use crate::transcript;
@@ -44,6 +46,7 @@ use crate::workspace_store::{self, SavedAxis, SavedLayout, SavedSlot, SavedTab, 
 use crate::Options;
 
 mod a11y;
+mod editors;
 
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -116,7 +119,7 @@ struct SearchUi {
 
 #[derive(Clone, Debug, PartialEq)]
 enum PaletteEntry {
-    Command { cmd: Command, label: &'static str, shortcut: &'static str },
+    Command { cmd: Command, label: &'static str, shortcut: String },
     Snippet { index: usize, label: String },
     Agent { index: usize, axis: Option<Axis>, label: String },
     Env { index: usize, axis: Option<Axis>, label: String },
@@ -146,21 +149,64 @@ impl PaletteEntry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum FormAction {
     AddDockerEnv,
     AddSshEnv,
+    EditEnv(usize),
+    AddSnippet,
+    EditSnippet(usize),
+    /// `None` adds a new custom agent; `Some(id)` edits that agent (built-in
+    /// agents become a custom override with the same id).
+    EditAgent(Option<String>),
+    AddPlugin,
+    EditPlugin(String),
     GitCommit,
     GitDiscardConfirm,
     EditWorktreeBase,
     SaveTranscript,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormFieldKind {
+    Text,
+    Multiline,
+    Toggle,
+}
+
+#[derive(Clone, Debug)]
+struct FormField {
+    label: String,
+    kind: FormFieldKind,
+    input: TextInput,
+    toggle: bool,
+}
+
+impl FormField {
+    fn text(label: &str, value: &str) -> Self {
+        Self { label: label.to_string(), kind: FormFieldKind::Text, input: TextInput::with_text(value, false), toggle: false }
+    }
+    fn multiline(label: &str, value: &str) -> Self {
+        Self { label: label.to_string(), kind: FormFieldKind::Multiline, input: TextInput::with_text(value, true), toggle: false }
+    }
+    fn toggle(label: &str, value: bool) -> Self {
+        Self { label: label.to_string(), kind: FormFieldKind::Toggle, input: TextInput::new(false), toggle: value }
+    }
+    fn value(&self) -> String {
+        self.input.text().trim().to_string()
+    }
+    fn raw(&self) -> &str {
+        self.input.text()
+    }
+}
+
+#[derive(Clone)]
 struct FormUi {
     title: String,
-    fields: Vec<(String, String)>,
+    fields: Vec<FormField>,
     current: usize,
     action: FormAction,
+    error: Option<String>,
 }
 
 struct PaletteUi {
@@ -233,6 +279,23 @@ struct AgentDropTarget {
 enum SettingsPage {
     General,
     Agents,
+    Snippets,
+    Envs,
+    Plugins,
+    Keybindings,
+}
+
+impl SettingsPage {
+    fn tab_index(self) -> usize {
+        match self {
+            SettingsPage::General => 0,
+            SettingsPage::Agents => 1,
+            SettingsPage::Snippets => 2,
+            SettingsPage::Envs => 3,
+            SettingsPage::Plugins => 4,
+            SettingsPage::Keybindings => 5,
+        }
+    }
 }
 
 struct RenameUi {
@@ -401,11 +464,16 @@ pub struct App {
     last_tab_click: Option<(Instant, usize)>,
     snippets: Vec<Snippet>,
     agents: Vec<Agent>,
+    custom_agents: Vec<CustomAgent>,
     envs: Vec<EnvProfile>,
     persistent: bool,
     tmux_available: Option<bool>,
     tmux_warned: bool,
     plugin_commands: Vec<PluginCommand>,
+    plugin_manifests: Vec<PluginManifestSummary>,
+    keybindings: Keybindings,
+    key_capture: Option<Command>,
+    settings_scroll: usize,
     sidebar_open: bool,
     sidebar_hover_open: bool,
     /// When the pointer entered the edge strip and started the reveal timer.
@@ -531,11 +599,17 @@ impl App {
         let auto_balance_panes = persisted.auto_balance_panes;
         let opacity = config::clamp_opacity(persisted.opacity);
         let snippets = config_dir.as_deref().map(snippets::load_snippets).unwrap_or_default();
+        let custom_agents = agents::load_custom_agents(config_dir.as_deref());
         let agents = agents::load_agents(config_dir.as_deref());
         let envs = config_dir.as_deref().map(envs::load_profiles).unwrap_or_default();
         let persistent = config_dir.as_deref().map(tmux::load_settings).unwrap_or_default().persistent;
         let notifications = config_dir.as_deref().map(notify::load_notifications).unwrap_or_default();
         let plugin_commands = nplugins::load_plugins(config_dir.as_deref());
+        let plugin_manifests = config_dir
+            .as_deref()
+            .map(|d| nplugins::list_plugin_manifests(&d.join(nplugins::PLUGINS_DIR)))
+            .unwrap_or_default();
+        let keybindings = config_dir.as_deref().map(keybindings::load_keybindings).unwrap_or_default();
         Self {
             options,
             proxy,
@@ -627,11 +701,16 @@ impl App {
             last_tab_click: None,
             snippets,
             agents,
+            custom_agents,
             envs,
             persistent,
             tmux_available: None,
             tmux_warned: false,
             plugin_commands,
+            plugin_manifests,
+            keybindings,
+            key_capture: None,
+            settings_scroll: 0,
             sidebar_open: false,
             sidebar_hover_open: false,
             sidebar_reveal_pending: None,
@@ -1803,181 +1882,6 @@ impl App {
         true
     }
 
-    fn open_form(&mut self, title: &str, fields: Vec<(String, String)>, action: FormAction) {
-        self.form = Some(FormUi { title: title.to_string(), fields, current: 0, action });
-        self.needs_redraw = true;
-    }
-
-    fn form_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
-        if self.form.is_none() {
-            return false;
-        }
-        let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
-        match key {
-            WKey::Named(NamedKey::Escape) if !ctrl_or_alt => {
-                self.form = None;
-            }
-            WKey::Named(NamedKey::Tab) | WKey::Named(NamedKey::ArrowDown) => {
-                if let Some(f) = self.form.as_mut() {
-                    f.current = (f.current + 1) % f.fields.len().max(1);
-                }
-            }
-            WKey::Named(NamedKey::ArrowUp) => {
-                if let Some(f) = self.form.as_mut() {
-                    let n = f.fields.len().max(1);
-                    f.current = (f.current + n - 1) % n;
-                }
-            }
-            WKey::Named(NamedKey::Enter) if !ctrl_or_alt => {
-                let advance = self.form.as_ref().map(|f| f.current + 1 < f.fields.len()).unwrap_or(false);
-                if advance {
-                    if let Some(f) = self.form.as_mut() {
-                        f.current += 1;
-                    }
-                } else {
-                    self.submit_form();
-                }
-            }
-            WKey::Named(NamedKey::Backspace) if !ctrl_or_alt => {
-                if let Some(f) = self.form.as_mut() {
-                    if let Some((_, v)) = f.fields.get_mut(f.current) {
-                        v.pop();
-                    }
-                }
-            }
-            WKey::Named(NamedKey::Space) if !ctrl_or_alt => {
-                if let Some(f) = self.form.as_mut() {
-                    if let Some((_, v)) = f.fields.get_mut(f.current) {
-                        v.push(' ');
-                    }
-                }
-            }
-            WKey::Character(c) if !ctrl_or_alt => {
-                if let Some(f) = self.form.as_mut() {
-                    if let Some((_, v)) = f.fields.get_mut(f.current) {
-                        v.push_str(c);
-                    }
-                }
-            }
-            _ => return true,
-        }
-        self.needs_redraw = true;
-        true
-    }
-
-    fn submit_form(&mut self) {
-        let Some(form) = self.form.take() else { return };
-        let value = |i: usize| form.fields.get(i).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
-        match form.action {
-            FormAction::AddDockerEnv => {
-                let profile = EnvProfile {
-                    name: value(0),
-                    kind: "docker".into(),
-                    image: value(1),
-                    docker_args: envs::split_args(&value(2)),
-                    mount_cwd: true,
-                    ..EnvProfile::default()
-                };
-                if let Err(e) = envs::validate(&profile) {
-                    self.toast = Some((format!("Invalid environment: {e}"), Instant::now()));
-                } else if profile.image.is_empty() {
-                    self.toast = Some(("Docker image is required".to_string(), Instant::now()));
-                } else {
-                    let name = profile.name.clone();
-                    self.envs.push(profile);
-                    self.save_envs();
-                    self.toast = Some((format!("Added Docker environment: {name}"), Instant::now()));
-                }
-            }
-            FormAction::AddSshEnv => {
-                let port: u16 = value(4).parse().unwrap_or(22);
-                let profile = EnvProfile {
-                    name: value(0),
-                    kind: "ssh".into(),
-                    host: value(1),
-                    user: value(2),
-                    remote_dir: value(3),
-                    port,
-                    identity_file: value(5),
-                    ..EnvProfile::default()
-                };
-                if let Err(e) = envs::validate(&profile) {
-                    self.toast = Some((format!("Invalid environment: {e}"), Instant::now()));
-                } else {
-                    let name = profile.name.clone();
-                    self.envs.push(profile);
-                    self.save_envs();
-                    self.toast = Some((format!("Added SSH environment: {name}"), Instant::now()));
-                }
-            }
-            FormAction::GitCommit => {
-                let message = value(0);
-                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
-                    self.toast = Some(("Git: no active directory".to_string(), Instant::now()));
-                    self.needs_redraw = true;
-                    return;
-                };
-                let msg = match gitinfo::commit_all(&dir, &message) {
-                    Ok(line) => format!("Git: {line}"),
-                    Err(e) => format!("Git commit failed: {e}"),
-                };
-                self.toast = Some((msg, Instant::now()));
-                self.git_query = None;
-            }
-            FormAction::GitDiscardConfirm => {
-                if !value(0).eq_ignore_ascii_case("yes") {
-                    self.toast = Some(("Git discard cancelled (type yes to confirm)".to_string(), Instant::now()));
-                } else if let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) {
-                    let msg = match gitinfo::discard_tracked_changes(&dir) {
-                        Ok(()) => "Git: discarded tracked changes".to_string(),
-                        Err(e) => format!("Git discard failed: {e}"),
-                    };
-                    self.toast = Some((msg, Instant::now()));
-                    self.git_query = None;
-                }
-            }
-            FormAction::SaveTranscript => {
-                let raw = value(0);
-                let Some(id) = self.active_pane_id() else {
-                    self.toast = Some(("No active pane to export".to_string(), Instant::now()));
-                    self.needs_redraw = true;
-                    return;
-                };
-                let text = self.panes.get(&id).map(|p| p.term.transcript()).unwrap_or_default();
-                if text.is_empty() {
-                    self.toast = Some(("Nothing to export in this pane".to_string(), Instant::now()));
-                    self.needs_redraw = true;
-                    return;
-                }
-                let cwd = self
-                    .pane_cwd(id)
-                    .or_else(|| self.panes.get(&id).and_then(|p| p.cwd.clone()))
-                    .unwrap_or_else(|| self.launch_dir.clone());
-                let home = dirs::home_dir();
-                let outcome = transcript::resolve_export_path(&raw, &cwd, home.as_deref())
-                    .and_then(|path| transcript::write_new(&path, &text).map(|()| path));
-                match outcome {
-                    Ok(path) => {
-                        let shown = files::display_path(&path, home.as_deref());
-                        self.toast = Some((format!("Saved transcript to {shown}"), Instant::now()));
-                    }
-                    Err(e) => {
-                        log::warn!("could not save transcript: {e}");
-                        self.toast = Some((format!("Could not save transcript: {e}"), Instant::now()));
-                    }
-                }
-            }
-            FormAction::EditWorktreeBase => {
-                let raw = value(0);
-                let base = worktree::resolve_base_dir(&raw);
-                self.worktree_base_dir = base.to_string_lossy().into_owned();
-                self.persist_settings();
-                self.toast = Some((format!("Worktree base dir: {}", self.worktree_base_dir), Instant::now()));
-            }
-        }
-        self.needs_redraw = true;
-    }
-
     fn save_envs(&mut self) {
         if let Some(dir) = &self.config_dir {
             if let Err(e) = envs::save_profiles(dir, &self.envs) {
@@ -2013,10 +1917,14 @@ impl App {
     fn reload_config(&mut self) {
         let Some(dir) = self.config_dir.clone() else { return };
         self.snippets = snippets::load_snippets(&dir);
+        self.custom_agents = agents::load_custom_agents(Some(&dir));
         self.agents = agents::load_agents(Some(&dir));
         self.envs = envs::load_profiles(&dir);
         self.notifications = notify::load_notifications(&dir);
         self.plugin_commands = nplugins::load_plugins(Some(&dir));
+        self.plugin_manifests = nplugins::list_plugin_manifests(&dir.join(nplugins::PLUGINS_DIR));
+        self.keybindings = keybindings::load_keybindings(&dir);
+        self.key_capture = None;
         self.persistent = tmux::load_settings(&dir).persistent;
         let settings = config::load_settings(&dir);
         self.default_agent = settings.default_agent;
@@ -2287,7 +2195,7 @@ impl App {
         if !self.todo_open {
             return false;
         }
-        if keys::shortcut(key, mods).is_some() {
+        if self.shortcut(key, mods).is_some() {
             return false;
         }
         let lay = self.todo_list_layout();
@@ -3204,7 +3112,7 @@ impl App {
         if self.dirpicker.is_none() {
             return false;
         }
-        if let Some(cmd) = keys::shortcut(key, mods) {
+        if let Some(cmd) = self.shortcut(key, mods) {
             // The shortcut chord wins over the modal. Ctrl+Shift+O closes the
             // picker when it is already open (and opens it otherwise).
             if cmd == Command::OpenDirectory {
@@ -3322,7 +3230,7 @@ impl App {
         if !self.files_open {
             return false;
         }
-        if keys::shortcut(key, mods).is_some() {
+        if self.shortcut(key, mods).is_some() {
             return false;
         }
         match key {
@@ -3464,7 +3372,7 @@ impl App {
         if self.search.is_none() {
             return false;
         }
-        if keys::shortcut(key, mods).is_some() {
+        if self.shortcut(key, mods).is_some() {
             return false;
         }
         // Alt+R toggles regex, Alt+C toggles case sensitivity, Alt+W whole word.
@@ -3536,7 +3444,7 @@ impl App {
             self.help_open = false;
             self.settings_open = false;
             self.menu = None;
-            let items = palette_entries_all("", &self.snippets, &self.agents, &self.envs, &self.plugin_commands);
+            let items = palette_entries_keybound("", &self.snippets, &self.agents, &self.envs, &self.plugin_commands, &self.keybindings);
             self.palette = Some(PaletteUi { query: String::new(), selected: 0, scroll: 0, items });
         }
         self.needs_redraw = true;
@@ -3547,7 +3455,7 @@ impl App {
             Some(p) => p.query.clone(),
             None => return,
         };
-        let items = palette_entries_all(&query, &self.snippets, &self.agents, &self.envs, &self.plugin_commands);
+        let items = palette_entries_keybound(&query, &self.snippets, &self.agents, &self.envs, &self.plugin_commands, &self.keybindings);
         if let Some(p) = self.palette.as_mut() {
             p.items = items;
             p.selected = 0;
@@ -3638,7 +3546,7 @@ impl App {
         self.help_open = false;
         self.settings_open = false;
         self.menu = None;
-        self.open_form("Save transcript", vec![("File path".to_string(), default_path)], FormAction::SaveTranscript);
+        self.open_form("Save transcript", vec![FormField::text("File path", &default_path)], FormAction::SaveTranscript);
     }
 
     fn copy_last_output(&mut self) {
@@ -3777,7 +3685,7 @@ impl App {
         if self.palette.is_none() {
             return false;
         }
-        if keys::shortcut(key, mods).is_some() {
+        if self.shortcut(key, mods).is_some() {
             return false;
         }
         let ctrl_or_alt = mods.control_key() || mods.alt_key() || mods.super_key();
@@ -3923,8 +3831,10 @@ impl App {
             Command::Palette => self.open_palette(),
             Command::Settings => {
                 self.settings_open = !self.settings_open;
+                self.key_capture = None;
                 if self.settings_open {
                     self.settings_page = SettingsPage::General;
+                    self.settings_scroll = 0;
                     self.sidebar_hover_open = false;
                     self.sidebar_reveal_pending = None;
                     self.palette = None;
@@ -4016,35 +3926,16 @@ impl App {
             Command::GitStageAll => self.git_stage_all(),
             Command::GitCommit => self.open_form(
                 "Git: commit all changes",
-                vec![("Message".to_string(), String::new())],
+                vec![FormField::text("Message", "")],
                 FormAction::GitCommit,
             ),
             Command::GitDiscard => self.open_form(
                 "Git: discard tracked changes",
-                vec![("Type yes to confirm".to_string(), String::new())],
+                vec![FormField::text("Type yes to confirm", "")],
                 FormAction::GitDiscardConfirm,
             ),
-            Command::AddDockerEnv => self.open_form(
-                "Add Docker environment",
-                vec![
-                    ("Name".to_string(), String::new()),
-                    ("Image".to_string(), "ubuntu:24.04".to_string()),
-                    ("Extra docker args".to_string(), String::new()),
-                ],
-                FormAction::AddDockerEnv,
-            ),
-            Command::AddSshEnv => self.open_form(
-                "Add SSH environment",
-                vec![
-                    ("Name".to_string(), String::new()),
-                    ("Host".to_string(), String::new()),
-                    ("User".to_string(), String::new()),
-                    ("Remote dir".to_string(), String::new()),
-                    ("Port".to_string(), "22".to_string()),
-                    ("Identity file".to_string(), String::new()),
-                ],
-                FormAction::AddSshEnv,
-            ),
+            Command::AddDockerEnv => self.open_env_form(None, "docker"),
+            Command::AddSshEnv => self.open_env_form(None, "ssh"),
             Command::Diagnostics => {
                 let blob = self.diagnostics_text();
                 if let Some(cb) = self.clipboard() {
@@ -4208,7 +4099,7 @@ impl App {
             }
             // Let global shortcuts through instead of requiring a throwaway
             // key just to dismiss the welcome screen.
-            if keys::shortcut(&key, mods).is_none() {
+            if self.shortcut(&key, mods).is_none() {
                 return;
             }
             self.splash = false;
@@ -4225,6 +4116,9 @@ impl App {
             return;
         }
         if self.rename.is_some() && self.rename_key(&key, mods) {
+            return;
+        }
+        if self.key_capture.is_some() && self.settings_open && self.settings_page == SettingsPage::Keybindings && self.key_capture_key(&key, mods) {
             return;
         }
         if let Some(menu) = self.menu.take() {
@@ -4268,12 +4162,16 @@ impl App {
             self.needs_redraw = true;
         }
         if self.settings_open {
-            if matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
+            if self.settings_key(&key, mods) {
+                return;
+            }
+            if matches!(key, WKey::Named(NamedKey::Escape)) && self.shortcut(&key, mods).is_none() {
                 self.settings_open = false;
+                self.key_capture = None;
                 self.needs_redraw = true;
                 return;
             }
-            if keys::shortcut(&key, mods).is_none() {
+            if self.shortcut(&key, mods).is_none() {
                 return;
             }
         }
@@ -4283,19 +4181,19 @@ impl App {
         if self.files_open && self.files_key(&key, mods) {
             return;
         }
-        if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && keys::shortcut(&key, mods).is_none() {
+        if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && self.shortcut(&key, mods).is_none() {
             self.git_panel_open = false;
             self.needs_redraw = true;
             return;
         }
         if self.help_open {
-            let closes = matches!(key, WKey::Named(NamedKey::Escape) | WKey::Named(NamedKey::F1)) || keys::shortcut(&key, mods) == Some(Command::Help);
+            let closes = matches!(key, WKey::Named(NamedKey::Escape) | WKey::Named(NamedKey::F1)) || self.shortcut(&key, mods) == Some(Command::Help);
             if closes {
                 self.help_open = false;
                 self.needs_redraw = true;
                 return;
             }
-            if keys::shortcut(&key, mods).is_none() {
+            if self.shortcut(&key, mods).is_none() {
                 return;
             }
         }
@@ -4305,7 +4203,7 @@ impl App {
         if self.search.is_some() && self.search_key(&key, mods) {
             return;
         }
-        if let Some(cmd) = keys::shortcut(&key, mods) {
+        if let Some(cmd) = self.shortcut(&key, mods) {
             self.run_command(cmd, event_loop);
             return;
         }
@@ -4336,10 +4234,36 @@ impl App {
     }
 
     fn on_ime_commit(&mut self, text: &str) {
-        if self.palette.is_some() || self.search.is_some() {
+        if text.is_empty() {
             return;
         }
-        if text.is_empty() {
+        if let Some(form) = self.form.as_mut() {
+            if let Some(field) = form.fields.get_mut(form.current) {
+                if field.kind != FormFieldKind::Toggle {
+                    field.input.insert(text);
+                }
+            }
+            form.error = None;
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(rename) = self.rename.as_mut() {
+            rename.text.push_str(&text.replace(['\r', '\n'], " "));
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some((_, prompt)) = self.ntfy_prompt.as_mut() {
+            prompt.push_str(&text.replace(['\r', '\n'], " "));
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(picker) = self.dirpicker.as_mut() {
+            picker.input.push_str(&text.replace(['\r', '\n'], " "));
+            picker.error = None;
+            self.needs_redraw = true;
+            return;
+        }
+        if self.palette.is_some() || self.search.is_some() {
             return;
         }
         let mut wrote = false;
@@ -4433,6 +4357,7 @@ impl App {
                     return;
                 }
                 if self.form.is_some() && left {
+                    self.form_click(x, y);
                     return;
                 }
                 if let Some(menu) = self.menu.take() {
@@ -4456,138 +4381,8 @@ impl App {
                     // what's under the pointer.
                 }
                 if self.settings_open && left {
-                    match self.settings_page {
-                        SettingsPage::General => {
-                            let lay = ui::settings_layout(self.width as f32, self.height as f32, Theme::all().len(), self.scale);
-                            if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
-                                self.settings_open = false;
-                                self.needs_redraw = true;
-                                return;
-                            }
-                            if lay.tab_agents.contains(x, y) {
-                                self.settings_page = SettingsPage::Agents;
-                                self.needs_redraw = true;
-                                return;
-                            }
-                            if lay.tab_general.contains(x, y) {
-                                return;
-                            }
-                            if let Some(idx) = lay.theme_rows.iter().position(|r| r.contains(x, y)) {
-                                self.apply_theme_index(idx);
-                                return;
-                            }
-                            if lay.font_minus.contains(x, y) {
-                                self.change_font_size(-1.0);
-                                return;
-                            }
-                            if lay.font_plus.contains(x, y) {
-                                self.change_font_size(1.0);
-                                return;
-                            }
-                            if lay.font_family_minus.contains(x, y) {
-                                self.cycle_font_family(-1);
-                                return;
-                            }
-                            if lay.font_family_plus.contains(x, y) {
-                                self.cycle_font_family(1);
-                                return;
-                            }
-                            if lay.line_minus.contains(x, y) {
-                                self.change_line_height(-0.1);
-                                return;
-                            }
-                            if lay.line_plus.contains(x, y) {
-                                self.change_line_height(0.1);
-                                return;
-                            }
-                            if lay.bold_prev.contains(x, y) {
-                                self.change_bold_weight(-1);
-                                return;
-                            }
-                            if lay.bold_next.contains(x, y) {
-                                self.change_bold_weight(1);
-                                return;
-                            }
-                            if lay.copy_on_select.contains(x, y) {
-                                let next = !self.copy_on_select;
-                                self.set_copy_on_select(next);
-                                return;
-                            }
-                            if lay.cursor_blink.contains(x, y) {
-                                let next = !self.cursor_blink;
-                                self.set_cursor_blink(next);
-                                return;
-                            }
-                            if lay.opacity_minus.contains(x, y) {
-                                self.change_opacity(-0.05);
-                                return;
-                            }
-                            if lay.opacity_plus.contains(x, y) {
-                                self.change_opacity(0.05);
-                                return;
-                            }
-                            if lay.ligatures.contains(x, y) {
-                                let next = !self.ligatures;
-                                self.set_ligatures(next);
-                                return;
-                            }
-                            if lay.desktop_notifications.contains(x, y) {
-                                let next = !self.notifications.desktop;
-                                self.set_desktop_notifications(next);
-                                return;
-                            }
-                            if lay.auto_balance_panes.contains(x, y) {
-                                let next = !self.auto_balance_panes;
-                                self.set_auto_balance_panes(next);
-                                return;
-                            }
-                            if lay.default_agent_prev.contains(x, y) {
-                                self.cycle_default_agent(-1);
-                                return;
-                            }
-                            if lay.default_agent_next.contains(x, y) {
-                                self.cycle_default_agent(1);
-                                return;
-                            }
-                            if lay.worktree_base.contains(x, y) {
-                                let current = self.worktree_base_dir.clone();
-                                self.open_form("Worktree base dir", vec![("Base dir".to_string(), current)], FormAction::EditWorktreeBase);
-                                return;
-                            }
-                            return;
-                        }
-                        SettingsPage::Agents => {
-                            let lay = ui::agents_settings_layout(self.width as f32, self.height as f32, self.agents.len(), self.scale);
-                            if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
-                                self.settings_open = false;
-                                self.needs_redraw = true;
-                                return;
-                            }
-                            if lay.tab_general.contains(x, y) {
-                                self.settings_page = SettingsPage::General;
-                                self.needs_redraw = true;
-                                return;
-                            }
-                            if lay.tab_agents.contains(x, y) {
-                                return;
-                            }
-                            if lay.default_agent_prev.contains(x, y) {
-                                self.cycle_default_agent(-1);
-                                return;
-                            }
-                            if lay.default_agent_next.contains(x, y) {
-                                self.cycle_default_agent(1);
-                                return;
-                            }
-                            if let Some(idx) = lay.agent_rows.iter().position(|r| r.contains(x, y)) {
-                                if let Some(id) = self.agents.get(idx).map(|a| a.id.clone()) {
-                                    self.toggle_visible_agent(&id);
-                                }
-                                return;
-                            }
-                            return;
-                        }
-                    }
+                    self.settings_click(x, y);
+                    return;
                 }
                 if self.todo_open {
                     let lay = self.todo_list_layout();
@@ -5022,6 +4817,9 @@ impl App {
             MouseScrollDelta::PixelDelta(p) => p.y as f32 / 24.0,
         };
         if lines == 0.0 {
+            return;
+        }
+        if self.settings_open && self.handle_settings_wheel(lines) {
             return;
         }
         let (x, y) = self.pointer;
@@ -6040,220 +5838,7 @@ impl App {
 
         // ---- settings overlay ----
         if self.settings_open {
-            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
-            match self.settings_page {
-                SettingsPage::General => {
-                    let themes = Theme::all();
-                    let lay = ui::settings_layout(self.width as f32, self.height as f32, themes.len(), scale);
-                    renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
-                    renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
-                    for (rect, label, active) in [
-                        (&lay.tab_general, "General", true),
-                        (&lay.tab_agents, "Agents", false),
-                    ] {
-                        if active {
-                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.24));
-                            renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent, 1.0 * scale);
-                        } else {
-                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                        }
-                        let tw = renderer.text_width(label, 12.0 * scale, 600);
-                        renderer.draw_text(
-                            rect.x + (rect.w - tw) / 2.0,
-                            rect.y + 4.0 * scale,
-                            label,
-                            12.0 * scale,
-                            600,
-                            if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) },
-                        );
-                    }
-                    renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 38.0 * scale, "Theme", UI_PX * scale, 700, theme.chrome_fg.scale_rgb(0.7));
-                    for (i, row) in lay.theme_rows.iter().enumerate() {
-                        let current = i == self.theme_index;
-                        if current {
-                            renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.22));
-                        }
-                        let label = format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
-                        renderer.draw_text(
-                            row.x + 8.0 * scale,
-                            row.y + 4.0 * scale,
-                            &label,
-                            UI_PX * scale,
-                            if current { 700 } else { 500 },
-                            theme.chrome_fg,
-                        );
-                    }
-                    let font_y = lay.font_minus.y;
-                    let font_label = format!("Font size: {:.0} px", self.font_size);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, font_y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
-                    for (rect, glyph) in [
-                        (&lay.font_minus, "−"),
-                        (&lay.font_plus, "+"),
-                        (&lay.font_family_minus, "‹"),
-                        (&lay.font_family_plus, "›"),
-                        (&lay.line_minus, "−"),
-                        (&lay.line_plus, "+"),
-                        (&lay.bold_prev, "‹"),
-                        (&lay.bold_next, "›"),
-                        (&lay.opacity_minus, "−"),
-                        (&lay.opacity_plus, "+"),
-                        (&lay.default_agent_prev, "‹"),
-                        (&lay.default_agent_next, "›"),
-                    ] {
-                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                        let gw = renderer.text_width(glyph, 15.0 * scale, 700);
-                        renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
-                    }
-                    let family_y = lay.font_family_minus.y;
-                    let family_label = format!("Font: {}", self.font_family_label());
-                    let family_label = truncate_ui(&mut renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, family_y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
-                    let line_y = lay.line_minus.y;
-                    let line_label = format!("Line height: {:.2}", self.line_height);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, line_y + 3.0 * scale, &line_label, UI_PX * scale, 500, theme.chrome_fg);
-                    let bold_y = lay.bold_prev.y;
-                    let bold_label = format!("Bold weight: {}", self.bold_weight);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, bold_y + 3.0 * scale, &bold_label, UI_PX * scale, 500, theme.chrome_fg);
-                    for (rect, label, checked) in [
-                        (&lay.copy_on_select, "Copy on select", self.copy_on_select),
-                        (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
-                        (&lay.ligatures, "Font ligatures", self.ligatures),
-                        (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
-                        (&lay.auto_balance_panes, "Auto-balance panes", self.auto_balance_panes),
-                    ] {
-                        renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
-                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                        if checked {
-                            renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
-                        }
-                    }
-                    let default_agent_y = lay.default_agent_prev.y;
-                    let default_agent_label = format!("New tab opens: {}", self.default_agent_label());
-                    let default_agent_label = truncate_ui(&mut renderer, &default_agent_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                    renderer.draw_text(
-                        lay.panel.x + 16.0 * scale,
-                        default_agent_y + 3.0 * scale,
-                        &default_agent_label,
-                        UI_PX * scale,
-                        500,
-                        theme.chrome_fg,
-                    );
-                    let worktree_y = lay.worktree_base.y;
-                    let worktree_label = format!("Worktree base dir: {}", self.worktree_base_dir);
-                    let worktree_label = truncate_ui(&mut renderer, &worktree_label, UI_PX * scale, 500, lay.panel.w - 100.0 * scale);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, worktree_y + 3.0 * scale, &worktree_label, UI_PX * scale, 500, theme.chrome_fg);
-                    let edit_label = "Edit…";
-                    let ew = renderer.text_width(edit_label, 12.0 * scale, 500);
-                    renderer.draw_text(lay.panel.x + lay.panel.w - ew - 16.0 * scale, worktree_y + 4.0 * scale, edit_label, 12.0 * scale, 500, theme.accent);
-                    let opacity_y = lay.opacity_minus.y;
-                    let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, opacity_y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
-                    let hint = if self.options.transparent {
-                        format!(
-                            "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  transparent window  ·  Esc close",
-                            self.zoom * 100.0
-                        )
-                    } else {
-                        format!(
-                            "Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  --transparent for desktop alpha  ·  Esc close",
-                            self.zoom * 100.0
-                        )
-                    };
-                    let hint = truncate_ui(&mut renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-                    renderer.draw_text(
-                        lay.panel.x + 16.0 * scale,
-                        lay.worktree_base.y + 34.0 * scale,
-                        &hint,
-                        11.5 * scale,
-                        400,
-                        theme.chrome_fg.scale_rgb(0.6),
-                    );
-                }
-                SettingsPage::Agents => {
-                    let lay = ui::agents_settings_layout(self.width as f32, self.height as f32, self.agents.len(), scale);
-                    renderer.fill_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.chrome_bg);
-                    renderer.stroke_rect(DrawRect::new(lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h), theme.accent, 1.0 * scale);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
-                    for (rect, label, active) in [
-                        (&lay.tab_general, "General", false),
-                        (&lay.tab_agents, "Agents", true),
-                    ] {
-                        if active {
-                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.24));
-                            renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent, 1.0 * scale);
-                        } else {
-                            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                        }
-                        let tw = renderer.text_width(label, 12.0 * scale, 600);
-                        renderer.draw_text(
-                            rect.x + (rect.w - tw) / 2.0,
-                            rect.y + 4.0 * scale,
-                            label,
-                            12.0 * scale,
-                            600,
-                            if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) },
-                        );
-                    }
-                    renderer.draw_text(lay.close.x + 5.0 * scale, lay.close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
-                    let default_y = lay.default_agent_prev.y;
-                    let default_label = format!("Default agent: {}", self.default_agent_label());
-                    let default_label = truncate_ui(&mut renderer, &default_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, default_y + 3.0 * scale, &default_label, UI_PX * scale, 500, theme.chrome_fg);
-                    for (rect, glyph) in [(&lay.default_agent_prev, "‹"), (&lay.default_agent_next, "›")] {
-                        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
-                        let gw = renderer.text_width(glyph, 15.0 * scale, 700);
-                        renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
-                    }
-                    renderer.draw_text(
-                        lay.panel.x + 16.0 * scale,
-                        lay.panel.y + 72.0 * scale,
-                        "Show in sidebar — click an agent to toggle it",
-                        11.5 * scale,
-                        400,
-                        theme.chrome_fg.scale_rgb(0.65),
-                    );
-                    let default_id = self.default_agent.as_deref();
-                    for (i, agent) in self.agents.iter().enumerate() {
-                        let Some(row) = lay.agent_rows.get(i) else { break };
-                        let is_default = default_id == Some(agent.id.as_str());
-                        let visible = self.agent_is_visible(&agent.id) || is_default;
-                        renderer.stroke_rect(DrawRect::new(row.x, row.y, 16.0 * scale, 16.0 * scale), theme.border, 1.0 * scale);
-                        if visible {
-                            renderer.draw_text(row.x + 2.0 * scale, row.y - 1.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
-                        }
-                        let prefix = if is_default { "★ " } else { "" };
-                        let label = format!("{prefix}{}", agent.label);
-                        let label = truncate_ui(
-                            &mut renderer,
-                            &label,
-                            12.5 * scale,
-                            if is_default { 700 } else { 500 },
-                            (row.w - 24.0 * scale).max(0.0),
-                        );
-                        let fg = if visible { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.45) };
-                        renderer.draw_text(
-                            row.x + 22.0 * scale,
-                            row.y - 1.0 * scale,
-                            &label,
-                            12.5 * scale,
-                            if is_default { 700 } else { 500 },
-                            fg,
-                        );
-                    }
-                    let hint = "Custom agents: native-agents.json · Default agent stays visible · Esc close";
-                    let hint = truncate_ui(&mut renderer, hint, 11.0 * scale, 400, lay.panel.w - 32.0 * scale);
-                    renderer.draw_text(
-                        lay.panel.x + 16.0 * scale,
-                        lay.panel.y + lay.panel.h - 22.0 * scale,
-                        &hint,
-                        11.0 * scale,
-                        400,
-                        theme.chrome_fg.scale_rgb(0.55),
-                    );
-                }
-            }
+            self.render_settings_overlay(&mut renderer, &theme, scale);
         }
 
         // ---- todo.txt panel ----
@@ -6359,8 +5944,11 @@ impl App {
             for (i, cmd) in Command::ALL.iter().enumerate() {
                 let ry = panel.y + (42.0 + i as f32 * 24.0) * scale;
                 renderer.draw_text(panel.x + 16.0 * scale, ry, cmd.label(), UI_PX * scale, 400, theme.chrome_fg);
-                let sw = renderer.text_width(cmd.shortcut(), UI_PX * scale, 500);
-                renderer.draw_text(panel.x + panel.w - sw - 16.0 * scale, ry, cmd.shortcut(), UI_PX * scale, 500, theme.accent);
+                let shortcut = self.keybindings.palette_shortcut(*cmd);
+                if !shortcut.is_empty() {
+                    let sw = renderer.text_width(&shortcut, UI_PX * scale, 500);
+                    renderer.draw_text(panel.x + panel.w - sw - 16.0 * scale, ry, &shortcut, UI_PX * scale, 500, theme.accent);
+                }
             }
         }
 
@@ -6425,27 +6013,8 @@ impl App {
         }
 
         // ---- form overlay (environment / git prompts) ----
-        if let Some(form) = self.form.as_ref() {
-            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
-            let w = (480.0 * scale).min(self.width as f32 - 20.0 * scale);
-            let h = ((64.0 + form.fields.len() as f32 * 32.0 + 24.0) * scale).min(self.height as f32 - 20.0 * scale);
-            let x = ((self.width as f32 - w) / 2.0).floor();
-            let y = ((self.height as f32 - h) / 2.0).floor();
-            renderer.fill_rect(DrawRect::new(x, y, w, h), theme.chrome_bg);
-            renderer.stroke_rect(DrawRect::new(x, y, w, h), theme.accent, 1.0 * scale);
-            renderer.draw_text(x + 16.0 * scale, y + 12.0 * scale, &form.title, 15.0 * scale, 700, theme.chrome_fg);
-            for (i, (label, value)) in form.fields.iter().enumerate() {
-                let fy = y + (46.0 + i as f32 * 32.0) * scale;
-                let active = i == form.current;
-                if active {
-                    renderer.fill_rect(DrawRect::new(x + 10.0 * scale, fy - 2.0 * scale, w - 20.0 * scale, 28.0 * scale), theme.accent.with_alpha(0.18));
-                }
-                renderer.draw_text(x + 16.0 * scale, fy + 3.0 * scale, &format!("{label}:"), UI_PX * scale, 600, if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) });
-                let shown = if value.is_empty() && !active { "—".to_string() } else { value.clone() };
-                let text = truncate_ui(&mut renderer, &shown, UI_PX * scale, 500, w - 200.0 * scale);
-                renderer.draw_text(x + 176.0 * scale, fy + 3.0 * scale, &text, UI_PX * scale, 500, theme.chrome_fg);
-            }
-            renderer.draw_text(x + 16.0 * scale, y + h - 24.0 * scale, "Tab/Enter next · Enter on last field submits · Esc cancels", 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+        if self.form.is_some() {
+            self.render_form_overlay(&mut renderer, &theme, scale);
         }
 
         // ---- splash / welcome overlay ----
@@ -6737,11 +6306,28 @@ fn palette_entries_all(
     envs: &[EnvProfile],
     plugins: &[PluginCommand],
 ) -> Vec<PaletteEntry> {
-    let mut out: Vec<PaletteEntry> = commands::palette_items(query)
-        .into_iter()
-        .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: cmd.shortcut() })
-        .collect();
+    palette_entries_keybound(query, snippets, agents, envs, plugins, &Keybindings::default())
+}
+
+fn palette_entries_keybound(
+    query: &str,
+    snippets: &[Snippet],
+    agents: &[Agent],
+    envs: &[EnvProfile],
+    plugins: &[PluginCommand],
+    keybindings: &Keybindings,
+) -> Vec<PaletteEntry> {
     let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
+    let mut out: Vec<PaletteEntry> = Command::ALL
+        .iter()
+        .copied()
+        .filter(|cmd| {
+            let shortcut = keybindings.palette_shortcut(*cmd);
+            let hay = format!("{} {}", cmd.label(), shortcut).to_lowercase();
+            terms.iter().all(|t| hay.contains(t))
+        })
+        .map(|cmd| PaletteEntry::Command { cmd, label: cmd.label(), shortcut: keybindings.palette_shortcut(cmd) })
+        .collect();
     for (index, snippet) in snippets.iter().enumerate() {
         let hay = format!("snippet {}", snippet.name).to_lowercase();
         if terms.iter().all(|t| hay.contains(t)) {

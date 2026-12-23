@@ -578,14 +578,17 @@ impl App {
                 let themes = Theme::all();
                 let lay = ui::settings_layout(self.width as f32, self.height as f32, themes.len(), scale);
                 b.set_bounds(dialog, lay.panel);
-                for (label, agents, rect) in [
-                    ("General", false, lay.tab_general),
-                    ("Agents", true, lay.tab_agents),
-                ] {
-                    let tab = b.add(dialog, if agents { "settings:tab:agents" } else { "settings:tab:general" }, Role::Tab, label);
-                    b.set_bounds(tab, rect);
-                    b.set_selected(tab, !agents);
-                    b.on_click(tab, AppAction::SettingsTab(agents));
+                let all_tabs = ui::settings_tab_boxes_all(lay.panel, scale);
+                for (i, (label, rect)) in ui::SETTINGS_TABS.iter().zip(all_tabs.iter()).enumerate() {
+                    let key = match i {
+                        0 => "settings:tab:general".to_string(),
+                        1 => "settings:tab:agents".to_string(),
+                        other => format!("settings:tab:{other}"),
+                    };
+                    let tab = b.add(dialog, key, Role::Tab, *label);
+                    b.set_bounds(tab, *rect);
+                    b.set_selected(tab, i == 0);
+                    b.on_click(tab, AppAction::SettingsTabIndex(i));
                 }
                 close(b, lay.close);
                 let heading = b.add(dialog, "settings:theme-label", Role::Heading, "Theme");
@@ -690,11 +693,16 @@ impl App {
             SettingsPage::Agents => {
                 let lay = ui::agents_settings_layout(self.width as f32, self.height as f32, self.agents.len(), scale);
                 b.set_bounds(dialog, lay.panel);
-                for (agents, label, rect) in [(false, "General", lay.tab_general), (true, "Agents", lay.tab_agents)] {
-                    let tab = b.add(dialog, if agents { "settings:tab:agents" } else { "settings:tab:general" }, Role::Tab, label);
-                    b.set_bounds(tab, rect);
-                    b.set_selected(tab, agents);
-                    b.on_click(tab, AppAction::SettingsTab(agents));
+                for (i, (label, rect)) in ui::SETTINGS_TABS.iter().zip(lay.tabs.iter()).enumerate() {
+                    let key = match i {
+                        0 => "settings:tab:general".to_string(),
+                        1 => "settings:tab:agents".to_string(),
+                        other => format!("settings:tab:{other}"),
+                    };
+                    let tab = b.add(dialog, key, Role::Tab, *label);
+                    b.set_bounds(tab, *rect);
+                    b.set_selected(tab, i == 1);
+                    b.on_click(tab, AppAction::SettingsTabIndex(i));
                 }
                 close(b, lay.close);
 
@@ -709,6 +717,9 @@ impl App {
                 b.on_click(agent, AppAction::DefaultAgentDelta(1));
 
                 let default_id = self.default_agent.as_deref();
+                let add_agent = b.add(dialog, "settings:add-agent", Role::Button, "Add agent…");
+                b.set_bounds(add_agent, lay.add_agent);
+                b.on_click(add_agent, AppAction::EditAgent(None));
                 for (i, agent) in self.agents.iter().enumerate() {
                     let Some(row) = lay.agent_rows.get(i) else { break };
                     let is_default = default_id == Some(agent.id.as_str());
@@ -721,7 +732,41 @@ impl App {
                         b.set_description(id, "Default agent — always visible in the sidebar");
                     }
                     b.on_click(id, AppAction::ToggleAgentVisible(agent.id.clone()));
+                    let edit = b.add(dialog, format!("settings:agent-edit:{}", agent.id), Role::Button, format!("Edit {}", agent.label));
+                    b.set_bounds(id, *row);
+                    b.on_click(edit, AppAction::EditAgent(Some(agent.id.clone())));
                 }
+            }
+            SettingsPage::Snippets
+            | SettingsPage::Envs
+            | SettingsPage::Plugins
+            | SettingsPage::Keybindings => {
+                let scale = self.scale;
+                let panel = match self.settings_page {
+                    SettingsPage::Snippets => ui::list_settings_layout(self.width as f32, self.height as f32, scale, self.snippets.len()).panel,
+                    SettingsPage::Envs => ui::list_settings_layout(self.width as f32, self.height as f32, scale, self.envs.len()).panel,
+                    SettingsPage::Plugins => ui::list_settings_layout(self.width as f32, self.height as f32, scale, self.plugin_manifests.len()).panel,
+                    SettingsPage::Keybindings => ui::keybindings_settings_layout(self.width as f32, self.height as f32, scale, Command::ALL.len()).panel,
+                    _ => unreachable!(),
+                };
+                b.set_bounds(dialog, panel);
+                let tabs = ui::settings_tab_boxes_all(panel, scale);
+                for (i, (label, rect)) in ui::SETTINGS_TABS.iter().zip(tabs.iter()).enumerate() {
+                    let id = b.add(dialog, format!("settings:tab:{i}"), Role::Tab, *label);
+                    b.set_bounds(id, *rect);
+                    b.set_selected(id, i == self.settings_page.tab_index());
+                    b.on_click(id, AppAction::SettingsTabIndex(i));
+                }
+                close(b, Box2::new(panel.x + panel.w - 34.0 * scale, panel.y + 8.0 * scale, 24.0 * scale, 24.0 * scale));
+                let heading = match self.settings_page {
+                    SettingsPage::Snippets => format!("Prompt snippets ({})", self.snippets.len()),
+                    SettingsPage::Envs => format!("Execution environments ({})", self.envs.len()),
+                    SettingsPage::Plugins => format!("Declarative plugins ({})", self.plugin_manifests.len()),
+                    SettingsPage::Keybindings => "Custom keybindings".to_string(),
+                    _ => String::new(),
+                };
+                let label = b.add_label(dialog, "settings:page-heading", heading);
+                b.set_bounds_xywh(label, panel.x + 16.0 * scale, panel.y + 40.0 * scale, panel.w - 32.0 * scale, 20.0 * scale);
             }
         }
     }
@@ -954,22 +999,35 @@ impl App {
     fn build_form_a11y(&mut self, b: &mut TreeBuilder) {
         let Some(form) = self.form.as_ref() else { return };
         let scale = self.scale;
-        let w = (480.0 * scale).min(self.width as f32 - 20.0 * scale);
-        let h = ((64.0 + form.fields.len() as f32 * 32.0 + 24.0) * scale).min(self.height as f32 - 20.0 * scale);
-        let x = ((self.width as f32 - w) / 2.0).floor();
-        let y = ((self.height as f32 - h) / 2.0).floor();
+        let heights: Vec<f32> = form
+            .fields
+            .iter()
+            .map(|f| match f.kind {
+                FormFieldKind::Multiline => 12.0 + f.input.line_count().clamp(3, 8) as f32 * ui::FORM_MULTILINE_LINE_H,
+                _ => 28.0,
+            })
+            .collect();
+        let lay = ui::form_layout(self.width as f32, self.height as f32, scale, &heights);
         let dialog = b.add(ROOT_ID, "form", Role::Dialog, form.title.clone());
-        b.set_bounds_xywh(dialog, x, y, w, h);
+        b.set_bounds(dialog, lay.panel);
         b.set_modal(dialog);
-        b.set_description(dialog, "Tab or Enter moves to the next field. Enter on the last field submits. Escape cancels.");
-        for (i, (label, value)) in form.fields.iter().enumerate() {
-            let fy = y + (46.0 + i as f32 * 32.0) * scale;
-            let id = b.add(dialog, format!("form:field:{i}"), Role::TextInput, label.clone());
-            b.set_bounds_xywh(id, x + 10.0 * scale, fy - 2.0 * scale, w - 20.0 * scale, 28.0 * scale);
-            b.set_value(id, value.clone());
-            b.on_set_value(id, TextTarget::FormField(i));
-            b.on_click(id, AppAction::FormSelect(i));
-            b.on_focus(id, AppAction::FormSelect(i));
+        b.set_description(dialog, "Tab moves between fields. Ctrl+Enter saves. Escape cancels.");
+        for (i, field) in form.fields.iter().enumerate() {
+            let Some(rect) = lay.fields.get(i) else { break };
+            if field.kind == FormFieldKind::Toggle {
+                let id = b.add(dialog, format!("form:field:{i}"), Role::CheckBox, field.label.clone());
+                b.set_bounds(id, *rect);
+                b.set_toggled(id, field.toggle);
+                b.on_click(id, AppAction::FormSelect(i));
+                b.on_focus(id, AppAction::FormSelect(i));
+            } else {
+                let id = b.add(dialog, format!("form:field:{i}"), Role::TextInput, field.label.clone());
+                b.set_bounds(id, *rect);
+                b.set_value(id, field.input.text().to_string());
+                b.on_set_value(id, TextTarget::FormField(i));
+                b.on_click(id, AppAction::FormSelect(i));
+                b.on_focus(id, AppAction::FormSelect(i));
+            }
         }
     }
 }
