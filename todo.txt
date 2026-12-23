@@ -86,3 +86,4 @@ x 2026-12-20 2026-12-20 add mouse copy in terminals (Shift+drag bypasses mouse r
 x 2026-12-20 2026-12-20 rework agent worktrees to /tmp/<repo>-<HHMM>-<DD>-<adjective>-<animal> names, checking for existing paths
 x 2026-12-20 2026-12-20 add an option to disable the auto pane balance
 x 2026-12-20 2026-12-20 add screen-reader accessibility tree (AccessKit) for the native UI and terminal panes
+x 2026-12-23 2026-12-23 fix pane text selection dragging in mouse-reporting apps (drag selects locally, clicks still pass through)

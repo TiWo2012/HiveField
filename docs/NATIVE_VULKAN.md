@@ -318,7 +318,7 @@ Test coverage by crate:
 | 10 built-in themes: Hive Dark/Light, Nord, Gruvbox Dark, Dracula, Monokai, One Dark, Tokyo Night, High Contrast Dark/Light | works |
 | Tabs, split panes, draggable dividers, tab drag-to-split, focus, close pane, tab cycling, rename, activity dot; auto-balance on split/close/merge/drop (disable in Settings, explicit Balance still works) | works |
 | Scrollback (10k lines), wheel scrolling, scrollbar drag/track, Ctrl+Shift+Home/End | works |
-| Selection (simple, double-click word, triple-click line, drag auto-scroll), copy/paste bracketed-paste aware, copy-on-select on drag/word/line (not a plain click), middle-click paste; Shift bypasses program mouse reporting for local selection/copy/click/wheel/scrollbar | works |
+| Selection (simple, double-click word, triple-click line, drag auto-scroll), copy/paste bracketed-paste aware, copy-on-select on drag/word/line (not a plain click), middle-click paste; in mouse-reporting panes a plain left drag still selects text locally while a click passes through to the program, and Shift bypasses program mouse reporting for local selection/copy/click/wheel/scrollbar | works |
 | Search bar (substring or regex, case-sensitive toggle, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
 | Command palette (multi-term substring filter over built-in commands, snippets, agents, environments, plugins) | works |
 | Zoom (50–300%), font family/size/line height/bold, cursor blink, opacity, desktop notifications, auto-balance panes, default agent, worktree base dir | works |

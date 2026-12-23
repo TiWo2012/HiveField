@@ -46,6 +46,9 @@ mod a11y;
 
 const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Dwell time in the left-edge strip before the auto-revealed sidebar opens,
+/// so pointer travel to select text near the pane's left edge does not grab it.
+const SIDEBAR_REVEAL_DELAY: Duration = Duration::from_millis(200);
 const UI_PX: f32 = 13.0;
 /// Maximum PTY bytes fed to any one pane's VT parser per frame. Output beyond
 /// this stays buffered in the session and is drained on following frames, so
@@ -314,6 +317,10 @@ pub struct App {
     needs_redraw: bool,
     pointer: (f32, f32),
     drag: Option<Drag>,
+    /// A left press in a mouse-reporting pane whose click is held back until
+    /// release: a drag turns it into local text selection, a click is still
+    /// forwarded to the program.
+    pending_remote_click: Option<PaneId>,
     clipboard: Option<arboard::Clipboard>,
     modifiers: ModifiersState,
     window_focused: bool,
@@ -382,6 +389,8 @@ pub struct App {
     plugin_commands: Vec<PluginCommand>,
     sidebar_open: bool,
     sidebar_hover_open: bool,
+    /// When the pointer entered the edge strip and started the reveal timer.
+    sidebar_reveal_pending: Option<Instant>,
     sidebar_scroll: usize,
     agent_scroll: usize,
     agent_press: Option<(SidebarSource, (f32, f32))>,
@@ -525,6 +534,7 @@ impl App {
             needs_redraw: true,
             pointer: (0.0, 0.0),
             drag: None,
+            pending_remote_click: None,
             clipboard: None,
             modifiers: ModifiersState::empty(),
             window_focused: true,
@@ -591,6 +601,7 @@ impl App {
             plugin_commands,
             sidebar_open: false,
             sidebar_hover_open: false,
+            sidebar_reveal_pending: None,
             sidebar_scroll: 0,
             agent_scroll: 0,
             agent_press: None,
@@ -670,10 +681,14 @@ impl App {
     }
 
     /// Recompute the transient edge-revealed sidebar state from the pointer.
+    /// Opening requires a short dwell in the edge strip and never happens while
+    /// a button is held, so starting or dragging a text selection near the
+    /// left edge of a pane is not stolen by the sidebar.
     fn update_sidebar_hover(&mut self) -> bool {
         if self.sidebar_open {
-            let changed = self.sidebar_hover_open;
+            let changed = self.sidebar_hover_open || self.sidebar_reveal_pending.is_some();
             self.sidebar_hover_open = false;
+            self.sidebar_reveal_pending = None;
             return changed;
         }
         let (x, y) = self.pointer;
@@ -694,14 +709,26 @@ impl App {
             || self.rename.is_some();
         // While dragging an agent, don't pop the sidebar back open over the
         // workspace drop target.
-        let reveal_edge = in_edge && self.agent_drag.is_none();
-        let should = !modal && (reveal_edge || inside);
-        if should != self.sidebar_hover_open {
-            self.sidebar_hover_open = should;
-            true
-        } else {
-            false
+        let reveal_edge = in_edge && self.agent_drag.is_none() && !self.left_down;
+        let wants = !modal && (reveal_edge || inside);
+        if !wants {
+            let changed = self.sidebar_hover_open || self.sidebar_reveal_pending.is_some();
+            self.sidebar_hover_open = false;
+            self.sidebar_reveal_pending = None;
+            return changed;
         }
+        if self.sidebar_hover_open {
+            self.sidebar_reveal_pending = None;
+            return false;
+        }
+        let now = Instant::now();
+        let since = *self.sidebar_reveal_pending.get_or_insert(now);
+        if now.duration_since(since) < SIDEBAR_REVEAL_DELAY {
+            return false;
+        }
+        self.sidebar_reveal_pending = None;
+        self.sidebar_hover_open = true;
+        true
     }
 
     /// Split target and preview rectangle for dropping an agent at `(x, y)`.
@@ -3532,6 +3559,7 @@ impl App {
                 if self.settings_open {
                     self.settings_page = SettingsPage::General;
                     self.sidebar_hover_open = false;
+                    self.sidebar_reveal_pending = None;
                     self.palette = None;
                     self.search = None;
                     self.help_open = false;
@@ -3585,6 +3613,7 @@ impl App {
             Command::Sidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 self.sidebar_hover_open = false;
+                self.sidebar_reveal_pending = None;
                 self.sidebar_scroll = 0;
                 self.agent_scroll = 0;
                 self.needs_redraw = true;
@@ -4377,7 +4406,12 @@ impl App {
                         }
                     }
                 }
-                if !local_mouse {
+                // In mouse-reporting panes a plain left click belongs to the
+                // program, but a left drag should still select text locally.
+                // Hold the press until release: a drag becomes a local
+                // selection, while a click is delivered to the program below.
+                let deferred_click = !local_mouse && !self.modifiers.control_key();
+                if !local_mouse && !deferred_click {
                     if let Some(hit) = self.cell_at(pane, x, y) {
                         self.send_mouse(pane, MouseEventKind::Press, mb, hit.col, hit.row);
                     }
@@ -4403,19 +4437,25 @@ impl App {
                 };
                 self.last_click = Some((now, pane, hit.row, hit.col, count));
                 if let Some(p) = self.panes.get_mut(&pane) {
-                    p.selection = match count {
-                        2 => Selection::word_at(&p.term, hit.abs_line, hit.col),
-                        3 => Some(Selection::line_at(hit.abs_line, hit.col)),
-                        _ => Some(Selection::new(hit.abs_line, hit.col, SelectionMode::Simple)),
+                    p.selection = if deferred_click {
+                        Some(Selection::new(hit.abs_line, hit.col, SelectionMode::Simple))
+                    } else {
+                        match count {
+                            2 => Selection::word_at(&p.term, hit.abs_line, hit.col),
+                            3 => Some(Selection::line_at(hit.abs_line, hit.col)),
+                            _ => Some(Selection::new(hit.abs_line, hit.col, SelectionMode::Simple)),
+                        }
                     };
-                    p.select_dragging = count == 1;
+                    p.select_dragging = deferred_click || count == 1;
                 }
+                self.pending_remote_click = deferred_click.then_some(pane);
                 self.drag = Some(Drag::Selection(pane));
                 self.needs_redraw = true;
             }
             ElementState::Released => {
                 self.left_down = false;
                 self.tab_press = None;
+                let pending_remote_click = self.pending_remote_click.take();
                 if left {
                     if let Some(drag) = self.agent_drag.take() {
                         self.drop_agent_drag(drag, x, y);
@@ -4448,12 +4488,28 @@ impl App {
                     return;
                 }
                 if let Some(Drag::Selection(pane)) = self.drag.take() {
-                    let copies = self.panes.get(&pane).and_then(|p| p.selection).map(|sel| !is_single_click(&sel)).unwrap_or(false);
-                    if let Some(p) = self.panes.get_mut(&pane) {
-                        p.select_dragging = false;
-                    }
-                    if copies && self.copy_on_select {
-                        self.copy_pane_selection(pane);
+                    let selection = self.panes.get(&pane).and_then(|p| p.selection);
+                    let single = selection.map(|sel| is_single_click(&sel)).unwrap_or(false);
+                    if pending_remote_click == Some(pane) && single {
+                        // The press was held back in case it became a drag; it
+                        // was only a click, so deliver it to the program now.
+                        if let Some(p) = self.panes.get_mut(&pane) {
+                            p.selection = None;
+                            p.select_dragging = false;
+                        }
+                        if let Some(hit) = self.cell_at(pane, x, y) {
+                            self.send_mouse(pane, MouseEventKind::Press, MouseButton::Left, hit.col, hit.row);
+                            self.send_mouse(pane, MouseEventKind::Release, MouseButton::Left, hit.col, hit.row);
+                        }
+                        self.needs_redraw = true;
+                    } else {
+                        let copies = selection.map(|sel| !is_single_click(&sel)).unwrap_or(false);
+                        if let Some(p) = self.panes.get_mut(&pane) {
+                            p.select_dragging = false;
+                        }
+                        if copies && self.copy_on_select {
+                            self.copy_pane_selection(pane);
+                        }
                     }
                 } else if let Some(pane) = self.pane_at(x, y) {
                     let mouse_mode = self.panes.get(&pane).map(|p| p.term.modes().mouse).unwrap_or(MouseMode::None);
@@ -6749,6 +6805,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::DroppedFile(path) => self.on_dropped_file(&path),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position.x as f32, position.y as f32),
             WindowEvent::CursorLeft { .. } => {
+                self.sidebar_reveal_pending = None;
                 if self.sidebar_hover_open && !self.sidebar_open {
                     self.sidebar_hover_open = false;
                     self.needs_redraw = true;
@@ -6813,6 +6870,9 @@ impl ApplicationHandler<UserEvent> for App {
         self.tick_git(self.git_panel_open);
         self.autoscroll_selection();
         let now = Instant::now();
+        if self.update_sidebar_hover() {
+            self.needs_redraw = true;
+        }
         let awareness_busy = self.tick_awareness(now);
         if self.cursor_blink && now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;
@@ -6832,6 +6892,9 @@ impl ApplicationHandler<UserEvent> for App {
         };
         if awareness_busy {
             deadline = deadline.min(now + Duration::from_millis(250));
+        }
+        if let Some(since) = self.sidebar_reveal_pending {
+            deadline = deadline.min(since + SIDEBAR_REVEAL_DELAY);
         }
         if matches!(self.drag, Some(Drag::Selection(_))) {
             deadline = deadline.min(Instant::now() + Duration::from_millis(30));

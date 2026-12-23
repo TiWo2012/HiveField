@@ -101,6 +101,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dragging inside a terminal pane now selects text even when the program has
+  mouse reporting enabled (for example full-screen agent TUIs): left presses
+  are held until release, drags become a local selection, and clicks are still
+  forwarded to the program. The auto-revealed sidebar waits for a short edge
+  dwell and stays out of the way while a button is held, so selections near
+  the left edge are not intercepted.
 - Pane rendering no longer goes mostly blank until refresh when the glyph atlas
   overflows mid-frame (ligature glyph bitmaps shared, bounded run cache, stale
   frames redrawn).
