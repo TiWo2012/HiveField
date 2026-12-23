@@ -59,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Panels**: left auto-revealed/pinnable sessions sidebar with agent drag
   sources and drag-to-split, file explorer (active pane's directory, shell-
   quoted path insertion), todo.txt panel (toggle completion, keyboard/wheel/
-  scrollbar scrolling), git status summary and changes overlay with palette
+  scrollbar scrolling, right-click/D/A task dispatch to independent agent tabs
+  with live assignment/activity badges), git status summary and changes overlay with palette
   stage-all/commit/discard-tracked actions, and a two-page settings overlay
   (General and Agents).
 - **Automation**: loopback-only HTTP control API on an ephemeral port with

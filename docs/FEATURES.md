@@ -198,6 +198,13 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   Space/Enter or clicking a row toggles completion, writing `x <today>` or
   restoring the creation date. Up/Down select, PageUp/PageDown scroll, Home/End
   jump, the wheel scrolls, and the scrollbar can be dragged. Esc closes.
+  Right-clicking a task (or `D` for the selected task, `A` for all open tasks)
+  opens an agent chooser that dispatches each task to its own independent agent
+  tab (normal worktree rules apply), types the task once the agent boots, and
+  shows a live `→ <agent> <activity glyph>` badge on the row. Dispatching does
+  not tick the task off; already-assigned tasks are skipped when dispatching
+  all, and the same dispatch is available from `GET /api/tasks` and
+  `POST /api/tasks/dispatch`.
 - **Git changes** (`Ctrl+Shift+G` or palette **Git changes**) — overlay on
   the right with branch, ahead/behind, change count and changed files with
   `A`/`M`/`?`/`U`/`R` state badges, refreshed in the background. The status

@@ -253,7 +253,7 @@ enum Drag {
     TodoScrollbar,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum MenuAction {
     Copy,
     Paste,
@@ -265,12 +265,25 @@ enum MenuAction {
     SplitDown,
     BalancePanes,
     ClosePane,
+    /// Open a second menu listing the agents to receive one task (`Some`) or
+    /// every open task (`None`).
+    TodoOpenAgentMenu(Option<String>),
+    /// Send a task (`Some`) or every open task (`None`) to one agent.
+    TodoDispatch { task: Option<String>, agent: usize },
+}
+
+/// A dispatched task waiting for its agent pane to boot before the task text
+/// is typed into the prompt.
+struct TodoPrompt {
+    pane: PaneId,
+    text: String,
+    due: Instant,
 }
 
 #[derive(Clone, Debug)]
 struct MenuItem {
     action: MenuAction,
-    label: &'static str,
+    label: String,
     shortcut: &'static str,
     enabled: bool,
 }
@@ -394,6 +407,8 @@ pub struct App {
     todo_selected: usize,
     todo_scroll: usize,
     todo_error: Option<String>,
+    todo_assignments: todo::TaskAssignments,
+    todo_prompts: Vec<TodoPrompt>,
     notifications: NotificationConfig,
 }
 
@@ -452,6 +467,18 @@ fn pane_label(p: &PaneState) -> String {
         "shell".to_string()
     } else {
         p.title.clone()
+    }
+}
+
+/// Live activity glyph shown beside a dispatched task's agent badge.
+fn assignment_glyph(state: Option<AgentState>) -> &'static str {
+    match state {
+        Some(AgentState::Waiting) => "✋",
+        Some(AgentState::Working) => "●",
+        Some(AgentState::Idle) => "✓",
+        Some(AgentState::Starting) => "…",
+        Some(AgentState::Exited) => "✕",
+        None => "",
     }
 }
 
@@ -603,6 +630,8 @@ impl App {
             todo_selected: 0,
             todo_scroll: 0,
             todo_error: None,
+            todo_assignments: todo::TaskAssignments::new(),
+            todo_prompts: Vec::new(),
             notifications,
         }
     }
@@ -1511,22 +1540,23 @@ impl App {
         }
         let has_block = self.panes.get(&pane).map(|p| blocks::last_block(&p.block_marks, &p.term).is_some()).unwrap_or(false);
         let items = vec![
-            MenuItem { action: MenuAction::Copy, label: "Copy", shortcut: "Ctrl+Shift+C", enabled: has_selection },
-            MenuItem { action: MenuAction::Paste, label: "Paste", shortcut: "Ctrl+Shift+V", enabled: true },
-            MenuItem { action: MenuAction::SelectAll, label: "Select all", shortcut: "", enabled: true },
-            MenuItem { action: MenuAction::ClearScrollback, label: "Clear scrollback", shortcut: "", enabled: has_scrollback },
-            MenuItem { action: MenuAction::CopyLastOutput, label: "Copy last command output", shortcut: "", enabled: has_block },
-            MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command", shortcut: "", enabled: has_block },
-            MenuItem { action: MenuAction::SplitRight, label: "Split right", shortcut: "Ctrl+Shift+D", enabled: true },
-            MenuItem { action: MenuAction::SplitDown, label: "Split down", shortcut: "Ctrl+Shift+E", enabled: true },
-            MenuItem { action: MenuAction::BalancePanes, label: "Balance panes", shortcut: "Ctrl+Shift+A", enabled: true },
-            MenuItem { action: MenuAction::ClosePane, label: "Close pane", shortcut: "Ctrl+Shift+W", enabled: true },
+            MenuItem { action: MenuAction::Copy, label: "Copy".to_string(), shortcut: "Ctrl+Shift+C", enabled: has_selection },
+            MenuItem { action: MenuAction::Paste, label: "Paste".to_string(), shortcut: "Ctrl+Shift+V", enabled: true },
+            MenuItem { action: MenuAction::SelectAll, label: "Select all".to_string(), shortcut: "", enabled: true },
+            MenuItem { action: MenuAction::ClearScrollback, label: "Clear scrollback".to_string(), shortcut: "", enabled: has_scrollback },
+            MenuItem { action: MenuAction::CopyLastOutput, label: "Copy last command output".to_string(), shortcut: "", enabled: has_block },
+            MenuItem { action: MenuAction::RerunLastCommand, label: "Rerun last command".to_string(), shortcut: "", enabled: has_block },
+            MenuItem { action: MenuAction::SplitRight, label: "Split right".to_string(), shortcut: "Ctrl+Shift+D", enabled: true },
+            MenuItem { action: MenuAction::SplitDown, label: "Split down".to_string(), shortcut: "Ctrl+Shift+E", enabled: true },
+            MenuItem { action: MenuAction::BalancePanes, label: "Balance panes".to_string(), shortcut: "Ctrl+Shift+A", enabled: true },
+            MenuItem { action: MenuAction::ClosePane, label: "Close pane".to_string(), shortcut: "Ctrl+Shift+W", enabled: true },
         ];
         self.menu = Some(ContextMenu { anchor: (x, y), items, hover: None });
         self.needs_redraw = true;
     }
 
     fn activate_menu(&mut self, action: MenuAction, event_loop: &ActiveEventLoop) {
+        let anchor = self.menu.as_ref().map(|m| m.anchor).unwrap_or((0.0, 0.0));
         self.menu = None;
         match action {
             MenuAction::Copy => self.copy_selection(),
@@ -1555,6 +1585,34 @@ impl App {
             MenuAction::SplitDown => self.split_active(Axis::Vertical),
             MenuAction::BalancePanes => self.balance_panes(),
             MenuAction::ClosePane => self.close_active_pane(),
+            MenuAction::TodoOpenAgentMenu(task) => {
+                self.open_todo_agent_chooser(task, anchor);
+            }
+            MenuAction::TodoDispatch { task, agent } => {
+                let cwd = self.todo_dir.clone().unwrap_or_else(|| self.todo_cwd());
+                if let Some(text) = task {
+                    if let Err(e) = self.dispatch_todo_task(&text, agent, &cwd) {
+                        self.toast = Some((format!("Could not dispatch task: {e}"), Instant::now()));
+                    }
+                } else {
+                    match self.dispatch_todo_all(&cwd, agent, false, None) {
+                        Ok(list) => {
+                            let label = self.agents.get(agent).map(|a| a.label.clone()).unwrap_or_else(|| "agent".into());
+                            self.toast = Some((
+                                format!(
+                                    "Dispatched {} task{} to {label}",
+                                    list.len(),
+                                    if list.len() == 1 { "" } else { "s" }
+                                ),
+                                Instant::now(),
+                            ));
+                        }
+                        Err(e) => {
+                            self.toast = Some((format!("Could not dispatch tasks: {e}"), Instant::now()));
+                        }
+                    }
+                }
+            }
         }
         let _ = event_loop;
         self.needs_redraw = true;
@@ -1994,6 +2052,142 @@ impl App {
         self.needs_redraw = true;
     }
 
+    /// Directory the todo panel/API works in: the open panel's directory,
+    /// otherwise the active pane's cwd, otherwise the launch directory.
+    fn todo_cwd(&self) -> PathBuf {
+        self.todo_dir
+            .clone()
+            .or_else(|| {
+                self.active_pane_id()
+                    .and_then(|p| self.pane_cwd(p))
+                    .filter(|d| d.is_dir())
+            })
+            .unwrap_or_else(|| self.launch_dir.clone())
+    }
+
+    fn open_todo_context_menu(&mut self, item_index: usize, x: f32, y: f32) {
+        let Some(item) = self.todo_items.get(item_index) else { return };
+        let text = todo::item_task_text(item);
+        let has_open = self.todo_items.iter().any(|i| !i.done);
+        let items = vec![
+            MenuItem {
+                action: MenuAction::TodoOpenAgentMenu(Some(text)),
+                label: "Send task to agent…".to_string(),
+                shortcut: "",
+                enabled: !item.done,
+            },
+            MenuItem {
+                action: MenuAction::TodoOpenAgentMenu(None),
+                label: "Dispatch open tasks to agent…".to_string(),
+                shortcut: "",
+                enabled: has_open,
+            },
+        ];
+        self.todo_selected = item_index;
+        self.menu = Some(ContextMenu { anchor: (x, y), items, hover: None });
+        self.needs_redraw = true;
+    }
+
+    fn open_todo_agent_chooser(&mut self, task: Option<String>, anchor: (f32, f32)) {
+        if self.agents.is_empty() {
+            self.toast = Some(("No agents configured".to_string(), Instant::now()));
+            return;
+        }
+        let items = self
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(i, agent)| MenuItem {
+                action: MenuAction::TodoDispatch { task: task.clone(), agent: i },
+                label: agent.label.clone(),
+                shortcut: "",
+                enabled: true,
+            })
+            .collect();
+        self.menu = Some(ContextMenu { anchor, items, hover: None });
+        self.needs_redraw = true;
+    }
+
+    /// Spawn a fresh independent agent pane/tab for one task, remember the
+    /// assignment, and queue the task text to be typed after the agent boots.
+    fn dispatch_todo_task(&mut self, text: &str, agent_index: usize, cwd: &std::path::Path) -> Result<todo::TaskAssignment, String> {
+        let task = text.trim();
+        if task.is_empty() {
+            return Err("cannot dispatch an empty task".to_string());
+        }
+        let agent = self.agents.get(agent_index).cloned().ok_or_else(|| "unknown agent".to_string())?;
+        let (cols, rows) = self.default_grid();
+        let pane = self.spawn_agent_pane(&agent, cols, rows, cwd)?;
+        self.tabs.push(Tab::new(pane));
+        self.active_tab = self.tabs.len() - 1;
+        self.focus_changed();
+        self.save_workspace();
+        let assignment = todo::TaskAssignment {
+            key: todo::task_key(task),
+            task: task.to_string(),
+            mode: agent.id.clone(),
+            label: agent.label.clone(),
+            pane,
+            at: todo::now_ms(),
+        };
+        self.todo_assignments.insert(assignment.clone());
+        self.todo_prompts.push(TodoPrompt { pane, text: task.to_string(), due: Instant::now() + todo::AGENT_BOOT });
+        self.needs_redraw = true;
+        Ok(assignment)
+    }
+
+    /// Dispatch the open tasks in `<cwd>/todo.txt`, one independent agent
+    /// tab per task. Already-assigned tasks are skipped unless
+    /// `include_assigned` is set; dispatching never ticks tasks off.
+    fn dispatch_todo_all(
+        &mut self,
+        cwd: &std::path::Path,
+        agent_index: usize,
+        include_assigned: bool,
+        texts: Option<&[String]>,
+    ) -> Result<Vec<todo::TaskAssignment>, String> {
+        let path = todo::todo_path(cwd);
+        let (_, items) = match todo::load(&path) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), Vec::new()),
+            Err(e) => return Err(format!("could not read todo.txt: {e}")),
+        };
+        let targets = todo::tasks_to_dispatch(&items, texts, include_assigned, &self.todo_assignments);
+        let mut out = Vec::new();
+        for text in targets {
+            out.push(self.dispatch_todo_task(&text, agent_index, cwd)?);
+        }
+        Ok(out)
+    }
+
+    /// Type queued task prompts into their agent panes once each has booted.
+    /// Returns the next pending deadline, if any, so the event loop wakes up.
+    fn tick_todo_prompts(&mut self, now: Instant) -> Option<Instant> {
+        if self.todo_prompts.is_empty() {
+            return None;
+        }
+        let mut next: Option<Instant> = None;
+        let mut remaining = Vec::new();
+        for prompt in self.todo_prompts.drain(..) {
+            if now < prompt.due {
+                next = Some(next.map_or(prompt.due, |n: Instant| n.min(prompt.due)));
+                remaining.push(prompt);
+                continue;
+            }
+            if let Some(pane) = self.panes.get_mut(&prompt.pane) {
+                if pane.exited.is_none() {
+                    // \r, not \n: TUI agents read raw-mode stdin where Enter is CR.
+                    let mut data = prompt.text.into_bytes();
+                    data.push(b'\r');
+                    pane.session.write(&data);
+                    pane.scroll_offset = 0;
+                }
+            }
+        }
+        self.todo_prompts = remaining;
+        next
+    }
+
     fn todo_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
         if !self.todo_open {
             return false;
@@ -2036,6 +2230,29 @@ impl App {
                 if total > 0 {
                     self.todo_selected = total - 1;
                     self.todo_scroll = ui::clamp_list_scroll(total, total, lay.visible);
+                }
+            }
+            WKey::Character(c)
+                if !mods.control_key()
+                    && !mods.alt_key()
+                    && !mods.super_key()
+                    && c.as_str().eq_ignore_ascii_case("d") =>
+            {
+                if total > 0 {
+                    let idx = self.todo_selected;
+                    let anchor = (lay.panel.x + 40.0 * self.scale, lay.panel.y + 50.0 * self.scale);
+                    self.open_todo_context_menu(idx, anchor.0, anchor.1);
+                }
+            }
+            WKey::Character(c)
+                if !mods.control_key()
+                    && !mods.alt_key()
+                    && !mods.super_key()
+                    && c.as_str().eq_ignore_ascii_case("a") =>
+            {
+                if self.todo_items.iter().any(|i| !i.done) {
+                    let anchor = (lay.panel.x + 40.0 * self.scale, lay.panel.y + 50.0 * self.scale);
+                    self.open_todo_agent_chooser(None, anchor);
                 }
             }
             WKey::Named(NamedKey::Enter) | WKey::Named(NamedKey::Space) => {
@@ -3850,7 +4067,7 @@ impl App {
                     if let Some(idx) = menu.hover {
                         if let Some(item) = menu.items.get(idx) {
                             if item.enabled {
-                                let action = item.action;
+                                let action = item.action.clone();
                                 self.activate_menu(action, event_loop);
                                 return;
                             }
@@ -4043,7 +4260,7 @@ impl App {
                         if let Some(idx) = ui::context_menu_item_at(panel, x, y, menu.items.len(), self.scale) {
                             if let Some(item) = menu.items.get(idx) {
                                 if item.enabled {
-                                    let action = item.action;
+                                    let action = item.action.clone();
                                     self.activate_menu(action, event_loop);
                                     return;
                                 }
@@ -4190,26 +4407,36 @@ impl App {
                         }
                     }
                 }
-                if self.todo_open && left {
+                if self.todo_open {
                     let lay = self.todo_list_layout();
                     if lay.panel.contains(x, y) {
                         let total = self.todo_items.len();
-                        if total > lay.visible && ui::todo_scrollbar_contains(lay, x, y, self.scale) {
-                            self.todo_scroll = ui::list_scroll_at(y, lay.list_y, lay.list_h, lay.visible, total);
-                            self.todo_clamp_selection_to_view(lay.visible);
-                            self.drag = Some(Drag::TodoScrollbar);
-                        } else if let Some(idx) = ui::list_row_at(lay.list_y, lay.list_h, y, self.todo_scroll, lay.row_h) {
-                            if idx < total {
-                                self.todo_selected = idx;
-                                self.toggle_todo(idx);
+                        if left {
+                            if total > lay.visible && ui::todo_scrollbar_contains(lay, x, y, self.scale) {
+                                self.todo_scroll = ui::list_scroll_at(y, lay.list_y, lay.list_h, lay.visible, total);
+                                self.todo_clamp_selection_to_view(lay.visible);
+                                self.drag = Some(Drag::TodoScrollbar);
+                            } else if let Some(idx) = ui::list_row_at(lay.list_y, lay.list_h, y, self.todo_scroll, lay.row_h) {
+                                if idx < total {
+                                    self.todo_selected = idx;
+                                    self.toggle_todo(idx);
+                                }
+                            }
+                        } else if mb == MouseButton::Right {
+                            if let Some(idx) = ui::list_row_at(lay.list_y, lay.list_h, y, self.todo_scroll, lay.row_h) {
+                                if idx < total {
+                                    self.open_todo_context_menu(idx, x, y);
+                                }
                             }
                         }
                         self.needs_redraw = true;
                         return;
                     }
-                    self.todo_open = false;
-                    self.needs_redraw = true;
-                    return;
+                    if left {
+                        self.todo_open = false;
+                        self.needs_redraw = true;
+                        return;
+                    }
                 }
                 if self.files_open && left {
                     let panel = ui::files_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom(), self.sidebar_inset());
@@ -5849,8 +6076,44 @@ impl App {
                 };
                 renderer.draw_text(panel.x + 12.0 * scale, ry + 4.0 * scale, mark, UI_PX * scale, 700, mark_color);
                 let fg = if item.done { theme.chrome_fg.scale_rgb(0.5) } else { theme.chrome_fg };
-                let label = truncate_ui(&mut renderer, &item.text, UI_PX * scale, if item.done { 400 } else { 500 }, panel.w - 64.0 * scale);
+                // Dispatched tasks carry an agent/activity badge on the right.
+                let text_for_assignment = todo::item_task_text(item);
+                let assignment = self.todo_assignments.get(&text_for_assignment);
+                let state = assignment.and_then(|a| match self.panes.get(&a.pane) {
+                    Some(p) if p.exited.is_some() => Some(AgentState::Exited),
+                    Some(p) => Some(p.awareness.peek(Instant::now())),
+                    None => None,
+                });
+                let badge_text = assignment.map(|a| {
+                    let glyph = assignment_glyph(state);
+                    if glyph.is_empty() {
+                        format!("→ {}", a.label)
+                    } else {
+                        format!("→ {} {}", a.label, glyph)
+                    }
+                });
+                let badge = badge_text.as_deref().map(|b| truncate_ui(&mut renderer, b, 10.5 * scale, 600, panel.w * 0.45));
+                let badge_w = badge.as_deref().map(|b| renderer.text_width(b, 10.5 * scale, 600)).unwrap_or(0.0);
+                let reserved = if badge.is_some() { badge_w + 12.0 * scale } else { 0.0 };
+                let label = truncate_ui(
+                    &mut renderer,
+                    &item.text,
+                    UI_PX * scale,
+                    if item.done { 400 } else { 500 },
+                    (panel.w - 64.0 * scale - reserved).max(40.0 * scale),
+                );
                 renderer.draw_text(panel.x + 42.0 * scale, ry + 4.0 * scale, &label, UI_PX * scale, if item.done { 400 } else { 500 }, fg);
+                if let Some(badge) = badge {
+                    let badge_color = match state {
+                        Some(AgentState::Working) => theme.accent,
+                        Some(AgentState::Waiting) => theme.palette[1],
+                        Some(AgentState::Starting) => theme.chrome_fg.scale_rgb(0.7),
+                        Some(AgentState::Idle) | Some(AgentState::Exited) => theme.chrome_fg.scale_rgb(0.45),
+                        None => theme.chrome_fg.scale_rgb(0.55),
+                    };
+                    let bx = panel.x + panel.w - 16.0 * scale - badge_w;
+                    renderer.draw_text(bx, ry + 5.0 * scale, &badge, 10.5 * scale, 600, badge_color);
+                }
             }
             if total > visible && list_h > 0.0 {
                 let track_w = 8.0 * scale;
@@ -5862,7 +6125,7 @@ impl App {
                 let thumb_y = list_y + (list_h - thumb_h) * frac.clamp(0.0, 1.0);
                 renderer.fill_rect(DrawRect::new(track_x + 2.0 * scale, thumb_y, 4.0 * scale, thumb_h), theme.accent.with_alpha(0.7));
             }
-            let hint = "Space/Enter toggle · Up/Down select · PgUp/PgDn scroll · Esc";
+            let hint = "Space toggle · D dispatch · A all · Right-click agent · Esc";
             renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 20.0 * scale, hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
         }
 
@@ -6048,7 +6311,7 @@ impl App {
                     renderer.fill_rect(DrawRect::new(panel.x + 4.0 * scale, ry, panel.w - 8.0 * scale, row_h), theme.accent.with_alpha(0.25));
                 }
                 let fg = if item.enabled { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.4) };
-                renderer.draw_text(panel.x + 14.0 * scale, ry + 5.0 * scale, item.label, UI_PX * scale, if hovered { 700 } else { 500 }, fg);
+                renderer.draw_text(panel.x + 14.0 * scale, ry + 5.0 * scale, &item.label, UI_PX * scale, if hovered { 700 } else { 500 }, fg);
                 if !item.shortcut.is_empty() {
                     let sw = renderer.text_width(item.shortcut, UI_PX * scale, 400);
                     renderer.draw_text(panel.x + panel.w - sw - 12.0 * scale, ry + 5.0 * scale, item.shortcut, UI_PX * scale, 400, fg.scale_rgb(0.8));
@@ -6488,6 +6751,60 @@ impl App {
         }
     }
 
+    fn todo_assignment_json(&self, a: &todo::TaskAssignment) -> serde_json::Value {
+        use serde_json::json;
+        let (state, reason) = match self.panes.get(&a.pane) {
+            Some(p) => {
+                let state = if p.exited.is_some() {
+                    AgentState::Exited
+                } else {
+                    p.awareness.peek(Instant::now())
+                };
+                (state.label().to_string(), Some(p.awareness.reason().to_string()))
+            }
+            None => ("unknown".to_string(), None),
+        };
+        json!({
+            "key": a.key,
+            "task": a.task,
+            "mode": a.mode,
+            "label": a.label,
+            "pane": a.pane,
+            "at": a.at,
+            "state": state,
+            "reason": reason,
+        })
+    }
+
+    fn api_tasks_snapshot(&self, cwd: &std::path::Path) -> serde_json::Value {
+        use serde_json::json;
+        let path = todo::todo_path(cwd);
+        let items = match todo::load(&path) {
+            Ok((_, items)) => items,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(_) => Vec::new(),
+        };
+        let tasks: Vec<serde_json::Value> = items
+            .iter()
+            .map(|item| {
+                let task = todo::item_task_text(item);
+                let assignment = self.todo_assignments.get(&task).map(|a| self.todo_assignment_json(a));
+                json!({
+                    "line": item.line,
+                    "text": item.text,
+                    "raw": item.raw,
+                    "done": item.done,
+                    "completion_date": item.completion_date,
+                    "assignment": assignment,
+                })
+            })
+            .collect();
+        json!({
+            "cwd": cwd.display().to_string(),
+            "tasks": tasks,
+        })
+    }
+
     fn api_close_pane_id(&mut self, id: PaneId) -> bool {
         let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return false };
         let tab_stays = self.tabs[tab_index].remove_pane(id, self.auto_balance_panes);
@@ -6517,6 +6834,65 @@ impl App {
         use serde_json::{json, Value};
         let body = || request.body.clone().unwrap_or_else(|| json!({}));
         match request.route {
+            Route::Tasks => {
+                let cwd = crate::control_api::query_param(&request.query, "cwd")
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.todo_cwd());
+                ApiResponse::ok(self.api_tasks_snapshot(&cwd))
+            }
+            Route::DispatchTasks => {
+                let body = body();
+                let cwd = match body.get("cwd") {
+                    None | Some(Value::Null) => self.todo_cwd(),
+                    Some(Value::String(s)) if !s.trim().is_empty() => PathBuf::from(s.trim()),
+                    Some(_) => return ApiResponse::error(400, "field \"cwd\" must be a non-empty string"),
+                };
+                let mode = match body.get("mode").or_else(|| body.get("agent")) {
+                    Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
+                    Some(Value::Null) | None => match &self.default_agent {
+                        Some(id) => id.clone(),
+                        None => return ApiResponse::error(400, "missing field: mode (no default agent configured)"),
+                    },
+                    Some(_) => return ApiResponse::error(400, "field \"mode\" must be a string"),
+                };
+                if mode == "raw" || mode == "shell" || mode == "todotxt" {
+                    return ApiResponse::error(400, format!("mode '{mode}' cannot receive a task"));
+                }
+                let Some(agent_index) = self.agents.iter().position(|a| a.id == mode) else {
+                    return ApiResponse::error(400, format!("unknown agent: {mode}"));
+                };
+                let include_assigned = match body.get("includeAssigned") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(b)) => *b,
+                    Some(_) => return ApiResponse::error(400, "field \"includeAssigned\" must be a boolean"),
+                };
+                let texts: Option<Vec<String>> = match body.get("texts") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Array(values)) => {
+                        let mut out = Vec::new();
+                        for v in values {
+                            let Some(s) = v.as_str() else {
+                                return ApiResponse::error(400, "field \"texts\" must be an array of strings");
+                            };
+                            out.push(s.to_string());
+                        }
+                        Some(out)
+                    }
+                    Some(_) => return ApiResponse::error(400, "field \"texts\" must be an array of strings"),
+                };
+                match self.dispatch_todo_all(&cwd, agent_index, include_assigned, texts.as_deref()) {
+                    Ok(dispatched) => {
+                        let dispatched: Vec<Value> = dispatched.iter().map(|a| self.todo_assignment_json(a)).collect();
+                        ApiResponse::ok(json!({
+                            "cwd": cwd.display().to_string(),
+                            "mode": mode,
+                            "dispatched": dispatched,
+                        }))
+                    }
+                    Err(e) => ApiResponse::error(500, e),
+                }
+            }
             Route::Status => ApiResponse::ok(self.api_status_snapshot().to_json()),
             Route::Panes => ApiResponse::ok(panes_json(&self.api_panes_snapshot())),
             Route::Tabs => ApiResponse::ok(tabs_json(&self.api_tabs_snapshot())),
@@ -6814,6 +7190,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.autoscroll_selection();
         let now = Instant::now();
         let awareness_busy = self.tick_awareness(now);
+        let todo_prompt_due = self.tick_todo_prompts(now);
         if self.cursor_blink && now.duration_since(self.last_blink) >= BLINK {
             self.last_blink = now;
             self.cursor_on = !self.cursor_on;
@@ -6832,6 +7209,9 @@ impl ApplicationHandler<UserEvent> for App {
         };
         if awareness_busy {
             deadline = deadline.min(now + Duration::from_millis(250));
+        }
+        if let Some(due) = todo_prompt_due {
+            deadline = deadline.min(due);
         }
         if matches!(self.drag, Some(Drag::Selection(_))) {
             deadline = deadline.min(Instant::now() + Duration::from_millis(30));
@@ -6885,7 +7265,7 @@ mod tests {
         enabled
             .iter()
             .enumerate()
-            .map(|(_i, e)| MenuItem { action: MenuAction::Copy, label: "x", shortcut: "", enabled: *e })
+            .map(|(_i, e)| MenuItem { action: MenuAction::Copy, label: "x".to_string(), shortcut: "", enabled: *e })
             .collect()
     }
 
@@ -6948,6 +7328,16 @@ mod tests {
         let one = items(&[false, true, false]);
         assert_eq!(next_enabled(&one, Some(1)), Some(1));
         assert_eq!(prev_enabled(&one, Some(1)), Some(1));
+    }
+
+    #[test]
+    fn assignment_glyphs_cover_each_agent_state() {
+        assert_eq!(assignment_glyph(Some(AgentState::Waiting)), "✋");
+        assert_eq!(assignment_glyph(Some(AgentState::Working)), "●");
+        assert_eq!(assignment_glyph(Some(AgentState::Idle)), "✓");
+        assert_eq!(assignment_glyph(Some(AgentState::Starting)), "…");
+        assert_eq!(assignment_glyph(Some(AgentState::Exited)), "✕");
+        assert_eq!(assignment_glyph(None), "");
     }
 
     #[test]

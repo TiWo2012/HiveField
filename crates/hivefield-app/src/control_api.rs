@@ -254,6 +254,57 @@ pub enum Route {
     GetSettings,
     PatchSettings,
     Accessibility,
+    Tasks,
+    DispatchTasks,
+}
+
+/// Decode one `application/x-www-form-urlencoded` query value (`+` is space,
+/// `%XX` is a byte). Invalid escapes are kept literally.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = |b: u8| -> Option<u8> {
+                    match b {
+                        b'0'..=b'9' => Some(b - b'0'),
+                        b'a'..=b'f' => Some(b - b'a' + 10),
+                        b'A'..=b'F' => Some(b - b'A' + 10),
+                        _ => None,
+                    }
+                };
+                if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                    out.push(hi << 4 | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Read one query-string parameter (`?cwd=%2Ftmp%2Fproject`).
+pub fn query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(k) == key {
+            return Some(percent_decode(v));
+        }
+    }
+    None
 }
 
 pub enum RouteMatch {
@@ -289,13 +340,15 @@ pub fn match_route(method: &str, path: &str) -> RouteMatch {
             _ => RouteMatch::MethodNotAllowed(&["GET", "PATCH"]),
         },
         "/api/accessibility" => allow(method, &["GET"], Route::Accessibility),
+        "/api/tasks" => allow(method, &["GET"], Route::Tasks),
+        "/api/tasks/dispatch" => allow(method, &["POST"], Route::DispatchTasks),
         _ => RouteMatch::NotFound,
     }
 }
 
 /// Routes whose request body must be a JSON object.
 fn route_takes_json(route: Route) -> bool {
-    matches!(route, Route::SplitPane | Route::ClosePane | Route::Input | Route::PatchSettings)
+    matches!(route, Route::SplitPane | Route::ClosePane | Route::Input | Route::PatchSettings | Route::DispatchTasks)
 }
 
 #[derive(Clone, Debug)]
@@ -809,6 +862,8 @@ mod tests {
                 Route::GetSettings => ApiResponse::ok(json!({ "ok": true, "route": "get-settings" })),
                 Route::PatchSettings => ApiResponse::ok(json!({ "ok": true, "route": "patch-settings" })),
                 Route::Accessibility => ApiResponse::ok(json!({ "ok": true, "route": "accessibility" })),
+                Route::Tasks => ApiResponse::ok(json!({ "ok": true, "route": "tasks" })),
+                Route::DispatchTasks => ApiResponse::ok(json!({ "ok": true, "route": "dispatch-tasks" })),
             }
         }
     }
@@ -866,6 +921,15 @@ mod tests {
         assert!(!host_allowed("evil.example:4777"));
         assert!(!host_allowed("127.0.0.1.evil.example"));
         assert!(!host_allowed(""));
+    }
+
+    #[test]
+    fn query_param_decodes_percent_and_plus() {
+        assert_eq!(query_param("cwd=%2Ftmp%2Fmy+project&x=1", "cwd").as_deref(), Some("/tmp/my project"));
+        assert_eq!(query_param("a=1&b=two%20words", "b").as_deref(), Some("two words"));
+        assert_eq!(query_param("flag&b=", "flag").as_deref(), Some(""));
+        assert_eq!(query_param("", "cwd"), None);
+        assert_eq!(query_param("bad=%zz", "bad").as_deref(), Some("%zz"));
     }
 
     #[test]
@@ -935,6 +999,8 @@ mod tests {
             ("GET", "/api/settings", "", "get-settings"),
             ("PATCH", "/api/settings", "{\"zoom\":1.25}", "patch-settings"),
             ("GET", "/api/accessibility", "", "accessibility"),
+            ("GET", "/api/tasks?cwd=%2Ftmp%2Fproject", "", "tasks"),
+            ("POST", "/api/tasks/dispatch", "{\"mode\":\"codex\"}", "dispatch-tasks"),
         ];
         for (method, path, body, route) in cases {
             let raw = format!(
@@ -946,9 +1012,11 @@ mod tests {
             assert_eq!(body_json(&response)["route"], route, "{method} {path}");
         }
         let seen = handler.seen();
-        assert_eq!(seen.len(), 10);
+        assert_eq!(seen.len(), 12);
         let split = seen.iter().find(|r| r.route == Route::SplitPane).unwrap();
         assert_eq!(split.body.as_ref().unwrap()["axis"], "horizontal");
+        let tasks = seen.iter().find(|r| r.route == Route::Tasks).unwrap();
+        assert_eq!(query_param(&tasks.query, "cwd").as_deref(), Some("/tmp/project"));
         let patch = seen.iter().find(|r| r.route == Route::PatchSettings).unwrap();
         assert_eq!(patch.body.as_ref().unwrap()["zoom"], 1.25);
     }

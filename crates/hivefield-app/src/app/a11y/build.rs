@@ -733,7 +733,7 @@ impl App {
             .unwrap_or_default();
         let region = b.add(ROOT_ID, "todo", Role::Complementary, format!("Todo.txt — {dir_text}"));
         b.set_bounds(region, lay.panel);
-        b.set_description(region, "Space or Enter toggles the selected task. Up and Down select. Page Up and Page Down scroll. Escape closes.");
+        b.set_description(region, "Space or Enter toggles the selected task. D opens the dispatch menu for the selected task, A for all open tasks. Up and Down select. Page Up and Page Down scroll. Escape closes.");
         let list = b.add(region, "todo:list", Role::List, "Tasks");
         let list_y = lay.list_y;
         let list_h = lay.list_h;
@@ -756,6 +756,15 @@ impl App {
             }
             b.set_toggled(id, item.done);
             b.set_selected(id, i == self.todo_selected);
+            let task_text = todo::item_task_text(item);
+            if let Some(a) = self.todo_assignments.get(&task_text) {
+                let state = match self.panes.get(&a.pane) {
+                    Some(p) if p.exited.is_some() => AgentState::Exited.label(),
+                    Some(p) => p.awareness.peek(Instant::now()).label(),
+                    None => "unknown",
+                };
+                b.set_description(id, format!("Dispatched to {} ({})", a.label, state));
+            }
             b.on_click(id, AppAction::TodoToggle(i));
             b.on_focus(id, AppAction::TodoSelect(i));
         }
@@ -925,7 +934,7 @@ impl App {
         b.set_modal(menu_id);
         let row_h = ui::MENU_ITEM_H * scale;
         for (i, item) in menu.items.iter().enumerate() {
-            let id = b.add(menu_id, format!("menu:item:{i}"), Role::MenuItem, item.label);
+            let id = b.add(menu_id, format!("menu:item:{i}"), Role::MenuItem, item.label.clone());
             b.set_bounds_xywh(id, panel.x + 4.0 * scale, panel.y + (ui::MENU_PAD + i as f32 * ui::MENU_ITEM_H) * scale, (panel.w - 8.0 * scale).max(0.0), row_h);
             b.set_disabled(id, !item.enabled);
             b.set_selected(id, menu.hover == Some(i));

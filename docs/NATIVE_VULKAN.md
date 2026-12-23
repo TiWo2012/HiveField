@@ -327,7 +327,7 @@ Test coverage by crate:
 | Splash screen on every launch: continue/start, quick-start sessions, recent projects with time/missing state, forget, skip, scroll, drag/drop folder/file | works |
 | Left sessions sidebar (pin Ctrl+Shift+L, hover reveal, agent launch/drag-to-split, session list with state/activity/click-focus) | works |
 | File explorer panel (active pane's directory, dirs first, hidden included, Enter/file inserts shell-quoted path, Backspace up) | works |
-| Todo.txt panel (active pane's directory, toggle writes `x YYYY-MM-DD` / preserves creation date, scrolling keys/wheel/scrollbar) | works |
+| Todo.txt panel (active pane's directory, toggle writes `x YYYY-MM-DD` / preserves creation date, scrolling keys/wheel/scrollbar, per-task dispatch to independent agent tabs with live assignment/activity badges) | works |
 | Git status bar summary and Git changes overlay (branch/ahead/behind/change counts, per-file states); palette stage all, commit all, discard tracked changes | works |
 | Broadcast input (Ctrl+Shift+B): keyboard, IME and paste go to every live pane in the current workspace; status-bar indicator | works |
 | Special-keys bar (Ctrl+Shift+S): clickable Esc, Tab, Ctrl+C/D/L/Z, arrows, Home/End, PgUp/PgDn, `| ~ / -`; respects broadcast and cursor-key mode | works |
@@ -366,7 +366,6 @@ ported and should not be assumed to exist:
 - No custom keybinding editor, snippet/agents/environments UI editors (JSON
   files + the simple add-env forms only), or per-agent profiles (startup
   prompt, extra args beyond `args`, worktree policy is per-agent `worktree`).
-- No task dispatch from todo.txt or task/badge tracking in the todo panel.
 - No git commit graph/history, branch checkout/creation/deletion, fetch/pull/
   push, or rollback UI; git panel is status + stage/commit/discard tracked.
 - No update download/apply UI or stable/dev source selector; updating from the

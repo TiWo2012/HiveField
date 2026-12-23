@@ -300,7 +300,7 @@ impl App {
                     return;
                 };
                 if item.enabled {
-                    let action = item.action;
+                    let action = item.action.clone();
                     self.activate_menu(action, event_loop);
                 } else {
                     self.menu = Some(menu);
