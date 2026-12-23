@@ -215,10 +215,10 @@ returns `EBADIMAGE` / `ENOIMAGE`.
     persist.
   - **Agents**: default-agent stepper and a two-column checklist controlling
     which agents appear in the sidebar/splash (default agent always shown).
-- **Context menu** — right-click a pane for Copy, Paste, Select all, Clear
-  scrollback, Copy last command output, Rerun last command, Split right, Split
-  down, Balance panes and Close pane. `↑`/`↓` move, Enter activates; disabled
-  entries are skipped.
+- **Context menu** — right-click a pane for Copy, Paste, Select all, Copy
+  transcript, Save transcript…, Clear scrollback, Copy last command output,
+  Rerun last command, Split right, Split down, Balance panes and Close pane.
+  `↑`/`↓` move, Enter activates; disabled entries are skipped.
 - **Command palette** (`Ctrl+Shift+P`) — multi-term case-insensitive filter
   over built-in commands (with shortcuts shown), then matching snippets
   (`snippet <name>`), agent launchers (`agent <id|label>`), environment
@@ -226,8 +226,8 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   (`plugin <plugin|name|title>`). `↑`/`↓` navigate with scrolling, Enter runs,
   Esc closes. There is no live-match highlighting in the palette.
 - **Form / prompt overlays** — git commit/discard, Docker/SSH add, worktree
-  base dir, and ntfy topic/server prompts: Tab/Up/Down move fields, Enter
-  advances/submits, Esc cancels, Backspace deletes.
+  base dir, save transcript path, and ntfy topic/server prompts: Tab/Up/Down
+  move fields, Enter advances/submits, Esc cancels, Backspace deletes.
 - **Keyboard shortcuts overlay** (`F1` or palette **Keyboard shortcuts**) —
   lists every built-in command and its default shortcut.
 - **Diagnostics** — palette **Copy diagnostics** copies sorted `key: value`
@@ -276,6 +276,14 @@ shared `native-api.json` discovery file is overwritten by each new window, so
   Settings; it copies dragged and double/triple-click selections, while a plain
   single click does not copy on release. Middle-click on a pane not in
   mouse-reporting mode (or with Shift held) pastes.
+- **Transcript export** — palette **Copy transcript** / **Save transcript…**
+  and the pane context menu export the active pane's plain-text scrollback plus
+  visible grid, with styling/OSC/CSI sequences already stripped and trailing
+  blanks removed. Copy puts the text on the clipboard; Save opens a path form
+  prefilled with a unique `~/hivefield-<title>-<UTC timestamp>.txt` (`~` and
+  relative paths resolve from the pane directory) and creates the file without
+  overwriting an existing one. Export is limited to the retained 10,000-line
+  scrollback (or the visible alternate screen when a full-screen TUI is active).
 - **Hyperlinks** — OSC 8 links and bare URLs are detected; holding Ctrl shows
   a pointer cursor and status-bar `Ctrl+click to open <url>` hint, and
   Ctrl+click opens the URL in the system browser.

@@ -37,6 +37,8 @@ pub enum Command {
     CopyLastOutput,
     CopyLastCommand,
     RerunLastCommand,
+    CopyTranscript,
+    SaveTranscript,
     Diagnostics,
     PersistentSessions,
     CheckUpdates,
@@ -87,6 +89,8 @@ impl Command {
         Command::CopyLastOutput,
         Command::CopyLastCommand,
         Command::RerunLastCommand,
+        Command::CopyTranscript,
+        Command::SaveTranscript,
         Command::Diagnostics,
         Command::PersistentSessions,
         Command::CheckUpdates,
@@ -146,6 +150,8 @@ impl Command {
             Command::CopyLastOutput => "Copy last command output",
             Command::CopyLastCommand => "Copy last command",
             Command::RerunLastCommand => "Rerun last command",
+            Command::CopyTranscript => "Copy transcript",
+            Command::SaveTranscript => "Save transcript…",
             Command::Diagnostics => "Copy diagnostics",
             Command::PersistentSessions => "Toggle persistent tmux sessions",
             Command::CheckUpdates => "Check for updates",
@@ -203,7 +209,7 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv => "",
+            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::CopyTranscript | Command::SaveTranscript | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -252,12 +258,12 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv | Command::GitStageAll | Command::GitCommit | Command::GitDiscard | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand) {
+            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv | Command::GitStageAll | Command::GitCommit | Command::GitDiscard | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::CopyTranscript | Command::SaveTranscript) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 55);
+        assert_eq!(Command::ALL.len(), 57);
     }
 
     #[test]
@@ -299,6 +305,8 @@ mod tests {
         assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);
         assert_eq!(palette_items("last command"), vec![Command::CopyLastOutput, Command::CopyLastCommand, Command::RerunLastCommand]);
         assert_eq!(palette_items("last command output"), vec![Command::CopyLastOutput]);
+        assert_eq!(palette_items("transcript"), vec![Command::CopyTranscript, Command::SaveTranscript]);
+        assert_eq!(palette_items("scrollback"), Vec::<Command>::new());
         assert!(palette_items("no-such-command").is_empty());
     }
 
