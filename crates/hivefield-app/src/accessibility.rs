@@ -91,6 +91,7 @@ pub enum AppAction {
     MenuActivate(usize),
     SearchToggleCase,
     SearchToggleRegex,
+    SearchToggleWholeWord,
     /// Scroll a terminal pane by a number of rows (negative = toward older
     /// output).
     ScrollPane(PaneId, isize),

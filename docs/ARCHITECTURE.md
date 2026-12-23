@@ -58,7 +58,7 @@ Pure terminal state with no GPU/windowing dependency:
   Responses (DSR, DA, Kitty keyboard/graphics replies) are queued for the PTY.
 - `selection.rs` — simple/word/line selection and text extraction with wide
   character/continuation handling.
-- `search.rs` — regex/literal search across scrollback + grid with line/column
+- `search.rs` — regex/literal whole-word search across scrollback + grid with line/column
   matches, next/prev navigation and byte->column mapping.
 - `links.rs` — OSC 8 and bare URL link lookup at a cell.
 - `input.rs` — key -> byte encoding honoring application-cursor mode and the

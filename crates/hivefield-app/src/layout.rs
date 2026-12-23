@@ -365,11 +365,59 @@ pub struct Tab {
     pub active: PaneId,
     /// User-assigned tab name (overrides shell/OSC titles when set).
     pub name: Option<String>,
+    /// Pane temporarily zoomed to fill the whole content area. Transient:
+    /// the underlying split tree stays intact and is restored by toggling
+    /// again (or by any structural layout change).
+    pub maximized: Option<PaneId>,
 }
 
 impl Tab {
     pub fn new(id: PaneId) -> Self {
-        Self { layout: Layout::leaf(id), active: id, name: None }
+        Self { layout: Layout::leaf(id), active: id, name: None, maximized: None }
+    }
+
+    /// True when some pane in this tab is currently maximized.
+    pub fn has_maximized(&self) -> bool {
+        self.maximized.is_some_and(|id| self.layout.contains(id))
+    }
+
+    /// True when `pane` is the maximized pane.
+    pub fn is_maximized(&self, pane: PaneId) -> bool {
+        self.maximized == Some(pane) && self.layout.contains(pane)
+    }
+
+    /// Maximize `pane` to fill the tab, or restore the split layout when it is
+    /// already the maximized pane. Makes `pane` the active pane.
+    pub fn toggle_maximize(&mut self, pane: PaneId) -> bool {
+        if !self.layout.contains(pane) {
+            return false;
+        }
+        self.active = pane;
+        self.maximized = if self.is_maximized(pane) { None } else { Some(pane) };
+        true
+    }
+
+    /// Drop any maximize state without touching the split tree.
+    pub fn clear_maximize(&mut self) {
+        self.maximized = None;
+    }
+
+    /// Pane rectangles to draw/hit-test: only the maximized pane at full area
+    /// while zoomed, otherwise the normal split layout.
+    pub fn visible_rects(&self, area: Rect) -> Vec<(PaneId, Rect)> {
+        if self.has_maximized() {
+            return vec![(self.maximized.unwrap(), area)];
+        }
+        self.layout.rects(area)
+    }
+
+    /// Dividers to draw/hit-test; none while a pane is maximized.
+    pub fn visible_dividers(&self, area: Rect) -> Vec<(Rect, Axis)> {
+        if self.has_maximized() {
+            Vec::new()
+        } else {
+            self.layout.dividers(area)
+        }
     }
 
     /// Split the active pane; the new pane becomes active. When
@@ -378,6 +426,7 @@ impl Tab {
     pub fn split_active(&mut self, new_pane: PaneId, axis: Axis, auto_balance: bool) -> bool {
         let ok = self.layout.split(self.active, new_pane, axis);
         if ok {
+            self.maximized = None;
             if auto_balance {
                 self.layout.balance();
             }
@@ -398,6 +447,9 @@ impl Tab {
             return false;
         };
         self.layout = layout;
+        if self.maximized == Some(pane) || !self.has_maximized() {
+            self.maximized = None;
+        }
         if auto_balance {
             self.layout.balance();
         }
@@ -693,5 +745,71 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert_eq!(single.panes(), vec![1, 2]);
+    }
+
+    #[test]
+    fn maximize_shows_only_the_zoomed_pane_and_restores_layout() {
+        let mut tab = Tab::new(1);
+        assert!(tab.split_active(2, Axis::Horizontal, true));
+        assert!(tab.split_active(3, Axis::Vertical, true));
+        let normal = tab.layout.rects(AREA);
+        assert_eq!(normal.len(), 3);
+
+        // Maximizing pane 2 hides the others visually but keeps them alive.
+        assert!(tab.toggle_maximize(2));
+        assert_eq!(tab.active, 2);
+        assert!(tab.is_maximized(2));
+        assert!(tab.has_maximized());
+        assert_eq!(tab.visible_rects(AREA), vec![(2, AREA)]);
+        assert!(tab.visible_dividers(AREA).is_empty());
+        assert_eq!(tab.layout.panes(), vec![1, 2, 3]);
+
+        // Toggling the same pane restores the original split geometry.
+        assert!(tab.toggle_maximize(2));
+        assert!(!tab.has_maximized());
+        assert_eq!(tab.visible_rects(AREA), normal);
+        assert_eq!(tab.visible_dividers(AREA), tab.layout.dividers(AREA));
+
+        // Maximizing another pane switches the zoom target.
+        assert!(tab.toggle_maximize(3));
+        assert_eq!(tab.visible_rects(AREA), vec![(3, AREA)]);
+        assert!(tab.toggle_maximize(1));
+        assert_eq!(tab.visible_rects(AREA), vec![(1, AREA)]);
+        assert!(!tab.toggle_maximize(99));
+        assert!(!tab.is_maximized(99));
+    }
+
+    #[test]
+    fn structural_changes_clear_maximize() {
+        // Splitting a maximized tab restores and splits the underlying tree.
+        let mut tab = Tab::new(1);
+        tab.split_active(2, Axis::Horizontal, true);
+        tab.toggle_maximize(2);
+        assert!(tab.split_active(3, Axis::Vertical, true));
+        assert!(!tab.has_maximized());
+        assert_eq!(tab.visible_rects(AREA).len(), 3);
+
+        // Removing the maximized pane clears the state; removing another pane
+        // while a different pane is maximized keeps the zoom.
+        let mut tab = Tab::new(1);
+        tab.split_active(2, Axis::Horizontal, true);
+        tab.split_active(3, Axis::Horizontal, true);
+        tab.toggle_maximize(2);
+        assert!(tab.remove_pane(1, true));
+        assert!(tab.is_maximized(2));
+        assert_eq!(tab.visible_rects(AREA), vec![(2, AREA)]);
+        let mut tab = Tab::new(1);
+        tab.split_active(2, Axis::Horizontal, true);
+        tab.toggle_maximize(2);
+        assert!(tab.remove_pane(2, true));
+        assert!(!tab.has_maximized());
+
+        // Explicit clear leaves the split tree alone.
+        let mut tab = Tab::new(1);
+        tab.split_active(2, Axis::Horizontal, true);
+        tab.toggle_maximize(2);
+        tab.clear_maximize();
+        assert!(!tab.has_maximized());
+        assert_eq!(tab.visible_rects(AREA).len(), 2);
     }
 }

@@ -228,9 +228,11 @@ fn help_text() -> String {
          \x20   Ctrl+Shift+X             File explorer\n\
          \x20   Ctrl+Tab / Ctrl+Shift+Tab  Next / previous tab\n\
          \x20   Ctrl+Shift+D / E         Split right / down\n\
+         \x20   Ctrl+Shift+M             Toggle pane maximize\n\
+         \x20   Ctrl+Shift+A             Balance panes\n\
          \x20   Ctrl+Shift+W             Close pane\n\
          \x20   Ctrl+Shift+C / V         Copy selection / paste\n\
-         \x20   Ctrl+Shift+F             Find in terminal (Alt+R regex, Alt+C case)\n\
+         \x20   Ctrl+Shift+F             Find in terminal (Alt+R regex, Alt+C case, Alt+W whole word)\n\
          \x20   Ctrl+click               Open a link under the pointer\n\
          \x20   Ctrl+Shift+N             New window\n\
          \x20   Ctrl+Shift+P             Command palette\n\

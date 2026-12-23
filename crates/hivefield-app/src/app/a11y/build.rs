@@ -308,7 +308,7 @@ impl App {
     fn build_panes_a11y(&mut self, b: &mut TreeBuilder) {
         let Some(tab) = self.tabs.get(self.active_tab) else { return };
         let content = self.content_rect();
-        let rects = tab.layout.rects(content);
+        let rects = tab.visible_rects(content);
         let active = tab.active;
         let tab_count = self.tabs.len();
         for (id, rect) in rects {
@@ -338,6 +338,9 @@ impl App {
             }
             if p.scroll_offset > 0 {
                 description.push_str(&format!(" Scrolled up {} lines.", p.scroll_offset));
+            }
+            if tab.is_maximized(id) {
+                description.push_str(" Maximized.");
             }
             b.set_description(node, description);
             b.set_value(node, pane_visible_text(p));
@@ -386,11 +389,13 @@ impl App {
         } else {
             text.push_str("No renderer");
         }
+        let maximized = self.tabs.get(self.active_tab).is_some_and(|tab| tab.has_maximized());
         text.push_str(&format!(
-            ". Workspace {} of {}. {}",
+            ". Workspace {} of {}. {}{}",
             self.active_workspace + 1,
             WORKSPACE_SLOTS,
-            if self.broadcast { "Broadcast input is on." } else { "Broadcast input is off." }
+            if self.broadcast { "Broadcast input is on." } else { "Broadcast input is off." },
+            if maximized { " Pane is maximized." } else { "" }
         ));
         if let Some(id) = self.active_pane_id() {
             if let Some(p) = self.panes.get(&id) {
@@ -423,7 +428,7 @@ impl App {
     // ---- search / palette ----
 
     fn build_search_a11y(&mut self, b: &mut TreeBuilder) {
-        let Some((query, regex, case_sensitive, counter)) = self.search.as_ref().map(|ui| {
+        let Some((query, regex, case_sensitive, whole_word, counter)) = self.search.as_ref().map(|ui| {
             let counter = if let Some(err) = &ui.error {
                 err.clone()
             } else if let Some(result) = &ui.result {
@@ -432,7 +437,7 @@ impl App {
             } else {
                 String::new()
             };
-            (ui.query.clone(), ui.regex, ui.case_sensitive, counter)
+            (ui.query.clone(), ui.regex, ui.case_sensitive, ui.whole_word, counter)
         }) else {
             return;
         };
@@ -455,6 +460,7 @@ impl App {
         for (key, label, on, action) in [
             ("regex", "Regular expression", regex, AppAction::SearchToggleRegex),
             ("case", "Case sensitive", case_sensitive, AppAction::SearchToggleCase),
+            ("whole", "Whole word", whole_word, AppAction::SearchToggleWholeWord),
         ] {
             let w = self.a11y_text_width(label, UI_PX * scale, 600);
             chip_x -= w.max(24.0 * scale);

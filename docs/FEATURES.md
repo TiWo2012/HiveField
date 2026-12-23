@@ -103,7 +103,14 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   rebalance automatically; disable **Auto-balance panes** in Settings →
   General (or `auto_balance_panes: false` in `native-settings.json`, default
   `true`) to keep manual ratios. `Ctrl+Shift+A` always balances on demand.
-- **Draggable dividers** — drag split borders to resize.
+- **Pane maximize** — `Ctrl+Shift+M` (palette **Toggle pane maximize** or
+  the pane context menu's **Maximize pane** / **Restore pane size**) zooms the
+  active pane to fill the whole terminal area; press again to restore the split
+  layout. The split tree and hidden panes keep running; maximizing is transient
+  and clears on workspace/project switches and structural changes (split,
+  balance, dropping a tab/agent).
+- **Draggable dividers** — drag split borders to resize (disabled while a pane
+  is maximized).
 - **Drag a tab onto the terminal area** — while dragging a tab, a half-pane
   preview highlights; releasing merges that tab's layout into the target tab as
   a horizontal or vertical split (rebalancing when auto-balance is on). Dropping
@@ -120,7 +127,8 @@ returns `EBADIMAGE` / `ENOIMAGE`.
 - **Window title** follows the active pane's OSC/shell title (`title —
   hiveField`).
 - **Focus** — click a pane to focus it; there are no keyboard focus-move
-  shortcuts, maximize/zoom or group-fullscreen actions in the native app.
+  shortcuts or group-fullscreen actions in the native app (pane maximize is
+  `Ctrl+Shift+M`).
 
 ## Command Blocks & OSC 133
 
@@ -224,8 +232,8 @@ returns `EBADIMAGE` / `ENOIMAGE`.
     which agents appear in the sidebar/splash (default agent always shown).
 - **Context menu** — right-click a pane for Copy, Paste, Select all, Clear
   scrollback, Copy last command output, Rerun last command, Split right, Split
-  down, Balance panes and Close pane. `↑`/`↓` move, Enter activates; disabled
-  entries are skipped.
+  down, Maximize pane / Restore pane size, Balance panes and Close pane.
+  `↑`/`↓` move, Enter activates; disabled entries are skipped.
 - **Command palette** (`Ctrl+Shift+P`) — multi-term case-insensitive filter
   over built-in commands (with shortcuts shown), then matching snippets
   (`snippet <name>`), agent launchers (`agent <id|label>`), environment
@@ -266,9 +274,9 @@ shared `native-api.json` discovery file is overwritten by each new window, so
 - **Terminal search** (`Ctrl+Shift+F`) — regex or literal substring search over
   the active pane's scrollback and visible grid, with live highlights and a
   `current/total` counter. `Enter`/`Shift+Enter` jump to the next/previous
-  match, `Alt+R` toggles regex, `Alt+C` toggles case sensitivity, Esc closes.
-  Invalid regex shows an error message and red border; there is no whole-word
-  toggle.
+  match, `Alt+R` toggles regex, `Alt+C` toggles case sensitivity, `Alt+W`
+  toggles whole-word matching (composes with regex and case), Esc closes.
+  Invalid regex shows an error message and red border.
 - **Selection** — left drag selects; double-click selects a word, triple-click
   selects a line; dragging above/below the pane auto-scrolls and extends the
   selection; the pane scrollbar (right edge) can be dragged or clicked. When a
@@ -357,12 +365,13 @@ Shift is not a shortcut and reaches the shell.
 | New window | `Ctrl+Shift+N` |
 | Open directory picker | `Ctrl+Shift+O` |
 | Split right / split down | `Ctrl+Shift+D` / `Ctrl+Shift+E` |
+| Toggle pane maximize | `Ctrl+Shift+M` |
 | Balance panes | `Ctrl+Shift+A` |
 | Close pane | `Ctrl+Shift+W` |
 | Rename tab | `Ctrl+Shift+R` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (also `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp`) |
 | Copy selection / paste | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) |
-| Find in terminal | `Ctrl+Shift+F` (`Alt+R` regex, `Alt+C` case) |
+| Find in terminal | `Ctrl+Shift+F` (`Alt+R` regex, `Alt+C` case, `Alt+W` whole word) |
 | File explorer | `Ctrl+Shift+X` |
 | Todo.txt panel | `Ctrl+Shift+U` |
 | Git changes | `Ctrl+Shift+G` |

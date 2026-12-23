@@ -16,7 +16,7 @@ no xterm.js, no browser engine**.
   `--software-vulkan`.
 - **Own VT core** (`hivefield-term`): scrollback, reflow on resize, alternate
   screen, truecolor, wide chars, IME, Kitty graphics + keyboard protocol,
-  mouse reporting, OSC 133 prompt marks, selection, regex search.
+  mouse reporting, OSC 133 prompt marks, selection, regex/whole-word search.
 - **Terminal workflow**: tabs, splits with draggable dividers and
   drag-tab-to-split, ten workspace slots, scrollback search, copy-on-select,
   broadcast input, command palette, snippets, special-keys bar, splash screen.

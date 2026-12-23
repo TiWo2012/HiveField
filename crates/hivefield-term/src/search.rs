@@ -27,11 +27,23 @@ pub enum SearchError {
 }
 
 impl Search {
-    pub fn new(pattern: &str, case_sensitive: bool, use_regex: bool) -> Result<Self, SearchError> {
+    pub fn new(
+        pattern: &str,
+        case_sensitive: bool,
+        use_regex: bool,
+        whole_word: bool,
+    ) -> Result<Self, SearchError> {
         let source = if use_regex {
             pattern.to_string()
         } else {
             regex::escape(pattern)
+        };
+        // Match whole words by requiring word boundaries on both ends of the
+        // (escaped or regex) pattern. Grouping keeps alternations contained.
+        let source = if whole_word && !source.is_empty() {
+            format!(r"\b(?:{source})\b")
+        } else {
+            source
         };
         let regex = RegexBuilder::new(&source)
             .case_insensitive(!case_sensitive)

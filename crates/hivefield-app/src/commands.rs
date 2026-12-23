@@ -7,6 +7,7 @@ pub enum Command {
     OpenDirectory,
     SplitRight,
     SplitDown,
+    MaximizePane,
     BalancePanes,
     ClosePane,
     RenameTab,
@@ -57,6 +58,7 @@ impl Command {
         Command::OpenDirectory,
         Command::SplitRight,
         Command::SplitDown,
+        Command::MaximizePane,
         Command::BalancePanes,
         Command::ClosePane,
         Command::RenameTab,
@@ -116,6 +118,7 @@ impl Command {
             Command::OpenDirectory => "Open directory…",
             Command::SplitRight => "Split right",
             Command::SplitDown => "Split down",
+            Command::MaximizePane => "Toggle pane maximize",
             Command::BalancePanes => "Balance panes",
             Command::ClosePane => "Close pane",
             Command::RenameTab => "Rename tab",
@@ -178,6 +181,7 @@ impl Command {
             Command::OpenDirectory => "Ctrl+Shift+O",
             Command::SplitRight => "Ctrl+Shift+D",
             Command::SplitDown => "Ctrl+Shift+E",
+            Command::MaximizePane => "Ctrl+Shift+M",
             Command::BalancePanes => "Ctrl+Shift+A",
             Command::ClosePane => "Ctrl+Shift+W",
             Command::RenameTab => "Ctrl+Shift+R",
@@ -257,7 +261,7 @@ mod tests {
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
         }
-        assert_eq!(Command::ALL.len(), 55);
+        assert_eq!(Command::ALL.len(), 56);
     }
 
     #[test]
