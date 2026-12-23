@@ -104,6 +104,7 @@ struct SearchUi {
     query: String,
     case_sensitive: bool,
     regex: bool,
+    whole_word: bool,
     result: Option<Search>,
     error: Option<String>,
     pane: PaneId,
@@ -3079,6 +3080,7 @@ impl App {
                     query: String::new(),
                     case_sensitive: false,
                     regex: false,
+                    whole_word: false,
                     result: None,
                     error: None,
                     pane,
@@ -3096,14 +3098,14 @@ impl App {
             return;
         };
         if ui.query.is_empty() {
-            ui.result = Some(Search::new("", ui.case_sensitive, ui.regex).map(|mut s| {
+            ui.result = Some(Search::new("", ui.case_sensitive, ui.regex, ui.whole_word).map(|mut s| {
                 s.clear();
                 s
-            }).unwrap_or_else(|_| Search::new("", false, false).expect("empty search")));
+            }).unwrap_or_else(|_| Search::new("", false, false, false).expect("empty search")));
             ui.error = None;
             return;
         }
-        match Search::new(&ui.query, ui.case_sensitive, ui.regex) {
+        match Search::new(&ui.query, ui.case_sensitive, ui.regex, ui.whole_word) {
             Ok(mut search) => {
                 let sb = pane.term.scrollback_len();
                 let preferred = sb.saturating_sub(pane.scroll_offset) + pane.term.cursor().row;
@@ -3145,7 +3147,7 @@ impl App {
         if keys::shortcut(key, mods).is_some() {
             return false;
         }
-        // Alt+R toggles regex, Alt+C toggles case sensitivity.
+        // Alt+R toggles regex, Alt+C toggles case sensitivity, Alt+W whole word.
         if mods.alt_key() && !mods.control_key() {
             if let WKey::Character(ch) = key {
                 match ch.chars().next().map(|c| c.to_ascii_lowercase()) {
@@ -3159,6 +3161,13 @@ impl App {
                     Some('c') => {
                         if let Some(ui) = self.search.as_mut() {
                             ui.case_sensitive = !ui.case_sensitive;
+                        }
+                        self.update_search();
+                        return true;
+                    }
+                    Some('w') => {
+                        if let Some(ui) = self.search.as_mut() {
+                            ui.whole_word = !ui.whole_word;
                         }
                         self.update_search();
                         return true;
@@ -3751,8 +3760,9 @@ impl App {
                 let query = ui.query.clone();
                 let case_sensitive = ui.case_sensitive;
                 let regex = ui.regex;
+                let whole_word = ui.whole_word;
                 let Some(pane_ref) = self.panes.get(&pane) else { return };
-                if let Ok(mut search) = Search::new(&query, case_sensitive, regex) {
+                if let Ok(mut search) = Search::new(&query, case_sensitive, regex, whole_word) {
                     let sb = pane_ref.term.scrollback_len();
                     let preferred = sb.saturating_sub(pane_ref.scroll_offset) + pane_ref.term.cursor().row;
                     search.run(&pane_ref.term, preferred);
@@ -5504,9 +5514,9 @@ impl App {
             };
             let cw = renderer.text_width(&counter, UI_PX * scale, 500);
             renderer.draw_text(bar.x + bar.w - cw - 10.0 * scale, bar.y + 6.0 * scale, &counter, UI_PX * scale, 500, theme.accent);
-            // Toggle indicators: "Aa" = case sensitive, ".*" = regex.
+            // Toggle indicators: "Aa" = case sensitive, ".*" = regex, "\\b" = whole word.
             let mut chip_x = bar.x + bar.w - cw - 18.0 * scale;
-            for (label, on) in [(".*", ui.regex), ("Aa", ui.case_sensitive)] {
+            for (label, on) in [(".*", ui.regex), ("Aa", ui.case_sensitive), ("\\b", ui.whole_word)] {
                 let w = renderer.text_width(label, UI_PX * scale * 0.9, 600);
                 chip_x -= w;
                 let fg = if on { theme.accent } else { theme.chrome_fg.scale_rgb(0.4) };

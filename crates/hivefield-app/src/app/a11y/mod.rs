@@ -318,6 +318,12 @@ impl App {
                 }
                 self.update_search();
             }
+            AppAction::SearchToggleWholeWord => {
+                if let Some(ui) = self.search.as_mut() {
+                    ui.whole_word = !ui.whole_word;
+                }
+                self.update_search();
+            }
             AppAction::ScrollPane(pane, delta) => {
                 if let Some(p) = self.panes.get_mut(&pane) {
                     let max = p.term.scrollback_len() as isize;

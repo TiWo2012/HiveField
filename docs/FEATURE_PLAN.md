@@ -15,8 +15,8 @@ Status of the five planned ideas in the current native app:
 - **Reopen last closed session** — not implemented in the native app.
 - **Save/copy session transcript** — not implemented in the native app
   (there is no 2 MB transcript export/frontend buffer).
-- **Search upgrades** — regex search and case toggle shipped
-  (`Ctrl+Shift+F`, `Alt+R`, `Alt+C`); whole-word search is not implemented.
+- **Search upgrades** — regex, case and whole-word toggles shipped
+  (`Ctrl+Shift+F`, `Alt+R`, `Alt+C`, `Alt+W`).
 
 The native command palette, native search bar, agent worktree isolation, tmux
 sessions, persistent-session toggle, environments, workspace slots and splash

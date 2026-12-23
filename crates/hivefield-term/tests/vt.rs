@@ -781,7 +781,7 @@ fn selection_uses_absolute_lines_including_scrollback() {
 fn search_finds_matches_across_scrollback_and_wraps() {
     let mut t = Term::new(20, 3);
     t.feed(b"alpha Beta\r\ngamma beta\r\ndelta\r\nbeta beta one");
-    let mut s = Search::new("beta", false, false).unwrap();
+    let mut s = Search::new("beta", false, false, false).unwrap();
     assert_eq!(s.run(&t, 0), 4);
     assert_eq!(s.matches[0], hivefield_term::Match { line: 0, start: 6, end: 10 });
     assert_eq!(s.matches[1].line, 1);
@@ -793,18 +793,43 @@ fn search_finds_matches_across_scrollback_and_wraps() {
     // Wraps to the last match.
     assert_eq!(s.current().unwrap().line, 3);
     // Case-sensitive search finds only lowercase.
-    let mut cs = Search::new("Beta", true, false).unwrap();
+    let mut cs = Search::new("Beta", true, false, false).unwrap();
     assert_eq!(cs.run(&t, 0), 1);
     // Regex mode with alternation.
-    let mut re = Search::new("alpha|delta", false, true).unwrap();
+    let mut re = Search::new("alpha|delta", false, true, false).unwrap();
     assert_eq!(re.run(&t, 0), 2);
     // Invalid regex is an error, not a panic.
-    assert!(Search::new("(", false, true).is_err());
+    assert!(Search::new("(", false, true, false).is_err());
     // No matches.
-    let mut none = Search::new("zzz", false, false).unwrap();
+    let mut none = Search::new("zzz", false, false, false).unwrap();
     assert_eq!(none.run(&t, 0), 0);
     assert!(none.next().is_none());
     assert_eq!(none.position(), (0, 0));
+}
+
+#[test]
+fn search_whole_word_matches_only_complete_words() {
+    let mut t = Term::new(24, 4);
+    t.feed(b"beta betamax beta\r\nbeta2 foo_beta\r\nfoo beta_bar beta");
+    // Whole-word literal search excludes substrings like "betamax"/"beta2".
+    let mut ww = Search::new("beta", false, false, true).unwrap();
+    assert_eq!(ww.run(&t, 0), 3);
+    for (m, line) in ww.matches.iter().zip([0, 0, 2]) {
+        assert_eq!(m.line, line);
+    }
+    // Case-insensitive whole-word search works too.
+    let mut ci = Search::new("beta", false, false, true).unwrap();
+    assert_eq!(ci.run(&t, 0), 3);
+    // Composes with regex mode.
+    let mut re = Search::new("beta(2)?", false, true, true).unwrap();
+    assert_eq!(re.run(&t, 0), 4);
+    // Composes with case sensitivity.
+    let mut cs = Search::new("Beta", true, false, true).unwrap();
+    t.feed(b"\r\nBeta beta");
+    assert_eq!(cs.run(&t, 0), 1);
+    // An empty whole-word pattern does not error or match.
+    let mut empty = Search::new("", false, false, true).unwrap();
+    assert_eq!(empty.run(&t, 0), 0);
 }
 
 #[test]

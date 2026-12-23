@@ -116,7 +116,7 @@ fn terminal_draw_with_selection_search_and_scrollback_keeps_drawing() {
         term.feed(format!("line {i}\r\n").as_bytes());
     }
     assert!(term.scrollback_len() > 0);
-    let mut search = hivefield_term::Search::new("line", false, false).unwrap();
+    let mut search = hivefield_term::Search::new("line", false, false, false).unwrap();
     search.run(&term, 0);
     let sel = Selection { anchor: (0, 0), focus: (2, 4), mode: SelectionMode::Simple };
     r.begin(400, 200);

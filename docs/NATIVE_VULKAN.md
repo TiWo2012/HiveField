@@ -303,7 +303,7 @@ Test coverage by crate:
 |---|---|
 | `hivefield-gfx` | device-selection policy (hardware preference, software gating, API floor), flag parsing, mock backend contract |
 | `hivefield-gfx-vk` | offscreen clear/readback, textured quads, alpha blending, glyph masks, scissor clamping, multiple instances, validation errors, diagnostics; software gate in its own process |
-| `hivefield-term` | reflow on resize (soft-wrap, scrollback/cursor/wide-char preservation, alt screen), VT behaviour through real escape sequences, SGR, wide chars, combining marks, OSC, modes, Kitty graphics/keyboard, selection, regex search, links, key/mouse encoding |
+| `hivefield-term` | reflow on resize (soft-wrap, scrollback/cursor/wide-char preservation, alt screen), VT behaviour through real escape sequences, SGR, wide chars, combining marks, OSC, modes, Kitty graphics/keyboard, selection, regex/whole-word search, links, key/mouse encoding |
 | `hivefield-render` | atlas packing/dirty tracking, theme colour maths, glyph atlas/cache, monospace family enumeration, ligature shaping/caching, translucent backgrounds, draw-list assertions on the mock backend, pixel assertions on Vulkan offscreen |
 | `hivefield-app` | control API parsing/auth/routing/snapshots/round-trip, updater version/asset/checksum/safe extraction/fixtures, plugins manifest/order/substitution/PTY run, layout/sidebar/palette/context/scroll/todo geometry & hit testing, agent definitions/custom merging/`$EDITOR`, awareness transitions, notifications, worktree create/remove in real repos, git porcelain parsing/actions, file listing/quoting, settings/workspace round-trips, CLI parsing, shell PATH resolution, PTY spawn/IO/resize/kill via `/bin/sh` |
 
@@ -319,7 +319,7 @@ Test coverage by crate:
 | Tabs, split panes, draggable dividers, tab drag-to-split, focus, close pane, tab cycling, rename, activity dot; auto-balance on split/close/merge/drop (disable in Settings, explicit Balance still works) | works |
 | Scrollback (10k lines), wheel scrolling, scrollbar drag/track, Ctrl+Shift+Home/End | works |
 | Selection (simple, double-click word, triple-click line, drag auto-scroll), copy/paste bracketed-paste aware, copy-on-select on drag/word/line (not a plain click), middle-click paste; Shift bypasses program mouse reporting for local selection/copy/click/wheel/scrollbar | works |
-| Search bar (substring or regex, case-sensitive toggle, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
+| Search bar (substring or regex, case-sensitive and whole-word toggles, chip indicators, live highlights, counter, next/prev, invalid-regex error) | works |
 | Command palette (multi-term substring filter over built-in commands, snippets, agents, environments, plugins) | works |
 | Zoom (50–300%), font family/size/line height/bold, cursor blink, opacity, desktop notifications, auto-balance panes, default agent, worktree base dir | works |
 | Links: OSC 8 and bare URLs, Ctrl+click opens in browser, hover pointer + status hint | works |
@@ -359,8 +359,8 @@ ported and should not be assumed to exist:
 
 - No TUI (`--tui`), no workspace bootstrap of empty folders, no compatibility
   report overlay or `--demo-prepare`.
-- No pane maximize/zoom, group fullscreen, reopen last closed session, session
-  transcript export, or whole-word search toggle.
+- No pane maximize/zoom, group fullscreen, reopen last closed session, or
+  session transcript export.
 - No command-block panel, jump-to-failed-command shortcut (`Ctrl+Shift+J`) or
   failure heuristic; only OSC 133-derived blocks and the palette actions above.
 - No custom keybinding editor, snippet/agents/environments UI editors (JSON

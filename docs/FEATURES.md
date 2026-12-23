@@ -259,9 +259,9 @@ shared `native-api.json` discovery file is overwritten by each new window, so
 - **Terminal search** (`Ctrl+Shift+F`) — regex or literal substring search over
   the active pane's scrollback and visible grid, with live highlights and a
   `current/total` counter. `Enter`/`Shift+Enter` jump to the next/previous
-  match, `Alt+R` toggles regex, `Alt+C` toggles case sensitivity, Esc closes.
-  Invalid regex shows an error message and red border; there is no whole-word
-  toggle.
+  match, `Alt+R` toggles regex, `Alt+C` toggles case sensitivity, `Alt+W`
+  toggles whole-word matching (composes with regex and case), Esc closes.
+  Invalid regex shows an error message and red border.
 - **Selection** — left drag selects; double-click selects a word, triple-click
   selects a line; dragging above/below the pane auto-scrolls and extends the
   selection; the pane scrollbar (right edge) can be dragged or clicked. When a
@@ -355,7 +355,7 @@ Shift is not a shortcut and reaches the shell.
 | Rename tab | `Ctrl+Shift+R` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (also `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp`) |
 | Copy selection / paste | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) |
-| Find in terminal | `Ctrl+Shift+F` (`Alt+R` regex, `Alt+C` case) |
+| Find in terminal | `Ctrl+Shift+F` (`Alt+R` regex, `Alt+C` case, `Alt+W` whole word) |
 | File explorer | `Ctrl+Shift+X` |
 | Todo.txt panel | `Ctrl+Shift+U` |
 | Git changes | `Ctrl+Shift+G` |
