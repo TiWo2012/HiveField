@@ -21,6 +21,7 @@ mod snippets;
 mod splash;
 mod tmux;
 mod todo;
+mod transcript;
 mod ui;
 mod updater;
 mod workspace_store;

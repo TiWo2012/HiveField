@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0/2/7/8/52/133, Kitty graphics (direct/chunked RGB/RGBA/PNG, transmit/
   display/put at cursor) and Kitty keyboard protocol, mouse reporting
   (1000/1002/1003/1004/1005/1006), bracketed paste, app-cursor mode, selection
-  (word/line/simple), regex search and link detection.
+  (word/line/simple), regex search, links and plain-text transcript export.
 - **Terminal UI/workflow**: tabs, split panes with draggable dividers and
   automatic balancing, drag-tab-to-split, tab rename/activity dots, ten
   workspace slots, per-directory workspace restore, splash screen with recent
@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Shift** to bypass program mouse reporting (Shift also restores local
   right-click/middle-click/wheel/scrollbar handling). A plain single click does
   not copy on release.
+- **Transcript export**: **Copy transcript** and **Save transcript…** in the
+  command palette and pane context menu export the active pane's plain-text
+  scrollback plus visible grid (ANSI styling/OSC/CSI stripped, trailing blanks
+  removed) to the clipboard or a new timestamped file with a `~`/relative path
+  form.
 - **Compatibility demo** (`hivefield --demo`): prepares/uses a sample project
   with `README.md` and `todo.txt` under the config directory and launches there.
 
