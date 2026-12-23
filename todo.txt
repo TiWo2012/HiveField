@@ -90,3 +90,4 @@ x 2026-12-23 2026-12-23 add whole-word search toggle in the search bar (regex + 
 x 2026-12-23 2026-12-23 add pane maximize/zoom back in the native app (Ctrl+Shift+M)
 x 2026-12-23 2026-12-23 session transcript export (save/copy scrollback)
 x 2026-12-23 2026-12-23 add todo panel task dispatch and badge tracking
+x 2026-12-23 2026-12-23 custom keybinding editor and richer typing for snippet/agent/environment/plugin editing

@@ -237,6 +237,178 @@ pub fn expand_command(cmd: &PluginCommand, cwd: Option<&Path>, selection: Option
     out
 }
 
+/// Summary of one plugin directory manifest, including disabled/broken
+/// manifests so the settings editor can list and fix them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginManifestSummary {
+    pub dir: String,
+    pub path: PathBuf,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub enabled: bool,
+    pub command_count: usize,
+    pub error: Option<String>,
+    pub json: String,
+}
+
+/// Validate the plugin folder name used when creating/editing a manifest.
+pub fn valid_plugin_dir(dir: &str) -> bool {
+    let dir = dir.trim();
+    if dir.is_empty() || dir == "." || dir == ".." || dir.starts_with('.') {
+        return false;
+    }
+    valid_plugin_id(dir)
+}
+
+/// Validate a plugin manifest for editor saves. Unlike [`parse_manifest`],
+/// disabled manifests are still valid (they are simply not loaded), and the
+/// error message points at the first problem so the form can show it.
+pub fn validate_manifest_json(json: &str) -> Result<(), String> {
+    let value: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let Some(object) = value.as_object() else {
+        return Err("manifest must be a JSON object".into());
+    };
+    let name = object.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if name.is_empty() {
+        return Err("plugin needs a non-empty \"name\"".into());
+    }
+    if let Some(id) = object.get("id") {
+        let Some(id) = id.as_str() else {
+            return Err("\"id\" must be a string".into());
+        };
+        let id = id.trim();
+        if !id.is_empty() && !valid_plugin_id(id) {
+            return Err(format!("invalid plugin id {id:?}"));
+        }
+    }
+    if let Some(commands) = object.get("commands") {
+        let Some(list) = commands.as_array() else {
+            return Err("\"commands\" must be an array".into());
+        };
+        for (i, entry) in list.iter().enumerate() {
+            let Some(cmd) = entry.as_object() else {
+                return Err(format!("command {} must be an object", i + 1));
+            };
+            let ok_id = cmd.get("id").and_then(Value::as_str).map(str::trim).is_some_and(|s| !s.is_empty());
+            let ok_title = cmd.get("title").and_then(Value::as_str).map(str::trim).is_some_and(|s| !s.is_empty());
+            let ok_command = cmd.get("command").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+            if !ok_id || !ok_title || !ok_command {
+                return Err(format!("command {} needs non-empty \"id\", \"title\" and \"command\"", i + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read every plugin manifest directory under `plugins_root`, sorted by
+/// folder name. Missing directory yields an empty list.
+pub fn list_plugin_manifests(plugins_root: &Path) -> Vec<PluginManifestSummary> {
+    let Ok(read) = std::fs::read_dir(plugins_root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+    for entry in read.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+        dirs.push((name, path));
+    }
+    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    let mut out = Vec::new();
+    for (dir, path) in dirs {
+        let manifest_path = path.join(MANIFEST_FILE);
+        let json = match std::fs::read_to_string(&manifest_path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                out.push(PluginManifestSummary {
+                    dir: dir.clone(),
+                    path: manifest_path,
+                    id: dir.clone(),
+                    name: dir,
+                    version: String::new(),
+                    description: String::new(),
+                    enabled: true,
+                    command_count: 0,
+                    error: Some(format!("cannot read {MANIFEST_FILE}: {e}")),
+                    json: String::new(),
+                });
+                continue;
+            }
+        };
+        let value: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
+        let object = value.as_object();
+        let string = |key: &str| {
+            object
+                .and_then(|o| o.get(key))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let id = string("id").unwrap_or_else(|| dir.clone());
+        let name = string("name").unwrap_or_else(|| dir.clone());
+        let version = string("version").unwrap_or_else(|| "0.0.0".into());
+        let description = string("description").unwrap_or_default();
+        let enabled = object.and_then(|o| o.get("enabled")).and_then(Value::as_bool).unwrap_or(true);
+        let command_count = object
+            .and_then(|o| o.get("commands"))
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+        let error = validate_manifest_json(&json).err();
+        out.push(PluginManifestSummary {
+            dir,
+            path: manifest_path,
+            id,
+            name,
+            version,
+            description,
+            enabled,
+            command_count,
+            error,
+            json,
+        });
+    }
+    out
+}
+
+/// Write (create or overwrite) `<plugins_root>/<dir>/plugin.json`, formatted
+/// as pretty JSON after validation.
+pub fn write_plugin_manifest(plugins_root: &Path, dir: &str, json: &str) -> Result<(), String> {
+    let dir = dir.trim();
+    if !valid_plugin_dir(dir) {
+        return Err(format!("invalid plugin folder name {dir:?}"));
+    }
+    validate_manifest_json(json)?;
+    let value: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let pretty = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    let plugin_dir = plugins_root.join(dir);
+    std::fs::create_dir_all(&plugin_dir).map_err(|e| format!("could not create {}: {e}", plugin_dir.display()))?;
+    let path = plugin_dir.join(MANIFEST_FILE);
+    let tmp = plugin_dir.join("plugin.json.tmp");
+    std::fs::write(&tmp, format!("{pretty}\n")).map_err(|e| format!("could not write manifest: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("could not save manifest: {e}"))?;
+    Ok(())
+}
+
+/// Delete a plugin directory (manifest and any files inside it).
+pub fn remove_plugin_manifest(plugins_root: &Path, dir: &str) -> Result<(), String> {
+    let dir = dir.trim();
+    if !valid_plugin_dir(dir) {
+        return Err(format!("invalid plugin folder name {dir:?}"));
+    }
+    let path = plugins_root.join(dir);
+    if !path.is_dir() {
+        return Err(format!("plugin folder {dir:?} does not exist"));
+    }
+    std::fs::remove_dir_all(&path).map_err(|e| format!("could not remove {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +623,54 @@ mod tests {
         assert!(text.contains(&expected), "output: {text:?} (expanded: {expanded:?})");
         session.kill();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_editor_validates_writes_lists_and_removes() {
+        let config = temp_dir("editor");
+        let root = config.join(PLUGINS_DIR);
+        // Valid manifest (including disabled) can be written and listed.
+        let json = r#"{
+            "id": "hello", "name": "Hello", "version": "1.0.0",
+            "description": "Greeting", "enabled": false,
+            "commands": [{"id": "greet", "title": "Greet", "command": "echo hi"}]
+        }"#;
+        write_plugin_manifest(&root, "hello", json).unwrap();
+        assert!(load_plugins(Some(&config)).is_empty(), "disabled plugin not loaded");
+        let listed = list_plugin_manifests(&root);
+        assert_eq!(listed.len(), 1);
+        let entry = &listed[0];
+        assert_eq!((entry.dir.as_str(), entry.id.as_str(), entry.name.as_str()), ("hello", "hello", "Hello"));
+        assert_eq!(entry.version, "1.0.0");
+        assert_eq!(entry.description, "Greeting");
+        assert!(!entry.enabled);
+        assert_eq!(entry.command_count, 1);
+        assert!(entry.error.is_none());
+        // Broken / invalid manifests are listed with an error rather than hidden.
+        let broken_dir = root.join("broken");
+        std::fs::create_dir_all(&broken_dir).unwrap();
+        std::fs::write(broken_dir.join(MANIFEST_FILE), "{ not json").unwrap();
+        let listed = list_plugin_manifests(&root);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|e| e.dir == "broken" && e.error.is_some()));
+        // Validation catches common mistakes; folder names are checked too.
+        assert!(validate_manifest_json(json).is_ok());
+        assert!(validate_manifest_json("not json").is_err());
+        assert!(validate_manifest_json("[]").is_err());
+        assert!(validate_manifest_json(r#"{"name": ""}"#).is_err());
+        assert!(validate_manifest_json(r#"{"name": "X", "id": "-bad"}"#).is_err());
+        assert!(validate_manifest_json(r#"{"name": "X", "commands": {}}"#).is_err());
+        assert!(validate_manifest_json(r#"{"name": "X", "commands": [{"id": "a"}]}"#).is_err());
+        assert!(write_plugin_manifest(&root, "../escape", json).is_err());
+        assert!(write_plugin_manifest(&root, "bad/name", json).is_err());
+        assert!(write_plugin_manifest(&root, "bad", r#"{"name":""}"#).is_err());
+        assert!(!valid_plugin_dir("-bad"));
+        assert!(valid_plugin_dir("my-plugin_1.0"));
+        // Remove deletes the directory and its contents.
+        remove_plugin_manifest(&root, "hello").unwrap();
+        assert!(!root.join("hello").exists());
+        assert!(remove_plugin_manifest(&root, "hello").is_err());
+        assert!(remove_plugin_manifest(&root, "../x").is_err());
+        let _ = std::fs::remove_dir_all(&config);
     }
 }

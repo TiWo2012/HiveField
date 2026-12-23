@@ -72,7 +72,8 @@ Everything lives under the platform config directory, for example
 | `native-environments.json` | `{ "profiles": [ … ] }` Docker/SSH execution-environment profiles |
 | `native-notifications.json` | `{ "desktop": true, "ntfy": { "server": "https://ntfy.sh", "topic": "" } }` |
 | `native-sessions.json` | `{ "persistent": true }` for tmux-backed sessions |
-| `snippets.json` | `[{ "name", "text" }]` prompt snippets offered in the command palette |
+| `snippets.json` | `[{ "name", "text" }]` prompt snippets offered in the command palette (edited in Settings → Snippets) |
+| `native-keybindings.json` | `{ "bindings": { "<command id>": "Ctrl+Alt+T" \| null } }` keybinding overrides for built-in commands (edited in Settings → Keys) |
 | `plugins/<dir>/plugin.json` | Declarative shell-command plugins (see [NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
 | `native-api.json` | `{ "url": "http://127.0.0.1:<port>", "token": "<64 hex>", "pid": <pid> }` for the running control API, mode `0600`, removed on graceful exit |
 | `logs/hivefield.log` | Append-only log file (level Info); debug builds and `HIVEFIELD_LOG=1` also mirror to stderr |
@@ -338,13 +339,14 @@ Test coverage by crate:
 | Coding-agent launcher: 14 built-in CLI agents + Editor, custom agents from `native-agents.json`, default agent setting/picker | works |
 | Agent awareness states (starting/working/waiting/idle/exited) in sidebar, background notifications (desktop/ntfy) | works |
 | Throwaway detached git worktrees per agent pane, removed on pane close (dirty changes discarded and reported) | works |
-| Execution environments: Docker/SSH profiles from `native-environments.json`, palette launch/remove + add forms | works |
+| Execution environments: Docker/SSH profiles from `native-environments.json`, palette launch/remove + full add/edit/delete UI in Settings → Envs | works |
 | tmux-backed sessions via deterministic tmux session names; reattach on restore if session survives | works (graceful exit currently kills sessions) |
 | Open Directory picker (Ctrl+Shift+O): folder browser, editable path with `~`/relative, Ctrl+U clear, switching project restores its workspace | works |
 | New Window (Ctrl+Shift+N): spawns a second `hivefield` process in the active pane's directory | works |
 | Diagnostics blob to clipboard via palette; `--doctor` Vulkan report; log file under config dir | works |
 | Embedded network-free updater: `--check-updates`/`--download-update`/`--apply-update`, palette check, silent startup check in release builds | works ([NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
-| Declarative native plugins: `plugin.json` command templates with `{cwd}`/`{selection}`, palette entries, reload via **Reload configuration files** | works ([NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
+| Declarative native plugins: `plugin.json` command templates with `{cwd}`/`{selection}`, palette entries, Settings → Plugins JSON editor, reload via **Reload configuration files** | works ([NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
+| Settings editors for snippets, custom agents, environments, plugins and keybindings (native-keybindings.json) | works |
 | Loopback control API on ephemeral port + embedded web console | works ([API.md](API.md)) |
 | Screen-reader accessibility tree via AccessKit (AT-SPI on Linux, NSAccessibility on macOS, UI Automation on Windows): terminal panes exposed as `Terminal` nodes with visible text; tabs/sidebar/status/settings/palette/todo/files/dir picker/form/context-menu controls with roles, names, values, states, bounds and click/increment/decrement/set-value actions; modal dialogs, focus in key-routing order, live toast alerts, `GET /api/accessibility` snapshot | wire-level verified on Linux (runtime tree + actions); platform screen-reader smoke tests on macOS/Windows still open |
 | Kitty graphics protocol: direct RGB/RGBA/PNG data, chunks, transmit/display/put at cursor cell, optional c/r cell size | core + placement path; file/SHM transmissions, offsets, z-order and Sixel/iTerm2 not implemented |
@@ -362,9 +364,8 @@ ported and should not be assumed to exist:
 - No group fullscreen or reopen last closed session.
 - No command-block panel, jump-to-failed-command shortcut (`Ctrl+Shift+J`) or
   failure heuristic; only OSC 133-derived blocks and the palette actions above.
-- No custom keybinding editor, snippet/agents/environments UI editors (JSON
-  files + the simple add-env forms only), or per-agent profiles (startup
-  prompt, extra args beyond `args`, worktree policy is per-agent `worktree`).
+- No per-agent profiles beyond the agent definition (startup prompt/extra
+  args/UI routing); worktree policy is per-agent `worktree`.
 - No git commit graph/history, branch checkout/creation/deletion, fetch/pull/
   push, or rollback UI; git panel is status + stage/commit/discard tracked.
 - No update download/apply UI or stable/dev source selector; updating from the
