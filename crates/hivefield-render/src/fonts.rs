@@ -309,8 +309,8 @@ impl Fonts {
         let attrs = Self::attrs_for(family_name.as_deref(), key.role, key.weight, key.italic);
         let line_height = px * 1.4;
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(px, line_height));
-        buffer.set_size(&mut self.font_system, None, None);
-        buffer.set_text(&mut self.font_system, &key.text, &attrs, Shaping::Advanced, None);
+        buffer.set_size(None, None);
+        buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
         let Some(run) = buffer.layout_runs().next() else {
             return GlyphEntry { parts: Vec::new(), advance: 0.0 };
