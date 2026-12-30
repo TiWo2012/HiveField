@@ -1,12 +1,12 @@
 name: Tests
 
-# Runs on every push / merge to `dev` and can be invoked by release.yml.
-# The native app is tested on Linux with a software Vulkan device (lavapipe,
-# explicit --software-vulkan path), and built/tested on macOS via MoltenVK and
-# on Windows.
+# Runs on every push / merge to `dev` and `master`, and can be invoked by
+# release.yml. The native app is tested on Linux with a software Vulkan device
+# (lavapipe, explicit --software-vulkan path), and built/tested on macOS via
+# MoltenVK and on Windows.
 on:
   push:
-    branches: [dev]
+    branches: [dev, master]
   pull_request:
   workflow_call:
     inputs:
