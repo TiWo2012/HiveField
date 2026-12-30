@@ -215,9 +215,15 @@ impl Gpu {
     fn count_non(&self, px: &[u8], bg: [u8; 4]) -> usize {
         (0..self.w * self.h).filter(|i| {
             let i = (*i * 4) as usize;
-            px[i..i + 4] != bg
+            !pixels_near([px[i], px[i + 1], px[i + 2], px[i + 3]], bg, 1)
         }).count()
     }
+}
+
+/// Offscreen targets are 8-bit UNORM; float -> UNORM rounding differs by up to
+/// one step between drivers (e.g. ties-to-even vs ties-away-from-zero).
+fn pixels_near(a: [u8; 4], b: [u8; 4], tol: i32) -> bool {
+    a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= tol)
 }
 
 #[test]
@@ -275,12 +281,13 @@ fn gpu_terminal_renders_background_text_cursor_and_selection() {
 
     // Empty area in the last row is the theme background (linear values in
     // the offscreen UNORM target).
-    assert_eq!(g.pixel(&px, 300, 150), bg_expected);
+    let bg_px = g.pixel(&px, 300, 150);
+    assert!(pixels_near(bg_px, bg_expected, 1), "background pixel {bg_px:?}, expected {bg_expected:?}");
     // Text pixels differ from the background.
     let mut text_pixels = 0;
     for y in 0..(m.height as u32) {
         for x in 0..(m.width * 5.0) as u32 {
-            if g.pixel(&px, x, y) != bg_expected {
+            if !pixels_near(g.pixel(&px, x, y), bg_expected, 1) {
                 text_pixels += 1;
             }
         }
@@ -289,14 +296,16 @@ fn gpu_terminal_renders_background_text_cursor_and_selection() {
     // Cursor sits after "second line" (column 11) on row 1 with the cursor colour.
     let cx = (11.0 * m.width) as u32 + 2;
     let cy = m.height as u32 + 2;
-    assert_eq!(g.pixel(&px, cx, cy), cursor_expected, "cursor pixel at ({cx},{cy})");
+    let cursor_px = g.pixel(&px, cx, cy);
+    assert!(pixels_near(cursor_px, cursor_expected, 1), "cursor pixel at ({cx},{cy}): {cursor_px:?}, expected {cursor_expected:?}");
 
     // Without focus/cursor blink the cursor cell shows the background.
     g.r.begin(400, 160);
     let view = TerminalView { focused: false, cursor_on: true, theme: Some(&theme), ..Default::default() };
     g.r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 160.0), &style, &view);
     let px2 = g.frame([0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(g.pixel(&px2, cx, cy), bg_expected);
+    let px2_cursor = g.pixel(&px2, cx, cy);
+    assert!(pixels_near(px2_cursor, bg_expected, 1), "unfocused cursor cell: {px2_cursor:?}, expected {bg_expected:?}");
 
     // Selection changes the background of selected cells.
     let sel = Selection { anchor: (0, 0), focus: (0, 3), mode: SelectionMode::Simple };
@@ -305,11 +314,12 @@ fn gpu_terminal_renders_background_text_cursor_and_selection() {
     g.r.draw_terminal(&term, Rect::new(0.0, 0.0, 400.0, 160.0), &style, &view);
     let px3 = g.frame([0.0, 0.0, 0.0, 1.0]);
     let corner = g.pixel(&px3, 1, (m.height as u32) - 1);
-    assert_ne!(corner, bg_expected, "selected cell background should differ");
+    assert!(!pixels_near(corner, bg_expected, 1), "selected cell background should differ: {corner:?} vs {bg_expected:?}");
     // Unselected cell far right stays background (no glyph there on row 1).
     let row1_y = m.height as u32 + (m.height as u32) - 1;
     let _ = row1_y;
-    assert_eq!(g.pixel(&px3, 300, 150), bg_expected);
+    let px3_bg = g.pixel(&px3, 300, 150);
+    assert!(pixels_near(px3_bg, bg_expected, 1), "unselected background: {px3_bg:?}, expected {bg_expected:?}");
 }
 
 #[test]
@@ -349,7 +359,8 @@ fn gpu_theme_light_and_high_contrast_colors_render() {
     g.r.draw_terminal(&term, Rect::new(0.0, 0.0, 100.0, 60.0), &style, &view);
     let px = g.frame([1.0, 0.0, 1.0, 1.0]);
     let bg = [(theme.bg.r * 255.0).round() as u8, (theme.bg.g * 255.0).round() as u8, (theme.bg.b * 255.0).round() as u8, 255];
-    assert_eq!(g.pixel(&px, 95, 55), bg);
+    let light_bg = g.pixel(&px, 95, 55);
+    assert!(pixels_near(light_bg, bg, 1), "light background: {light_bg:?}, expected {bg:?}");
     assert!(g.count_non(&px, bg) > 10);
 }
 
@@ -479,7 +490,8 @@ fn gpu_translucent_theme_background_blends_with_content_below() {
         assert!((p[i] as f32 - exp[i]).abs() <= 1.5, "channel {i}: pixel {p:?}, expected {exp:?}");
     }
     assert_eq!(p[3], 255);
-    assert_ne!(p, [(theme.bg.r * 255.0) as u8, (theme.bg.g * 255.0) as u8, (theme.bg.b * 255.0) as u8, 255]);
+    let plain_bg = [(theme.bg.r * 255.0) as u8, (theme.bg.g * 255.0) as u8, (theme.bg.b * 255.0) as u8, 255];
+    assert!(!pixels_near(p, plain_bg, 1), "expected translucent bg over green, got {p:?}");
 
     // Opaque selection cell covers the underlying colour completely.
     let sel_px = g.pixel(&px, 1, m.height as u32 + 1);
@@ -489,8 +501,8 @@ fn gpu_translucent_theme_background_blends_with_content_below() {
         (theme.selection.b * 255.0).round() as u8,
         255,
     ];
-    assert_eq!(sel_px, exp_sel);
-    assert_ne!(sel_px[1], 255, "selected pixel is the opaque selection colour, not green");
+    assert!(pixels_near(sel_px, exp_sel, 1), "selection pixel: {sel_px:?}, expected {exp_sel:?}");
+    assert!(sel_px[1] < 200, "selected pixel is the opaque selection colour, not green: {sel_px:?}");
 
     // Glyph pixels still paint opaquely over the translucent background.
     let mut brightest = 0u8;
