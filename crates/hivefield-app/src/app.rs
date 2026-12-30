@@ -2701,13 +2701,16 @@ impl App {
         if !agent.worktree {
             return (base_cwd.to_path_buf(), None, None);
         }
-        let Some(repo) = gitinfo::find_repo_dir(base_cwd) else {
+        let Some(found_repo) = gitinfo::find_repo_dir(base_cwd) else {
             return (
                 base_cwd.to_path_buf(),
                 None,
                 Some(format!("{}: no git repository here; started in {}", agent.label, base_cwd.display())),
             );
         };
+        // Launching from inside a worktree must still target/name the main
+        // repository, not treat the current worktree as the project root.
+        let repo = worktree::resolve_main_repo(&found_repo).unwrap_or(found_repo);
         let base = worktree::resolve_base_dir(&self.worktree_base_dir);
         let timestamp = worktree::now_timestamp();
         let wt = worktree::allocate_worktree_path(&base, &repo, &timestamp);

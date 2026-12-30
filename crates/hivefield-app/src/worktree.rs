@@ -126,6 +126,11 @@ pub fn worktree_path(base_dir: &Path, repo: &Path, timestamp: &str, adjective: &
 /// Pick a fresh worktree path under `base_dir`, checking the filesystem and
 /// re-rolling the adjective/animal pair until no existing path is reused.
 pub fn allocate_worktree_path(base_dir: &Path, repo: &Path, timestamp: &str) -> PathBuf {
+    // If launched from inside an existing worktree, name the new worktree
+    // after the main repository rather than appending the worktree's own
+    // generated name over and over.
+    let resolved = resolve_main_repo(repo).unwrap_or_else(|| repo.to_path_buf());
+    let repo = resolved.as_path();
     loop {
         let mut seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -202,6 +207,12 @@ fn main_repo_for(from: &Path) -> Option<PathBuf> {
     }
     let repo = common.parent()?.to_path_buf();
     repo.is_dir().then_some(repo)
+}
+
+/// Resolve the main repository root for a path inside the repository,
+/// including a linked worktree. Returns `None` outside git or when git fails.
+pub fn resolve_main_repo(from: &Path) -> Option<PathBuf> {
+    main_repo_for(from)
 }
 
 /// Prefer the target worktree's own link to the main repository so a pane
@@ -519,6 +530,12 @@ mod tests {
         // A worktree created from inside another worktree has that worktree as
         // its nominal repo. Deleting the parent first must not strand the child.
         let child = allocate_worktree_path(&base, &parent, "1015-20");
+        // Nested launches inside a worktree still use the main repo's name
+        // instead of appending the parent worktree name.
+        let child_name = child.file_name().unwrap().to_str().unwrap();
+        let parent_name = parent.file_name().unwrap().to_str().unwrap();
+        assert!(child_name.starts_with("repo-"), "{child_name}");
+        assert!(!child_name.starts_with(parent_name), "{child_name}");
         create_worktree(&parent, &child).expect("child worktree created");
         std::fs::remove_dir_all(&parent).unwrap();
 
