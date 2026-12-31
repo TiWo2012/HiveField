@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use winit::event_loop::EventLoopProxy;
 
-use crate::gitinfo::GitSummary;
+use crate::gitinfo::{GitDetails, GitSummary, RemoteAction};
 use crate::layout::PaneId;
 
 /// Events delivered from PTY reader threads to the UI loop.
@@ -22,6 +22,10 @@ pub enum UserEvent {
     Git { pane: PaneId, dir: std::path::PathBuf, summary: Option<GitSummary> },
     /// Result of a background worktree review/status refresh.
     Worktree { pane: PaneId, status: crate::worktree::WorktreeStatus },
+    /// Result of a background commit-log/branch query for the git panel.
+    GitDetails { dir: std::path::PathBuf, details: GitDetails },
+    /// Result of a background network git action (fetch/pull/push).
+    GitAction { action: RemoteAction, result: Result<String, String> },
     /// A control-API request forwarded from an HTTP connection thread; the UI
     /// thread answers on `reply`.
     ApiRequest {

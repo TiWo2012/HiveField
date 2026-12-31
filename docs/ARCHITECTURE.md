@@ -104,7 +104,8 @@ Builds on the RHI only:
 | `snippets.rs` | `snippets.json` parsing/loading |
 | `files.rs` | Directory listing/ordering, path-input resolution, shell quoting, home shortening |
 | `todo.rs` | `todo.txt` line parsing, completion toggling/date formatting, file update |
-| `gitinfo.rs` | `git status --porcelain=v2` and `git diff --numstat` parsers, repo discovery, stage-all/commit-all/discard-tracked actions |
+| `gitinfo.rs` | `git status --porcelain=v2` and `git diff --numstat` parsers, repo discovery, ref/log/branch parsing, per-file stage/unstage/discard, commit, branch checkout/create, fast-forward pull/fetch/push, rollback |
+| `gitgraph.rs` | Commit-graph lane/edge layout for the git panel history tab |
 | `blocks.rs` | OSC 133 mark recording, command-block extraction, separator rows |
 | `commands.rs` | Built-in `Command` enum, labels, default shortcuts, palette filtering |
 | `keys.rs` | winit key/modifier -> `Command` shortcut mapping and terminal key conversion |

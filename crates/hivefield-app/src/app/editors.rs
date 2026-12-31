@@ -636,15 +636,16 @@ impl App {
             }
             FormAction::GitCommit => {
                 let message = field_text(form, 0);
+                let stage_all = field_toggle(form, 1);
                 let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
                     return Err("Git: no active directory".into());
                 };
-                let msg = match gitinfo::commit_all(&dir, &message) {
-                    Ok(line) => format!("Git: {line}"),
-                    Err(e) => format!("Git commit failed: {e}"),
+                let (msg, failed) = match gitinfo::commit(&dir, &message, stage_all) {
+                    Ok(line) => (format!("Git: {line}"), false),
+                    Err(e) => (format!("Git commit failed: {}", Self::compact_git_text(&e, "error")), true),
                 };
-                self.toast = Some((msg, Instant::now()));
-                self.git_query = None;
+                self.set_git_message(msg, failed);
+                self.git_after_change();
             }
             FormAction::GitDiscardConfirm => {
                 if !field_text(form, 0).eq_ignore_ascii_case("yes") {
@@ -653,12 +654,76 @@ impl App {
                 let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
                     return Err("Git: no active directory".into());
                 };
-                let msg = match gitinfo::discard_tracked_changes(&dir) {
-                    Ok(()) => "Git: discarded tracked changes".to_string(),
-                    Err(e) => format!("Git discard failed: {e}"),
+                let (msg, failed) = match gitinfo::discard_tracked_changes(&dir) {
+                    Ok(()) => ("Git: discarded tracked changes".to_string(), false),
+                    Err(e) => (format!("Git discard failed: {}", Self::compact_git_text(&e, "error")), true),
                 };
-                self.toast = Some((msg, Instant::now()));
-                self.git_query = None;
+                self.set_git_message(msg, failed);
+                self.git_after_change();
+            }
+            FormAction::GitDiscardPathConfirm { path, untracked } => {
+                if !field_text(form, 0).eq_ignore_ascii_case("yes") {
+                    return Err("Git discard cancelled (type yes to confirm)".into());
+                }
+                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+                    return Err("Git: no active directory".into());
+                };
+                let paths = vec![path.clone()];
+                let result = gitinfo::discard(&dir, &paths, *untracked);
+                let (msg, failed) = match result {
+                    Ok(()) if *untracked => (format!("Git: deleted untracked {path}"), false),
+                    Ok(()) => (format!("Git: discarded changes to {path}"), false),
+                    Err(e) => (format!("Git discard failed: {}", Self::compact_git_text(&e, "error")), true),
+                };
+                self.set_git_message(msg, failed);
+                self.git_after_change();
+            }
+            FormAction::GitNewBranch => {
+                let name = field_text(form, 0);
+                if name.is_empty() {
+                    return Err("Branch name is empty".into());
+                }
+                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+                    return Err("Git: no active directory".into());
+                };
+                let (msg, failed) = match gitinfo::checkout(&dir, &name, true) {
+                    Ok(out) => (format!("Git: {}", Self::compact_git_text(&out, &format!("created branch {name}"))), false),
+                    Err(e) => (format!("Git branch failed: {}", Self::compact_git_text(&e, "error")), true),
+                };
+                self.set_git_message(msg, failed);
+                self.git_after_change();
+            }
+            FormAction::GitRollbackConfirm { commit, subject, mode } => {
+                if !field_text(form, 0).eq_ignore_ascii_case("yes") {
+                    return Err("Git rollback cancelled (type yes to confirm)".into());
+                }
+                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+                    return Err("Git: no active directory".into());
+                };
+                let short: String = commit.chars().take(7).collect();
+                let (msg, failed) = match gitinfo::rollback(&dir, commit, *mode) {
+                    Ok(out) => (format!("Git: reset {} to {short} — {}", mode.flag(), Self::compact_git_text(&out, subject)), false),
+                    Err(e) => (format!("Git rollback failed: {}", Self::compact_git_text(&e, "error")), true),
+                };
+                self.git_selected_commit = None;
+                self.set_git_message(msg, failed);
+                self.git_after_change();
+            }
+            FormAction::GitCheckoutCommitConfirm { commit, subject } => {
+                if !field_text(form, 0).eq_ignore_ascii_case("yes") {
+                    return Err("Git checkout cancelled (type yes to confirm)".into());
+                }
+                let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+                    return Err("Git: no active directory".into());
+                };
+                let short: String = commit.chars().take(7).collect();
+                let (msg, failed) = match gitinfo::checkout(&dir, commit, false) {
+                    Ok(out) => (format!("Git: checked out {short} — {}", Self::compact_git_text(&out, subject)), false),
+                    Err(e) => (format!("Git checkout failed: {}", Self::compact_git_text(&e, "error")), true),
+                };
+                self.git_selected_commit = None;
+                self.set_git_message(msg, failed);
+                self.git_after_change();
             }
             FormAction::WorktreeCommit(pane) => {
                 let message = field_text(form, 0);

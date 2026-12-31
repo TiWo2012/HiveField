@@ -227,14 +227,29 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   not tick the task off; already-assigned tasks are skipped when dispatching
   all, and the same dispatch is available from `GET /api/tasks` and
   `POST /api/tasks/dispatch`.
-- **Git changes** (`Ctrl+Shift+G` or palette **Git changes**) — overlay on
-  the right with branch, ahead/behind, change count and changed files with
-  `A`/`M`/`?`/`U`/`R` state badges, refreshed in the background. The status
-  bar also shows the compact branch summary. Palette actions:
-  **Git: stage all changes** (`git add -A`), **Git: commit…** (stage all and
-  commit with a message form), **Git: discard tracked changes…** (type `yes`;
-  runs `git reset --hard HEAD`, leaving untracked files alone). There is no
-  per-file stage/discard, branch management, commit graph or remote UI.
+- **Git panel** (`Ctrl+Shift+G` or palette **Git changes**) — right-hand
+  overlay with the current branch, ahead/behind, change count and a status line
+  reporting each operation (errors and conflicts included); the status bar
+  also shows the compact branch summary. A toolbar runs **Fetch**, **Pull**
+  (fast-forward only), **Push** (publishes the current branch to `origin -u`
+  when no upstream is set), **Stage all** and **Commit…** (message form with
+  an optional *Stage all changes* toggle). Branches/status refresh in the
+  background and network operations run off the UI thread.
+  - **Changes** tab groups conflicts, staged, unstaged and untracked files.
+    Every file row has a per-file stage/unstage (`+`/`−`) and discard (`↺`)
+    button; discarding a tracked file restores it from `HEAD` and discarding
+    an untracked file removes it, both behind a typed-`yes` confirmation.
+  - **Branches** tab lists local and remote branches; click a local branch to
+    switch, click a remote branch to check out a local tracking branch, or use
+    **＋ New branch…** to create and check out a new branch.
+  - **History** tab lists recent commits with a simple coloured lane graph,
+    refs, author and relative time. Selecting a commit exposes **Soft**,
+    **Mixed**, **Hard** rollback (`git reset --soft/--mixed/--hard <hash>`) and
+    detached **Checkout**, each guarded by a typed-`yes` confirmation.
+  - Rows scroll by wheel, PageUp/PageDown/Home/End or dragging the scrollbar.
+  Palette actions **Git: stage all changes**, **Git: commit…** (defaults to
+  staging all) and **Git: discard tracked changes…** (typed `yes`, leaves
+  untracked files alone) remain available.
 - **Settings overlay** (`Ctrl+Shift+,` or palette **Settings**) — tabs:
   - **General**: all 10 themes by name; font size ±; font family cycle (System
     monospace + detected monospace families); line height ±; bold weight

@@ -10,6 +10,7 @@ mod config;
 mod control_api;
 mod envs;
 mod files;
+mod gitgraph;
 mod gitinfo;
 mod keybindings;
 mod keys;

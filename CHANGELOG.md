@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Complete native git panel**: per-file stage/unstage/discard with
+  confirmation, commit history with a simple lane graph, branch create/switch
+  (including remote tracking checkout), background fetch/pull/push with
+  status and error reporting, and confirmed soft/mixed/hard rollback or
+  checkout of commits.
 - **Native Rust application** (`crates/hivefield-app`) replacing the Tauri +
   xterm.js frontend/back end: no webview, no browser engine, no third-party GPU
   renderer. The Cargo workspace contains the backend-agnostic RHI

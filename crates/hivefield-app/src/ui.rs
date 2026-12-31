@@ -693,6 +693,78 @@ pub fn list_scroll_at(y: f32, top: f32, height: f32, visible: usize, count: usiz
     ((max as f32) * frac).round().clamp(0.0, max as f32) as usize
 }
 
+/// Geometry of the git panel's fixed chrome (header, toolbar, tabs, list and
+/// footer). Shared by rendering and hit-testing so clicks always line up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitPanelLayout {
+    pub panel: Box2,
+    pub message: Box2,
+    pub toolbar: Vec<Box2>,
+    pub tabs: Vec<Box2>,
+    pub content: Box2,
+    pub footer: Box2,
+}
+
+pub const GIT_TOOLBAR_LABELS: [&str; 5] = ["Fetch", "Pull", "Push", "Stage all", "Commit"];
+pub const GIT_TAB_LABELS: [&str; 3] = ["Changes", "Branches", "History"];
+pub const GIT_ROW_H: f32 = 24.0;
+pub const GIT_COMMIT_ROW_H: f32 = 34.0;
+
+pub fn git_panel_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> GitPanelLayout {
+    let panel = git_panel_box(window_w, window_h, scale, extra_bottom);
+    let pad = 10.0 * scale;
+    let x = panel.x + pad;
+    let w = (panel.w - pad * 2.0).max(0.0);
+    let message = Box2::new(x, panel.y + 30.0 * scale, w, 14.0 * scale);
+
+    let toolbar_y = panel.y + 50.0 * scale;
+    let btn_gap = 4.0 * scale;
+    let btn_count = GIT_TOOLBAR_LABELS.len() as f32;
+    let btn_w = ((w - btn_gap * (btn_count - 1.0)) / btn_count).max(0.0);
+    let toolbar = (0..GIT_TOOLBAR_LABELS.len())
+        .map(|i| Box2::new(x + i as f32 * (btn_w + btn_gap), toolbar_y, btn_w, 24.0 * scale))
+        .collect();
+
+    let tabs_y = panel.y + 79.0 * scale;
+    let tab_gap = 3.0 * scale;
+    let tabs = (0..3)
+        .map(|i| Box2::new(x + i as f32 * ((w - tab_gap * 2.0) / 3.0 + tab_gap), tabs_y, ((w - tab_gap * 2.0) / 3.0).max(0.0), 23.0 * scale))
+        .collect();
+
+    let content_y = panel.y + 109.0 * scale;
+    let footer_h = 20.0 * scale;
+    let footer_y = panel.y + panel.h - footer_h - 5.0 * scale;
+    let content = Box2::new(x, content_y, w, (footer_y - 4.0 * scale - content_y).max(0.0));
+    let footer = Box2::new(x, footer_y, w, footer_h);
+    GitPanelLayout { panel, message, toolbar, tabs, content, footer }
+}
+
+/// Split the git panel footer into `count` equal action buttons.
+pub fn git_footer_actions(footer: Box2, scale: f32, count: usize) -> Vec<Box2> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let gap = 4.0 * scale;
+    let w = ((footer.w - gap * (count as f32 - 1.0)) / count as f32).max(0.0);
+    (0..count)
+        .map(|i| Box2::new(footer.x + i as f32 * (w + gap), footer.y, w, footer.h))
+        .collect()
+}
+
+/// Left-aligned "New branch…" button in the Branches footer.
+pub fn git_new_branch_box(footer: Box2, scale: f32) -> Box2 {
+    Box2::new(footer.x, footer.y, (130.0 * scale).min(footer.w), footer.h)
+}
+
+/// Mini stage/unstage and discard buttons at the right edge of a git file row.
+pub fn git_file_action_boxes(row: Box2, scale: f32) -> (Box2, Box2) {
+    let size = 18.0 * scale;
+    let y = row.y + (row.h - size).max(0.0) / 2.0;
+    let discard = Box2::new(row.x + (row.w - size - 2.0 * scale).max(0.0), y, size, size);
+    let stage = Box2::new((discard.x - size - 4.0 * scale).max(row.x), y, size, size);
+    (stage, discard)
+}
+
 /// Geometry of the scrollable task list inside the todo.txt overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TodoListLayout {
@@ -1180,6 +1252,23 @@ mod tests {
         // HiDPI scaling scales the panel.
         let p2 = git_panel_box(2200.0, 1400.0, 2.0, 0.0);
         assert_eq!(p2.w, 840.0);
+    }
+
+    #[test]
+    fn git_panel_layout_fits_toolbar_tabs_and_content_inside_panel() {
+        let lay = git_panel_layout(1100.0, 700.0, 1.0, 0.0);
+        assert_eq!(lay.toolbar.len(), 5);
+        assert_eq!(lay.tabs.len(), 3);
+        for rect in lay.toolbar.iter().chain(lay.tabs.iter()) {
+            assert!(rect.x >= lay.panel.x && rect.x + rect.w <= lay.panel.x + lay.panel.w + 0.01);
+            assert!(rect.y >= lay.panel.y && rect.y + rect.h <= lay.panel.y + lay.panel.h);
+        }
+        assert!(lay.content.y > lay.tabs[0].y + lay.tabs[0].h);
+        assert!(lay.content.y + lay.content.h <= lay.footer.y);
+        assert!(lay.footer.y + lay.footer.h <= lay.panel.y + lay.panel.h);
+        assert_eq!(git_footer_actions(lay.footer, 1.0, 4).len(), 4);
+        let (stage, discard) = git_file_action_boxes(Box2::new(10.0, 10.0, 200.0, 22.0), 1.0);
+        assert!(stage.x < discard.x && discard.x + discard.w <= 210.0);
     }
 
     #[test]

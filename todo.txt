@@ -93,3 +93,4 @@ x 2026-12-23 2026-12-23 session transcript export (save/copy scrollback)
 x 2026-12-23 2026-12-23 add todo panel task dispatch and badge tracking
 x 2026-12-23 2026-12-23 custom keybinding editor and richer typing for snippet/agent/environment/plugin editing
 x 2026-12-31 2026-12-31 agent worktree review + land flow (sidebar badge with diff stats/changed files, review/commit/keep/merge into main, dirty/stale cleanup prompts, worktree status in sidebar/API)
+x 2026-12-31 2026-12-31 finish the native Git panel (per-file stage/unstage/discard, commit history graph, branches, fetch/pull/push status, safe commit/file rollback)
