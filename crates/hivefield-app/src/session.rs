@@ -20,6 +20,8 @@ pub enum UserEvent {
     Exit { pane: PaneId, code: Option<i32> },
     /// Result of a background `git status` query for a pane's directory.
     Git { pane: PaneId, dir: std::path::PathBuf, summary: Option<GitSummary> },
+    /// Result of a background worktree review/status refresh.
+    Worktree { pane: PaneId, status: crate::worktree::WorktreeStatus },
     /// A control-API request forwarded from an HTTP connection thread; the UI
     /// thread answers on `reply`.
     ApiRequest {

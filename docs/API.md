@@ -2,10 +2,11 @@
 
 The native app (`hivefield`) exposes a loopback-only HTTP/1.1 API on
 `127.0.0.1` with an **ephemeral port**, plus an embedded web console at `/`.
-It can inspect status, panes/tabs, todo tasks and settings, open tabs,
-split/close panes, send input, dispatch todo tasks to agent sessions, and
-change theme/zoom/font size. It does not expose git, file, workspace, window
-or notification operations. The removed Tauri app's
+It can inspect status, panes/tabs, todo tasks, worktrees and settings, open
+tabs, split/close panes, send input, dispatch todo tasks to agent sessions,
+review/commit/keep/land/remove agent worktrees, and change theme/zoom/font
+size. It does not expose general git branches, files, workspaces, windows or
+notifications. The removed Tauri app's
 fixed-port `/v1` API no longer exists.
 
 ## Discovery
@@ -65,11 +66,16 @@ thread unavailable/timeout. JSON responses carry
 | Method | Path | Body | Response / description |
 |---|---|---|---|
 | GET | `/api/status` | | `{ version, backend, device, software, theme, zoom, font_size, active_workspace, tabs, panes, broadcast, launch_dir }` — `active_workspace` is 0-based; `tabs`/`panes` are counts |
-| GET | `/api/panes` | | `[{ id, title, tab, cwd, cols, rows, active, exited, activity, state }]`; `cwd` may be null, `state` is `running` or `exited` |
+| GET | `/api/panes` | | `[{ id, title, tab, cwd, cols, rows, active, exited, activity, state, worktree? }]`; `cwd` may be null, `state` is `running` or `exited`; `worktree` is the worktree status object when the pane owns one |
 | GET | `/api/tabs` | | `[{ index, title, active, panes: [paneIds] }]` |
 | POST | `/api/tabs` | none | Open a new tab using the default agent/shell; `{ ok: true, tabs: [...] }`; `500` if no shell could start |
 | POST | `/api/panes/split` | `{ "axis": "horizontal" \| "vertical" }` | Split the active pane; `{ ok: true, panes: [...] }`; invalid/missing axis → `400` |
-| POST | `/api/panes/close` | `{ "pane"?: <id> }` | Close that pane (or the active pane when omitted); `{ ok: true, panes: [...] }`; unknown pane → `404` |
+| POST | `/api/panes/close` | `{ "pane"?: <id>, "force"?: bool }` | Close that pane (or the active pane when omitted); `{ ok: true, panes: [...], worktree: {...} \| null }`. Dirty/stale worktrees are kept by default so agent work is never silently discarded; pass `force: true` to discard and remove. Unknown pane → `404` |
+| GET | `/api/worktrees` | | `[{ pane, path, repo, name, exists, dirty, stale, kept, file_count, files: [{ path, status, insertions, deletions }], insertions, deletions, commits, diff: { files, insertions, deletions }, changed_files: [...] }]` |
+| POST | `/api/worktrees/commit` | `{ "pane"?: <id>, "message": "..." }` | Stage and commit all changes in that pane's worktree; `{ ok: true, result, worktree }` |
+| POST | `/api/worktrees/keep` | `{ "pane"?: <id> }` | Keep the worktree when its pane closes; `{ ok: true, worktree }` |
+| POST | `/api/worktrees/land` | `{ "pane"?: <id>, "message"?: "..." }` | Commit dirty worktree changes (using `message` or a default) and cherry-pick all new commits into the main checkout, then remove the clean worktree; `{ ok: true, commits, committed_dirty, removed, summary, worktree }`; `500` on conflict (the cherry-pick is aborted so main stays untouched) |
+| POST | `/api/worktrees/remove` | `{ "pane"?: <id> }` | Force-remove that pane's worktree (discarding uncommitted changes) and detach it from the pane; `{ ok: true, worktree }` |
 | POST | `/api/input` | `{ "data": "text", "pane"?: <id> }` | Write raw text/bytes to the pane; with no `pane`, writes to the active pane, or to every live pane while broadcast is enabled; skipped exited panes are omitted; `{ ok: true, targets: [ids] }` |
 | GET | `/api/settings` | | `{ theme, zoom, font_size, font_family }` (`font_family` may be null) |
 | PATCH | `/api/settings` | `{ theme?, zoom?, font_size? }` | Validate/apply live/persist; returns the updated settings object. `theme` case-insensitive built-in name; `zoom` 0.5–3.0; `font_size` 6–48 |
@@ -130,9 +136,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 Open `http://127.0.0.1:<port>/?token=<token>` to connect automatically (the
 token is stripped from the address bar and saved in `localStorage`), or open
 the URL without a token and paste the token into the gate. The console shows
-status, tabs and panes; lets you select a pane, send input or Ctrl+C/quick
-keys, open a tab, split horizontally/vertically, close a pane, and change
-theme/zoom/font size. It polls every 1.2 seconds.
+status, tabs and panes (including per-pane worktree badges, diff stats and
+changed files); lets you select a pane, send input or Ctrl+C/quick keys, open a
+tab, split horizontally/vertically, close a pane, review/commit/keep/land or
+remove a worktree, and change theme/zoom/font size. It polls every 1.2 seconds.
 
 The legacy static asset paths `/app.css`, `/web/app.css`, `/app.js` and
 `/web/app.js` are still served from the crate's `web/` directory; the current

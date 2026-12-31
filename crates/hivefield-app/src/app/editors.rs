@@ -660,6 +660,24 @@ impl App {
                 self.toast = Some((msg, Instant::now()));
                 self.git_query = None;
             }
+            FormAction::WorktreeCommit(pane) => {
+                let message = field_text(form, 0);
+                if message.is_empty() {
+                    return Err("Commit message is empty".into());
+                }
+                self.worktree_commit(*pane, &message);
+            }
+            FormAction::WorktreeLand(pane) => {
+                let message = field_text(form, 0);
+                let message = (!message.is_empty()).then_some(message.as_str());
+                self.worktree_land(*pane, message);
+            }
+            FormAction::WorktreeRemoveConfirm(pane) => {
+                if !field_text(form, 0).eq_ignore_ascii_case("yes") {
+                    return Err("Worktree removal cancelled (type yes to confirm)".into());
+                }
+                self.worktree_remove(*pane);
+            }
             FormAction::SaveTranscript => {
                 let raw = field_text(form, 0);
                 let Some(id) = self.active_pane_id() else {

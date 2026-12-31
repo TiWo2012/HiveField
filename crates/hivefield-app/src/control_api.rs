@@ -121,6 +121,76 @@ pub fn random_token() -> String {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeFileSnapshot {
+    pub path: String,
+    pub status: String,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+impl WorktreeFileSnapshot {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "path": self.path,
+            "status": self.status,
+            "insertions": self.insertions,
+            "deletions": self.deletions,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<PaneId>,
+    pub path: String,
+    pub repo: String,
+    pub name: String,
+    pub exists: bool,
+    pub dirty: bool,
+    pub stale: bool,
+    pub kept: bool,
+    pub files: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub commits: u32,
+    pub changed_files: Vec<WorktreeFileSnapshot>,
+}
+
+impl WorktreeSnapshot {
+    pub fn to_json(&self) -> Value {
+        let files: Vec<Value> = self.changed_files.iter().map(WorktreeFileSnapshot::to_json).collect();
+        let mut v = json!({
+            "path": self.path,
+            "repo": self.repo,
+            "name": self.name,
+            "exists": self.exists,
+            "dirty": self.dirty,
+            "stale": self.stale,
+            "kept": self.kept,
+            "file_count": self.files,
+            "files": files.clone(),
+            "insertions": self.insertions,
+            "deletions": self.deletions,
+            "commits": self.commits,
+            "diff": {
+                "files": self.files,
+                "insertions": self.insertions,
+                "deletions": self.deletions,
+            },
+            "changed_files": files.clone(),
+            "file_list": files,
+        });
+        if let Some(pane) = self.pane {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("pane".into(), json!(pane));
+            }
+        }
+        v
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneSnapshot {
     pub id: PaneId,
     pub title: String,
@@ -133,6 +203,8 @@ pub struct PaneSnapshot {
     pub activity: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<WorktreeSnapshot>,
 }
 
 impl PaneSnapshot {
@@ -153,12 +225,21 @@ impl PaneSnapshot {
                 obj.insert("state".into(), Value::String(state.clone()));
             }
         }
+        if let Some(worktree) = &self.worktree {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("worktree".into(), worktree.to_json());
+            }
+        }
         v
     }
 }
 
 pub fn panes_json(panes: &[PaneSnapshot]) -> Value {
     Value::Array(panes.iter().map(PaneSnapshot::to_json).collect())
+}
+
+pub fn worktrees_json(worktrees: &[WorktreeSnapshot]) -> Value {
+    Value::Array(worktrees.iter().map(WorktreeSnapshot::to_json).collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +337,11 @@ pub enum Route {
     Accessibility,
     Tasks,
     DispatchTasks,
+    Worktrees,
+    WorktreeCommit,
+    WorktreeKeep,
+    WorktreeLand,
+    WorktreeRemove,
 }
 
 /// Decode one `application/x-www-form-urlencoded` query value (`+` is space,
@@ -342,13 +428,29 @@ pub fn match_route(method: &str, path: &str) -> RouteMatch {
         "/api/accessibility" => allow(method, &["GET"], Route::Accessibility),
         "/api/tasks" => allow(method, &["GET"], Route::Tasks),
         "/api/tasks/dispatch" => allow(method, &["POST"], Route::DispatchTasks),
+        "/api/worktrees" => allow(method, &["GET"], Route::Worktrees),
+        "/api/worktrees/commit" => allow(method, &["POST"], Route::WorktreeCommit),
+        "/api/worktrees/keep" => allow(method, &["POST"], Route::WorktreeKeep),
+        "/api/worktrees/land" => allow(method, &["POST"], Route::WorktreeLand),
+        "/api/worktrees/remove" => allow(method, &["POST"], Route::WorktreeRemove),
         _ => RouteMatch::NotFound,
     }
 }
 
 /// Routes whose request body must be a JSON object.
 fn route_takes_json(route: Route) -> bool {
-    matches!(route, Route::SplitPane | Route::ClosePane | Route::Input | Route::PatchSettings | Route::DispatchTasks)
+    matches!(
+        route,
+        Route::SplitPane
+            | Route::ClosePane
+            | Route::Input
+            | Route::PatchSettings
+            | Route::DispatchTasks
+            | Route::WorktreeCommit
+            | Route::WorktreeKeep
+            | Route::WorktreeLand
+            | Route::WorktreeRemove
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -864,6 +966,11 @@ mod tests {
                 Route::Accessibility => ApiResponse::ok(json!({ "ok": true, "route": "accessibility" })),
                 Route::Tasks => ApiResponse::ok(json!({ "ok": true, "route": "tasks" })),
                 Route::DispatchTasks => ApiResponse::ok(json!({ "ok": true, "route": "dispatch-tasks" })),
+                Route::Worktrees => ApiResponse::ok(json!({ "ok": true, "route": "worktrees" })),
+                Route::WorktreeCommit => ApiResponse::ok(json!({ "ok": true, "route": "worktree-commit" })),
+                Route::WorktreeKeep => ApiResponse::ok(json!({ "ok": true, "route": "worktree-keep" })),
+                Route::WorktreeLand => ApiResponse::ok(json!({ "ok": true, "route": "worktree-land" })),
+                Route::WorktreeRemove => ApiResponse::ok(json!({ "ok": true, "route": "worktree-remove" })),
             }
         }
     }
@@ -1001,6 +1108,11 @@ mod tests {
             ("GET", "/api/accessibility", "", "accessibility"),
             ("GET", "/api/tasks?cwd=%2Ftmp%2Fproject", "", "tasks"),
             ("POST", "/api/tasks/dispatch", "{\"mode\":\"codex\"}", "dispatch-tasks"),
+            ("GET", "/api/worktrees", "", "worktrees"),
+            ("POST", "/api/worktrees/commit", "{\"pane\":1,\"message\":\"x\"}", "worktree-commit"),
+            ("POST", "/api/worktrees/keep", "{\"pane\":1}", "worktree-keep"),
+            ("POST", "/api/worktrees/land", "{\"pane\":1}", "worktree-land"),
+            ("POST", "/api/worktrees/remove", "{\"pane\":1}", "worktree-remove"),
         ];
         for (method, path, body, route) in cases {
             let raw = format!(
@@ -1012,7 +1124,7 @@ mod tests {
             assert_eq!(body_json(&response)["route"], route, "{method} {path}");
         }
         let seen = handler.seen();
-        assert_eq!(seen.len(), 12);
+        assert_eq!(seen.len(), 17);
         let split = seen.iter().find(|r| r.route == Route::SplitPane).unwrap();
         assert_eq!(split.body.as_ref().unwrap()["axis"], "horizontal");
         let tasks = seen.iter().find(|r| r.route == Route::Tasks).unwrap();
@@ -1034,6 +1146,7 @@ mod tests {
             exited: false,
             activity: true,
             state: Some("running".into()),
+            worktree: None,
         };
         let v = pane.to_json();
         assert_eq!(v["id"], 3);
@@ -1047,9 +1160,34 @@ mod tests {
         assert_eq!(v["activity"], true);
         assert_eq!(v["state"], "running");
         assert!(pane.to_json().is_object());
-        // Optional state is omitted when absent.
+        // Optional state/worktree are omitted when absent.
         let pane2 = PaneSnapshot { state: None, ..pane.clone() };
         assert!(pane2.to_json().get("state").is_none());
+        assert!(pane2.to_json().get("worktree").is_none());
+        let wt = WorktreeSnapshot {
+            pane: Some(3),
+            path: "/tmp/wt".into(),
+            repo: "/tmp/repo".into(),
+            name: "wt".into(),
+            exists: true,
+            dirty: true,
+            stale: false,
+            kept: false,
+            files: 1,
+            insertions: 4,
+            deletions: 1,
+            commits: 2,
+            changed_files: vec![WorktreeFileSnapshot { path: "a.txt".into(), status: "M".into(), insertions: 4, deletions: 1 }],
+        };
+        let wv = wt.to_json();
+        assert_eq!(wv["path"], "/tmp/wt");
+        assert_eq!(wv["diff"]["files"], 1);
+        assert_eq!(wv["diff"]["insertions"], 4);
+        assert_eq!(wv["changed_files"][0]["path"], "a.txt");
+        assert_eq!(wv["files"][0]["path"], "a.txt");
+        assert_eq!(wv["file_count"], 1);
+        let pane3 = PaneSnapshot { worktree: Some(wt), ..pane.clone() };
+        assert_eq!(pane3.to_json()["worktree"]["name"], "wt");
         assert_eq!(panes_json(&[pane.clone(), pane2]).as_array().unwrap().len(), 2);
 
         let tab = TabSnapshot { index: 1, title: "dev".into(), active: true, panes: vec![3, 4] };

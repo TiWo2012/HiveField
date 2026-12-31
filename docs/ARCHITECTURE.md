@@ -96,7 +96,7 @@ Builds on the RHI only:
 | `config.rs` | `native-settings.json` load/save/sanitize, ranges and defaults |
 | `workspace_store.rs` | Per-directory save layout files, ten slots, recent-project listing/removal |
 | `agents.rs` | Built-in agent list, `native-agents.json` custom merge, `$EDITOR` resolution |
-| `worktree.rs` | Detached throwaway git worktree allocation (timestamped adjective-animal names under the base dir, collision re-roll) and removal with path safety |
+| `worktree.rs` | Detached throwaway git worktree allocation (timestamped adjective-animal names under the base dir, collision re-roll), review status (changed files + diff stats + commits ahead + stale detection), commit/keep/land (cherry-pick into main) actions, cleanup outcomes and stale scanning, removal with path safety |
 | `envs.rs` | Docker/SSH profile parsing/validation and command building; container cleanup |
 | `tmux.rs` | tmux availability, deterministic session names, new-session/kill command construction, `native-sessions.json` |
 | `awareness.rs` | Output-tail classification state machine (`starting`/`working`/`waiting`/`idle`/`exited`) |
@@ -104,7 +104,7 @@ Builds on the RHI only:
 | `snippets.rs` | `snippets.json` parsing/loading |
 | `files.rs` | Directory listing/ordering, path-input resolution, shell quoting, home shortening |
 | `todo.rs` | `todo.txt` line parsing, completion toggling/date formatting, file update |
-| `gitinfo.rs` | `git status --porcelain=v2` parser, repo discovery, stage-all/commit-all/discard-tracked actions |
+| `gitinfo.rs` | `git status --porcelain=v2` and `git diff --numstat` parsers, repo discovery, stage-all/commit-all/discard-tracked actions |
 | `blocks.rs` | OSC 133 mark recording, command-block extraction, separator rows |
 | `commands.rs` | Built-in `Command` enum, labels, default shortcuts, palette filtering |
 | `keys.rs` | winit key/modifier -> `Command` shortcut mapping and terminal key conversion |

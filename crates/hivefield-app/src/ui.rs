@@ -713,6 +713,48 @@ pub fn todo_list_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: 
     TodoListLayout { panel, list_y, list_h, row_h, visible }
 }
 
+/// Layout for the worktree cleanup modal: centered panel plus a row of
+/// action buttons along the bottom. `detail_lines` reserves room for the
+/// changed-file list.
+pub fn worktree_prompt_layout(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    detail_lines: usize,
+    button_count: usize,
+) -> (Box2, Vec<Box2>) {
+    let w = (window_w - 60.0 * scale).clamp(340.0 * scale, 560.0 * scale).min(window_w);
+    let lines = detail_lines.min(10) as f32;
+    let h = (170.0 + lines * 17.0) * scale;
+    let h = h.min((window_h - 20.0 * scale).max(80.0 * scale));
+    let x = ((window_w - w) / 2.0).floor();
+    let y = ((window_h - h) / 2.0).max(8.0 * scale).floor();
+    let panel = Box2::new(x, y, w, h);
+    let pad = 12.0 * scale;
+    let gap = 6.0 * scale;
+    let btn_h = 26.0 * scale;
+    let count = button_count.max(1) as f32;
+    let btn_w = ((w - pad * 2.0 - gap * (count - 1.0)) / count).max(0.0);
+    let by = panel.y + panel.h - btn_h - pad;
+    let buttons = (0..button_count.max(1))
+        .map(|i| Box2::new(panel.x + pad + i as f32 * (btn_w + gap), by, btn_w, btn_h))
+        .collect();
+    (panel, buttons)
+}
+
+/// Action buttons for the right-hand worktree review panel.
+pub fn worktree_panel_buttons(panel: Box2, scale: f32, button_count: usize) -> Vec<Box2> {
+    let pad = 10.0 * scale;
+    let gap = 5.0 * scale;
+    let btn_h = 24.0 * scale;
+    let count = button_count.max(1) as f32;
+    let btn_w = ((panel.w - pad * 2.0 - gap * (count - 1.0)) / count).max(0.0);
+    let by = panel.y + panel.h - btn_h - 30.0 * scale;
+    (0..button_count.max(1))
+        .map(|i| Box2::new(panel.x + pad + i as f32 * (btn_w + gap), by, btn_w, btn_h))
+        .collect()
+}
+
 /// Whether `(x, y)` is on the todo.txt list's scrollbar track.
 pub fn todo_scrollbar_contains(lay: TodoListLayout, x: f32, y: f32, scale: f32) -> bool {
     let track_w = 8.0 * scale;
@@ -1184,5 +1226,21 @@ mod tests {
         assert!(f.fields[2].y + f.fields[2].h < f.footer_y + 20.0);
         let small = form_layout(300.0, 200.0, 1.0, &[30.0, 200.0]);
         assert!(small.panel.w <= 300.0 && small.panel.h <= 200.0 && small.panel.x >= 0.0 && small.panel.y >= 0.0);
+    }
+
+    #[test]
+    fn worktree_prompt_layout_centers_panel_and_buttons_inside() {
+        let (panel, buttons) = worktree_prompt_layout(1000.0, 700.0, 1.0, 4, 4);
+        assert!(panel.x > 0.0 && panel.y > 0.0);
+        assert!(panel.x + panel.w < 1000.0 && panel.y + panel.h < 700.0);
+        assert_eq!(buttons.len(), 4);
+        for b in &buttons {
+            assert!(b.x >= panel.x && b.x + b.w <= panel.x + panel.w + 0.01);
+            assert!(b.y >= panel.y && b.y + b.h <= panel.y + panel.h + 0.01);
+            assert!(b.w > 0.0 && b.h > 0.0);
+        }
+        let panel_buttons = worktree_panel_buttons(panel, 1.0, 4);
+        assert_eq!(panel_buttons.len(), 4);
+        assert!(panel_buttons[0].y < panel.y + panel.h);
     }
 }

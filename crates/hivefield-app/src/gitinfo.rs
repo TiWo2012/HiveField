@@ -22,6 +22,74 @@ pub struct ChangedFile {
     pub state: FileState,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStat {
+    pub path: String,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+/// Parse `git diff --numstat` output. Binary entries (`-\t-\tpath`) and
+/// malformed lines contribute no line counts but still keep the file entry.
+pub fn parse_numstat(text: &str) -> Vec<FileStat> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut parts = line.splitn(3, '\t');
+        let (Some(ins), Some(del), Some(raw_path)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let insertions = ins.parse::<u32>().unwrap_or(0);
+        let deletions = del.parse::<u32>().unwrap_or(0);
+        let path = numstat_destination(raw_path);
+        if !path.is_empty() {
+            out.push(FileStat { path, insertions, deletions });
+        }
+    }
+    out
+}
+
+/// Extract the destination path from a numstat path field, which may contain
+/// rename notation such as `old => new` or `dir/{old => new}.rs`.
+pub fn numstat_destination(raw: &str) -> String {
+    let raw = raw.trim();
+    if let Some(rest) = raw.strip_prefix('"') {
+        // Quoted paths are tab-delimited in numstat; unescape basic escapes.
+        if let Some(end) = rest.rfind('"') {
+            let inner = &rest[..end];
+            return unquote(&format!("\"{inner}\""));
+        }
+    }
+    if let Some((_, new)) = raw.split_once(" => ") {
+        // `dir/{old => new}.rs` -> `dir/new.rs`.
+        if let Some(open) = raw.find('{') {
+            if let Some(close) = raw.find('}') {
+                if open < close {
+                    let prefix = &raw[..open];
+                    let suffix = &raw[close + 1..];
+                    let inside = &raw[open + 1..close];
+                    let new_inside = inside.split_once(" => ").map(|(_, n)| n.trim()).unwrap_or(inside);
+                    return format!("{prefix}{new_inside}{suffix}");
+                }
+            }
+        }
+        return new.to_string();
+    }
+    unquote(raw)
+}
+
+/// Read `git diff --numstat HEAD` for the repository containing `dir`.
+pub fn diff_numstat(dir: &Path) -> Vec<FileStat> {
+    let Ok(repo) = require_repo(dir) else { return Vec::new() };
+    if let Ok(out) = git_run(&repo, &["diff", "--numstat", "HEAD"]) {
+        return parse_numstat(&out);
+    }
+    // Unborn branch (or a repo without HEAD): fall back to the index diff.
+    git_run(&repo, &["diff", "--numstat", "--cached"]).map(|out| parse_numstat(&out)).unwrap_or_default()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitSummary {
     pub branch: Option<String>,
@@ -442,5 +510,17 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         }
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn parses_numstat_entries_and_rename_paths() {
+        let text = "12\t3\tsrc/main.rs\n-\t-\tassets/logo.png\n5\t0\tdir/{old => new}.rs\n2\t1\told name.txt => new name.txt\n";
+        let stats = parse_numstat(text);
+        assert_eq!(stats.len(), 4);
+        assert_eq!(stats[0], FileStat { path: "src/main.rs".into(), insertions: 12, deletions: 3 });
+        assert_eq!(stats[1], FileStat { path: "assets/logo.png".into(), insertions: 0, deletions: 0 });
+        assert_eq!(stats[2].path, "dir/new.rs");
+        assert_eq!(stats[3].path, "new name.txt");
+        assert_eq!(numstat_destination("a/{b => c}/d.txt"), "a/c/d.txt");
     }
 }

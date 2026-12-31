@@ -1,7 +1,7 @@
 //! Windowed application: winit event loop, Vulkan swapping, PTY wiring and
 //! the custom-drawn UI (tab bar, status bar, search bar, palette, help).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
@@ -92,6 +92,8 @@ struct PaneState {
     worktree: Option<PathBuf>,
     /// Repository the worktree belongs to.
     worktree_repo: Option<PathBuf>,
+    /// When true, closing this pane keeps the worktree on disk.
+    worktree_kept: bool,
 }
 
 /// Kill a pane's PTY and its external backing resources (tmux session,
@@ -165,6 +167,9 @@ enum FormAction {
     GitDiscardConfirm,
     EditWorktreeBase,
     SaveTranscript,
+    WorktreeCommit(PaneId),
+    WorktreeLand(PaneId),
+    WorktreeRemoveConfirm(PaneId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +317,36 @@ struct SidebarRow {
     activity: bool,
     exited: bool,
     state: AgentState,
+    /// Compact worktree badge (diff stats / clean / stale) when the pane owns one.
+    worktree_badge: Option<String>,
+    worktree_dirty: bool,
+}
+
+/// What interactive close flow is waiting on a worktree cleanup prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PendingClose {
+    Pane(PaneId),
+    Tab { index: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptAction {
+    Keep,
+    Land,
+    Discard,
+    RemoveStale,
+    Cancel,
+}
+
+/// Modal prompt shown when closing a pane whose worktree is dirty or stale.
+struct WorktreePrompt {
+    pane: PaneId,
+    status: worktree::WorktreeStatus,
+    pending: PendingClose,
+    actions: Vec<PromptAction>,
+    buttons: Vec<&'static str>,
+    selected: usize,
+    error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -342,6 +377,7 @@ enum MenuAction {
     TodoOpenAgentMenu(Option<String>),
     /// Send a task (`Some`) or every open task (`None`) to one agent.
     TodoDispatch { task: Option<String>, agent: usize },
+    ReviewWorktree,
 }
 
 /// A dispatched task waiting for its agent pane to boot before the task text
@@ -430,6 +466,13 @@ pub struct App {
     git_pending: bool,
     git_panel_open: bool,
     last_git_tick: Instant,
+    worktree_status: HashMap<PaneId, worktree::WorktreeStatus>,
+    worktree_pending: HashSet<PaneId>,
+    last_worktree_tick: Instant,
+    worktree_panel_open: bool,
+    worktree_panel_pane: Option<PaneId>,
+    worktree_scroll: usize,
+    worktree_prompt: Option<WorktreePrompt>,
     menu: Option<ContextMenu>,
     settings_open: bool,
     settings_page: SettingsPage,
@@ -667,6 +710,13 @@ impl App {
             git_pending: false,
             git_panel_open: false,
             last_git_tick: Instant::now(),
+            worktree_status: HashMap::new(),
+            worktree_pending: HashSet::new(),
+            last_worktree_tick: Instant::now(),
+            worktree_panel_open: false,
+            worktree_panel_pane: None,
+            worktree_scroll: 0,
+            worktree_prompt: None,
             menu: None,
             settings_open: false,
             settings_page: SettingsPage::General,
@@ -820,7 +870,8 @@ impl App {
             || self.settings_open
             || self.dirpicker.is_some()
             || self.form.is_some()
-            || self.rename.is_some();
+            || self.rename.is_some()
+            || self.worktree_prompt.is_some();
         // While dragging an agent, don't pop the sidebar back open over the
         // workspace drop target.
         let reveal_edge = in_edge && self.agent_drag.is_none() && !self.left_down;
@@ -1050,6 +1101,7 @@ impl App {
                 render_cache: None,
                 worktree: None,
                 worktree_repo: None,
+                worktree_kept: false,
             },
         );
         Ok(id)
@@ -1152,31 +1204,42 @@ impl App {
     }
 
     fn close_active_pane(&mut self) {
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
-        let id = tab.active;
-        let tab_stays = tab.remove_pane(id, self.auto_balance_panes);
-        if let Some(p) = self.panes.remove(&id) {
-            self.dispose_pane(p);
-        }
-        if !tab_stays {
-            self.tabs.remove(self.active_tab);
-            if self.tabs.is_empty() {
-                self.new_tab();
-                return;
-            }
-            self.active_tab = self.active_tab.min(self.tabs.len() - 1);
-        }
-        self.focus_changed();
-        self.save_workspace();
+        let Some(id) = self.active_pane_id() else { return };
+        self.request_close_pane(id, PendingClose::Pane(id));
     }
 
-    /// Close a whole tab and every pane in it.
+    /// Close a whole tab and every pane in it. If any pane owns a dirty or
+    /// stale worktree, prompt for cleanup one pane at a time first.
     fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let panes = self.tabs[index].layout.panes();
+        for id in panes {
+            let Some(p) = self.panes.get(&id) else { continue };
+            let Some(wt) = p.worktree.clone() else { continue };
+            if p.worktree_kept {
+                continue;
+            }
+            let repo = p.worktree_repo.clone().unwrap_or_default();
+            let status = worktree::inspect_worktree(&repo, &wt);
+            self.worktree_status.insert(id, status.clone());
+            if status.dirty || status.stale {
+                self.open_worktree_prompt(id, status, PendingClose::Tab { index });
+                return;
+            }
+        }
+        self.close_tab_now(index);
+    }
+
+    fn close_tab_now(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
         }
         let tab = self.tabs.remove(index);
         for id in tab.layout.panes() {
+            self.worktree_status.remove(&id);
+            self.worktree_pending.remove(&id);
             if let Some(p) = self.panes.remove(&id) {
                 self.dispose_pane(p);
             }
@@ -1193,6 +1256,176 @@ impl App {
         }
         self.focus_changed();
         self.save_workspace();
+    }
+
+    fn close_pane_now(&mut self, id: PaneId) {
+        let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return };
+        let tab_stays = self.tabs[tab_index].remove_pane(id, self.auto_balance_panes);
+        self.worktree_status.remove(&id);
+        self.worktree_pending.remove(&id);
+        if let Some(p) = self.panes.remove(&id) {
+            self.dispose_pane(p);
+        }
+        if !tab_stays {
+            self.tabs.remove(tab_index);
+            if self.tabs.is_empty() {
+                self.active_tab = 0;
+                self.new_tab();
+                return;
+            }
+            if self.active_tab >= self.tabs.len() {
+                self.active_tab = self.tabs.len() - 1;
+            } else if tab_index < self.active_tab {
+                self.active_tab -= 1;
+            }
+        }
+        if self.worktree_panel_pane == Some(id) {
+            self.worktree_panel_open = false;
+            self.worktree_panel_pane = None;
+        }
+        self.focus_changed();
+        self.save_workspace();
+    }
+
+    /// Close `id` now, or open a cleanup prompt when its worktree is dirty or
+    /// stale. Kept and clean worktrees close without prompting.
+    fn request_close_pane(&mut self, id: PaneId, pending: PendingClose) {
+        let Some(p) = self.panes.get(&id) else { return };
+        if let Some(wt) = p.worktree.clone() {
+            let repo = p.worktree_repo.clone().unwrap_or_default();
+            let kept = p.worktree_kept;
+            let status = worktree::inspect_worktree(&repo, &wt);
+            self.worktree_status.insert(id, status.clone());
+            if !kept && (status.dirty || status.stale) {
+                self.open_worktree_prompt(id, status, pending);
+                return;
+            }
+        }
+        match pending {
+            PendingClose::Pane(id) => self.close_pane_now(id),
+            PendingClose::Tab { index } => self.close_tab_now(index),
+        }
+    }
+
+    fn open_worktree_prompt(&mut self, pane: PaneId, status: worktree::WorktreeStatus, pending: PendingClose) {
+        let (actions, buttons) = if status.dirty {
+            (
+                vec![PromptAction::Keep, PromptAction::Land, PromptAction::Discard, PromptAction::Cancel],
+                vec!["Keep & close", "Land & close", "Discard & close", "Cancel"],
+            )
+        } else {
+            (
+                vec![PromptAction::RemoveStale, PromptAction::Keep, PromptAction::Cancel],
+                vec!["Remove stale & close", "Keep & close", "Cancel"],
+            )
+        };
+        self.worktree_prompt = Some(WorktreePrompt {
+            pane,
+            status,
+            pending,
+            actions,
+            buttons,
+            selected: 0,
+            error: None,
+        });
+        self.needs_redraw = true;
+    }
+
+    fn resolve_worktree_prompt(&mut self, action: PromptAction) {
+        let Some(prompt) = self.worktree_prompt.take() else { return };
+        let pane = prompt.pane;
+        let pending = prompt.pending.clone();
+        let Some(wt) = self.panes.get(&pane).and_then(|p| p.worktree.clone()) else {
+            match pending {
+                PendingClose::Pane(id) => self.close_pane_now(id),
+                PendingClose::Tab { index } => self.close_tab_now(index),
+            }
+            return;
+        };
+        let repo = self.panes.get(&pane).and_then(|p| p.worktree_repo.clone()).unwrap_or_default();
+        match action {
+            PromptAction::Cancel => {
+                self.needs_redraw = true;
+                return;
+            }
+            PromptAction::Keep => {
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    p.worktree_kept = true;
+                }
+                if let Some(s) = self.worktree_status.get_mut(&pane) {
+                    s.kept = true;
+                }
+                self.toast = Some((
+                    format!("Kept worktree {}", prompt.status.name),
+                    Instant::now(),
+                ));
+            }
+            PromptAction::Discard | PromptAction::RemoveStale => {
+                let outcome = worktree::remove_worktree_outcome(&repo, &wt, false);
+                if !outcome.removed && !outcome.reason.is_empty() && outcome.reason != "removed" && outcome.reason != "discarded uncommitted changes" {
+                    log::warn!("could not remove worktree {}: {}", wt.display(), outcome.reason);
+                }
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    p.worktree = None;
+                    p.worktree_repo = None;
+                    p.worktree_kept = false;
+                }
+                self.worktree_status.remove(&pane);
+                if outcome.discarded_changes {
+                    self.toast = Some((
+                        format!("Removed worktree {} (discarded uncommitted changes)", outcome.name),
+                        Instant::now(),
+                    ));
+                }
+            }
+            PromptAction::Land => {
+                match worktree::land_worktree(&repo, &wt, None) {
+                    Ok(result) => {
+                        if let Some(p) = self.panes.get_mut(&pane) {
+                            if result.removed {
+                                p.worktree = None;
+                                p.worktree_repo = None;
+                                p.worktree_kept = false;
+                            }
+                        }
+                        self.worktree_status.remove(&pane);
+                        self.toast = Some((result.summary, Instant::now()));
+                    }
+                    Err(e) => {
+                        let mut again = WorktreePrompt {
+                            pane,
+                            status: prompt.status,
+                            pending,
+                            actions: prompt.actions,
+                            buttons: prompt.buttons,
+                            selected: prompt.selected,
+                            error: Some(e),
+                        };
+                        again.selected = again.buttons.len().saturating_sub(1);
+                        self.worktree_prompt = Some(again);
+                        self.needs_redraw = true;
+                        return;
+                    }
+                }
+            }
+        }
+        match pending {
+            PendingClose::Pane(id) => self.close_pane_now(id),
+            PendingClose::Tab { index } => self.close_tab(index),
+        }
+        self.needs_redraw = true;
+    }
+
+    fn worktree_prompt_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        let prompt = self.worktree_prompt.as_ref()?;
+        let (_panel, buttons) = ui::worktree_prompt_layout(
+            self.width as f32,
+            self.height as f32,
+            self.scale,
+            prompt.status.files.len(),
+            prompt.buttons.len(),
+        );
+        buttons.iter().position(|b| b.contains(x, y))
     }
 
     fn restart_pane(&mut self, pane: PaneId) {
@@ -1671,6 +1904,7 @@ impl App {
         }
         let maximized = self.tabs.get(self.active_tab).map(|t| t.is_maximized(pane)).unwrap_or(false);
         let has_block = self.panes.get(&pane).map(|p| blocks::last_block(&p.block_marks, &p.term).is_some()).unwrap_or(false);
+        let has_worktree = self.panes.get(&pane).map(|p| p.worktree.is_some()).unwrap_or(false);
         let items = vec![
             MenuItem { action: MenuAction::Copy, label: "Copy".to_string(), shortcut: "Ctrl+Shift+C", enabled: has_selection },
             MenuItem { action: MenuAction::Paste, label: "Paste".to_string(), shortcut: "Ctrl+Shift+V", enabled: true },
@@ -1689,6 +1923,7 @@ impl App {
                 enabled: true,
             },
             MenuItem { action: MenuAction::BalancePanes, label: "Balance panes".to_string(), shortcut: "Ctrl+Shift+A", enabled: true },
+            MenuItem { action: MenuAction::ReviewWorktree, label: "Review worktree changes…".to_string(), shortcut: "", enabled: has_worktree },
             MenuItem { action: MenuAction::ClosePane, label: "Close pane".to_string(), shortcut: "Ctrl+Shift+W", enabled: true },
         ];
         self.menu = Some(ContextMenu { anchor: (x, y), items, hover: None });
@@ -1728,6 +1963,11 @@ impl App {
             MenuAction::MaximizePane => self.toggle_maximize_active(),
             MenuAction::BalancePanes => self.balance_panes(),
             MenuAction::ClosePane => self.close_active_pane(),
+            MenuAction::ReviewWorktree => {
+                if let Some(id) = self.active_pane_id() {
+                    self.open_worktree_panel(id);
+                }
+            }
             MenuAction::TodoOpenAgentMenu(task) => {
                 self.open_todo_agent_chooser(task, anchor);
             }
@@ -2340,6 +2580,18 @@ impl App {
                         }
                     }
                 };
+                let (worktree_badge, worktree_dirty) = if let Some(status) = self.worktree_status.get(&pane_id) {
+                    (Some(status.badge_label()), status.dirty)
+                } else if let Some(wt) = &p.worktree {
+                    let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree");
+                    let mut label = format!("⎇ {name}");
+                    if p.worktree_kept {
+                        label.push_str(" · kept");
+                    }
+                    (Some(label), false)
+                } else {
+                    (None, false)
+                };
                 rows.push(SidebarRow {
                     tab: ti,
                     pane: pane_id,
@@ -2349,6 +2601,8 @@ impl App {
                     activity: p.has_activity,
                     exited: p.exited.is_some(),
                     state: p.awareness.peek(Instant::now()),
+                    worktree_badge,
+                    worktree_dirty,
                 });
             }
         }
@@ -2373,6 +2627,8 @@ impl App {
             let row_h = ui::SIDEBAR_ROW_H * self.scale;
             let Some(idx) = ui::list_row_at(lay.sessions.y, lay.sessions.h, y, self.sidebar_scroll, row_h) else { return };
             let Some(row) = rows.get(idx) else { return };
+            let row_y = lay.sessions.y + (idx - self.sidebar_scroll) as f32 * row_h;
+            let badge_click = row.worktree_badge.is_some() && (y - row_y) > row_h * 0.45;
             if let Some(tab) = self.tabs.get_mut(row.tab) {
                 if tab.active != row.pane {
                     tab.clear_maximize();
@@ -2384,6 +2640,9 @@ impl App {
                 p.has_activity = false;
             }
             self.focus_changed();
+            if badge_click {
+                self.open_worktree_panel(row.pane);
+            }
         }
     }
 
@@ -2643,20 +2902,238 @@ impl App {
         }
     }
 
-    /// Kill a pane's PTY and clean up any throwaway worktree it owns.
+    /// Kill a pane's PTY and clean up any throwaway worktree it owns. Kept
+    /// worktrees stay on disk; dirty worktrees are only force-removed here
+    /// when callers already resolved the interactive cleanup prompt.
     fn dispose_pane(&mut self, mut p: PaneState) {
         terminate_pane(&mut p);
+        let kept = p.worktree_kept;
         if let (Some(wt), Some(repo)) = (p.worktree.take(), p.worktree_repo.take()) {
-            let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
-            match worktree::remove_worktree(&repo, &wt) {
-                Ok(true) => {
-                    log::info!("removed worktree {} (discarded uncommitted changes)", wt.display());
-                    self.toast = Some((format!("Removed worktree {name} (discarded uncommitted changes)"), Instant::now()));
-                }
-                Ok(false) => log::info!("removed worktree {}", wt.display()),
-                Err(e) => log::warn!("could not remove worktree {}: {e}", wt.display()),
+            let outcome = worktree::remove_worktree_outcome(&repo, &wt, kept);
+            if outcome.kept {
+                log::info!("kept worktree {}", wt.display());
+                self.toast = Some((format!("Kept worktree {}", outcome.name), Instant::now()));
+            } else if outcome.discarded_changes {
+                log::info!("removed worktree {} (discarded uncommitted changes)", wt.display());
+                self.toast = Some((
+                    format!("Removed worktree {} (discarded uncommitted changes)", outcome.name),
+                    Instant::now(),
+                ));
+            } else if outcome.removed {
+                log::info!("removed worktree {}", wt.display());
+            } else {
+                log::warn!("could not remove worktree {}: {}", wt.display(), outcome.reason);
             }
         }
+    }
+
+    // ---- worktree status / review / land ----
+
+    /// Kick off background worktree status refreshes for panes that own one.
+    fn tick_worktree(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_worktree_tick) < Duration::from_millis(2000) {
+            return;
+        }
+        self.last_worktree_tick = now;
+        let targets: Vec<(PaneId, PathBuf, PathBuf, bool)> = self
+            .panes
+            .iter()
+            .filter_map(|(id, p)| {
+                if self.worktree_pending.contains(id) {
+                    return None;
+                }
+                Some((*id, p.worktree.clone()?, p.worktree_repo.clone().unwrap_or_default(), p.worktree_kept))
+            })
+            .collect();
+        for (pane, wt, repo, kept) in targets {
+            self.worktree_pending.insert(pane);
+            let proxy = self.proxy.clone();
+            let _ = std::thread::Builder::new().name("worktree-status".into()).spawn(move || {
+                let mut status = worktree::inspect_worktree(&repo, &wt);
+                status.kept = kept;
+                proxy.send(UserEvent::Worktree { pane, status });
+            });
+        }
+    }
+
+    fn refresh_worktree_status(&mut self, pane: PaneId) -> Option<worktree::WorktreeStatus> {
+        let p = self.panes.get(&pane)?;
+        let status = match (&p.worktree, &p.worktree_repo) {
+            (Some(wt), Some(repo)) => {
+                let mut s = worktree::inspect_worktree(repo, wt);
+                s.kept = p.worktree_kept;
+                s
+            }
+            _ => return None,
+        };
+        self.worktree_status.insert(pane, status.clone());
+        Some(status)
+    }
+
+    fn open_worktree_panel(&mut self, pane: PaneId) {
+        if self.panes.get(&pane).and_then(|p| p.worktree.as_ref()).is_none() {
+            self.toast = Some(("This pane has no worktree".to_string(), Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
+        self.worktree_panel_pane = Some(pane);
+        self.worktree_panel_open = true;
+        self.worktree_scroll = 0;
+        self.git_panel_open = false;
+        self.todo_open = false;
+        self.settings_open = false;
+        self.menu = None;
+        self.refresh_worktree_status(pane);
+        self.needs_redraw = true;
+    }
+
+    fn worktree_keep(&mut self, pane: PaneId) {
+        let Some(p) = self.panes.get_mut(&pane) else { return };
+        let Some(wt) = p.worktree.clone() else { return };
+        p.worktree_kept = true;
+        if let Some(s) = self.worktree_status.get_mut(&pane) {
+            s.kept = true;
+        }
+        let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree");
+        self.toast = Some((format!("Kept worktree {name}"), Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    fn worktree_commit(&mut self, pane: PaneId, message: &str) {
+        let Some((wt, repo)) = self.panes.get(&pane).and_then(|p| p.worktree.clone().zip(p.worktree_repo.clone())) else {
+            self.toast = Some(("This pane has no worktree".to_string(), Instant::now()));
+            return;
+        };
+        match worktree::commit_worktree(&repo, &wt, message) {
+            Ok(line) => {
+                self.toast = Some((format!("Worktree: {line}"), Instant::now()));
+                self.refresh_worktree_status(pane);
+            }
+            Err(e) => self.toast = Some((format!("Worktree commit failed: {e}"), Instant::now())),
+        }
+        self.needs_redraw = true;
+    }
+
+    fn worktree_land(&mut self, pane: PaneId, message: Option<&str>) {
+        let Some((wt, repo)) = self.panes.get(&pane).and_then(|p| p.worktree.clone().zip(p.worktree_repo.clone())) else {
+            self.toast = Some(("This pane has no worktree".to_string(), Instant::now()));
+            return;
+        };
+        match worktree::land_worktree(&repo, &wt, message) {
+            Ok(result) => {
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    if result.removed {
+                        p.worktree = None;
+                        p.worktree_repo = None;
+                        p.worktree_kept = false;
+                    }
+                }
+                if result.removed {
+                    self.worktree_status.remove(&pane);
+                } else {
+                    self.refresh_worktree_status(pane);
+                }
+                if self.worktree_panel_pane == Some(pane) {
+                    self.worktree_panel_open = false;
+                    self.worktree_panel_pane = None;
+                }
+                self.toast = Some((result.summary, Instant::now()));
+            }
+            Err(e) => self.toast = Some((e, Instant::now())),
+        }
+        self.needs_redraw = true;
+    }
+
+    fn worktree_remove(&mut self, pane: PaneId) {
+        let Some((wt, repo)) = self.panes.get(&pane).and_then(|p| p.worktree.clone().zip(p.worktree_repo.clone())) else {
+            return;
+        };
+        let outcome = worktree::remove_worktree_outcome(&repo, &wt, false);
+        if let Some(p) = self.panes.get_mut(&pane) {
+            p.worktree = None;
+            p.worktree_repo = None;
+            p.worktree_kept = false;
+        }
+        self.worktree_status.remove(&pane);
+        if self.worktree_panel_pane == Some(pane) {
+            self.worktree_panel_open = false;
+            self.worktree_panel_pane = None;
+        }
+        let msg = if outcome.discarded_changes {
+            format!("Removed worktree {} (discarded uncommitted changes)", outcome.name)
+        } else if outcome.removed {
+            format!("Removed worktree {}", outcome.name)
+        } else {
+            format!("Could not remove worktree {}: {}", outcome.name, outcome.reason)
+        };
+        self.toast = Some((msg, Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    fn activate_worktree_panel_button(&mut self, pane: PaneId, index: usize) {
+        let wt = self.panes.get(&pane).and_then(|p| p.worktree.clone());
+        let Some(wt) = wt else { return };
+        let name = wt.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
+        let status = self.refresh_worktree_status(pane);
+        match index {
+            0 => {
+                self.open_form(
+                    "Commit worktree changes",
+                    vec![FormField::text("Message", &format!("Worktree changes from {name}"))],
+                    FormAction::WorktreeCommit(pane),
+                );
+            }
+            1 => self.worktree_keep(pane),
+            2 => {
+                self.open_form(
+                    "Land worktree into main checkout",
+                    vec![FormField::text("Commit message (if dirty)", &format!("Land changes from {name}"))],
+                    FormAction::WorktreeLand(pane),
+                );
+            }
+            3 => {
+                let dirty = status.map(|s| s.dirty).unwrap_or(false);
+                if dirty {
+                    self.open_form(
+                        "Remove worktree",
+                        vec![FormField::text("Type yes to confirm", "")],
+                        FormAction::WorktreeRemoveConfirm(pane),
+                    );
+                } else {
+                    self.worktree_remove(pane);
+                }
+            }
+            _ => {}
+        }
+        self.needs_redraw = true;
+    }
+
+    fn worktree_prompt_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        let Some(prompt) = self.worktree_prompt.as_mut() else { return false };
+        let _ = mods;
+        match key {
+            WKey::Named(NamedKey::Escape) => {
+                self.worktree_prompt = None;
+            }
+            WKey::Named(NamedKey::ArrowLeft) | WKey::Named(NamedKey::Tab) => {
+                let n = prompt.actions.len().max(1);
+                prompt.selected = (prompt.selected + n - 1) % n;
+            }
+            WKey::Named(NamedKey::ArrowRight) => {
+                let n = prompt.actions.len().max(1);
+                prompt.selected = (prompt.selected + 1) % n;
+            }
+            WKey::Named(NamedKey::Enter) | WKey::Named(NamedKey::Space) => {
+                let action = prompt.actions.get(prompt.selected).copied();
+                if let Some(action) = action {
+                    self.resolve_worktree_prompt(action);
+                }
+            }
+            _ => {}
+        }
+        self.needs_redraw = true;
+        true
     }
 
     fn fire_awareness_notification(&mut self, label: String, next: AgentState, reason: &str, now: Instant) {
@@ -2790,6 +3267,9 @@ impl App {
         match self.spawn_pane_with(cols, rows, Some(cwd), Some(program), args, agent.label.clone()) {
             Ok(id) => {
                 self.attach_worktree(id, wt_info);
+                if self.panes.get(&id).and_then(|p| p.worktree.as_ref()).is_some() {
+                    self.tick_worktree(true);
+                }
                 if let Some(msg) = launch_toast {
                     self.toast = Some((msg, Instant::now()));
                 }
@@ -3024,6 +3504,11 @@ impl App {
         self.git.clear();
         self.git_query = None;
         self.git_pending = false;
+        self.worktree_status.clear();
+        self.worktree_pending.clear();
+        self.worktree_panel_open = false;
+        self.worktree_panel_pane = None;
+        self.worktree_prompt = None;
         self.search = None;
         self.palette = None;
         self.menu = None;
@@ -3813,6 +4298,7 @@ impl App {
                 self.todo_open = !self.todo_open;
                 if self.todo_open {
                     self.git_panel_open = false;
+                    self.worktree_panel_open = false;
                     self.settings_open = false;
                     self.menu = None;
                     self.open_todo();
@@ -3825,6 +4311,7 @@ impl App {
                 self.git_panel_open = !self.git_panel_open;
                 if self.git_panel_open {
                     self.todo_open = false;
+                    self.worktree_panel_open = false;
                 }
                 if self.git_panel_open {
                     self.git_query = None;
@@ -3844,6 +4331,7 @@ impl App {
                     self.search = None;
                     self.help_open = false;
                     self.git_panel_open = false;
+                    self.worktree_panel_open = false;
                     self.menu = None;
                 }
             }
@@ -4112,6 +4600,9 @@ impl App {
         if self.dirpicker.is_some() && self.dir_picker_key(&key, mods) {
             return;
         }
+        if self.worktree_prompt.is_some() && self.worktree_prompt_key(&key, mods) {
+            return;
+        }
         if self.form.is_some() && self.form_key(&key, mods) {
             return;
         }
@@ -4186,6 +4677,12 @@ impl App {
         }
         if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && self.shortcut(&key, mods).is_none() {
             self.git_panel_open = false;
+            self.needs_redraw = true;
+            return;
+        }
+        if self.worktree_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && self.shortcut(&key, mods).is_none() {
+            self.worktree_panel_open = false;
+            self.worktree_panel_pane = None;
             self.needs_redraw = true;
             return;
         }
@@ -4359,6 +4856,21 @@ impl App {
                     }
                     return;
                 }
+                if self.worktree_prompt.is_some() {
+                    if left {
+                        if let Some(idx) = self.worktree_prompt_button_at(x, y) {
+                            if let Some(action) = self
+                                .worktree_prompt
+                                .as_ref()
+                                .and_then(|p| p.actions.get(idx).copied())
+                            {
+                                self.resolve_worktree_prompt(action);
+                            }
+                        }
+                    }
+                    self.needs_redraw = true;
+                    return;
+                }
                 if self.form.is_some() && left {
                     self.form_click(x, y);
                     return;
@@ -4518,6 +5030,24 @@ impl App {
                 }
                 if y < self.content_rect().y || y > self.content_rect().y + self.content_rect().h {
                     return;
+                }
+                if self.worktree_panel_open {
+                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+                    if panel.contains(x, y) {
+                        if left {
+                            if let Some(pane) = self.worktree_panel_pane.or(self.active_pane_id()) {
+                                let buttons = ui::worktree_panel_buttons(panel, self.scale, 4);
+                                if let Some(idx) = buttons.iter().position(|b| b.contains(x, y)) {
+                                    self.activate_worktree_panel_button(pane, idx);
+                                }
+                            }
+                        }
+                        return;
+                    } else if left {
+                        self.worktree_panel_open = false;
+                        self.worktree_panel_pane = None;
+                        self.needs_redraw = true;
+                    }
                 }
                 if self.git_panel_open {
                     let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
@@ -4812,7 +5342,7 @@ impl App {
             self.needs_redraw = true;
             return;
         }
-        if self.dirpicker.is_some() {
+        if self.dirpicker.is_some() || self.worktree_prompt.is_some() {
             return;
         }
         let lines = match delta {
@@ -4826,6 +5356,25 @@ impl App {
             return;
         }
         let (x, y) = self.pointer;
+        if self.worktree_panel_open {
+            let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+            if panel.contains(x, y) {
+                let total = self
+                    .worktree_panel_pane
+                    .or(self.active_pane_id())
+                    .and_then(|id| self.worktree_status.get(&id))
+                    .map(|s| s.files.len())
+                    .unwrap_or(0);
+                let row_h = 20.0 * self.scale;
+                let list_h = (panel.h - 73.0 * self.scale - 54.0 * self.scale - 8.0 * self.scale).max(0.0);
+                let visible = ((list_h / row_h.max(1.0)).floor() as usize).max(1);
+                let step = if lines > 0.0 { -1 } else { 1 };
+                let max = total.saturating_sub(visible);
+                self.worktree_scroll = (self.worktree_scroll as isize + step).clamp(0, max as isize) as usize;
+                self.needs_redraw = true;
+                return;
+            }
+        }
         if self.todo_open {
             let lay = self.todo_list_layout();
             if lay.panel.contains(x, y) {
@@ -5456,6 +6005,7 @@ impl App {
                 let prefix = if row.active { "▸ " } else { "  " };
                 let title = format!("{prefix}{}", row.title);
                 let fg = if row.exited { theme.chrome_fg.scale_rgb(0.55) } else { theme.chrome_fg };
+                let title_y = if row.worktree_badge.is_some() { ry + 3.0 * scale } else { ry + 6.0 * scale };
                 let title = truncate_ui(
                     &mut renderer,
                     &title,
@@ -5465,7 +6015,7 @@ impl App {
                 );
                 renderer.draw_text(
                     lay.sessions.x + 8.0 * scale,
-                    ry + 6.0 * scale,
+                    title_y,
                     &title,
                     12.5 * scale,
                     if row.active { 700 } else { 500 },
@@ -5493,6 +6043,22 @@ impl App {
                     400,
                     theme.chrome_fg.scale_rgb(0.5),
                 );
+                if let Some(badge) = &row.worktree_badge {
+                    let color = if row.worktree_dirty {
+                        Rgba::from_hex("#f9e2af")
+                    } else {
+                        theme.accent.with_alpha(0.85)
+                    };
+                    let badge = truncate_ui(&mut renderer, badge, 10.5 * scale, 600, lay.sessions.w - 24.0 * scale);
+                    renderer.draw_text(
+                        lay.sessions.x + 12.0 * scale,
+                        ry + 16.0 * scale,
+                        &badge,
+                        10.5 * scale,
+                        600,
+                        color,
+                    );
+                }
             }
 
             let hints = [
@@ -5839,6 +6405,120 @@ impl App {
             }
         }
 
+        // ---- worktree review panel ----
+        if self.worktree_panel_open {
+            let target = self.worktree_panel_pane.or(active_pane);
+            let still_valid = target
+                .and_then(|id| self.panes.get(&id))
+                .map(|p| p.worktree.is_some())
+                .unwrap_or(false);
+            if !still_valid {
+                self.worktree_panel_open = false;
+                self.worktree_panel_pane = None;
+            } else if let Some(pane) = target {
+                let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
+                renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+                renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.accent.with_alpha(0.7), 1.0 * scale);
+                let p = self.panes.get(&pane);
+                let wt_path = p.and_then(|p| p.worktree.clone()).unwrap_or_default();
+                let kept = p.map(|p| p.worktree_kept).unwrap_or(false);
+                let status = self.worktree_status.get(&pane).cloned();
+                let name = wt_path.file_name().and_then(|s| s.to_str()).unwrap_or("worktree").to_string();
+                let title = format!("Worktree · {name}");
+                let title = truncate_ui(&mut renderer, &title, 14.0 * scale, 700, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.0 * scale, 700, theme.chrome_fg);
+                let subtitle = match &status {
+                    Some(s) if s.stale => "stale · directory missing or git metadata broken".to_string(),
+                    Some(s) => format!(
+                        "{}{} · {}",
+                        s.stats_label(),
+                        if s.commits > 0 && !s.stats_label().contains('↑') { format!(" · {} commits", s.commits) } else { String::new() },
+                        if kept || s.kept { "kept" } else if s.dirty { "dirty" } else { "clean" }
+                    ),
+                    None => "loading…".to_string(),
+                };
+                let subtitle = truncate_ui(&mut renderer, &subtitle, 11.5 * scale, 500, panel.w - 24.0 * scale);
+                let sub_color = if status.as_ref().map(|s| s.dirty || s.stale).unwrap_or(false) {
+                    Rgba::from_hex("#f9e2af")
+                } else {
+                    theme.chrome_fg.scale_rgb(0.65)
+                };
+                renderer.draw_text(panel.x + 12.0 * scale, panel.y + 29.0 * scale, &subtitle, 11.5 * scale, 500, sub_color);
+                renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 48.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
+                let repo_line = status
+                    .as_ref()
+                    .map(|s| format!("main: {}", s.repo.display()))
+                    .unwrap_or_default();
+                if !repo_line.is_empty() {
+                    let repo_line = truncate_ui(&mut renderer, &repo_line, 10.5 * scale, 400, panel.w - 24.0 * scale);
+                    renderer.draw_text(panel.x + 12.0 * scale, panel.y + 55.0 * scale, &repo_line, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                }
+                let list_y = panel.y + 73.0 * scale;
+                let buttons_y = panel.y + panel.h - 54.0 * scale;
+                let list_h = (buttons_y - 8.0 * scale - list_y).max(0.0);
+                let row_h = 20.0 * scale;
+                let visible = ((list_h / row_h.max(1.0)).floor() as usize).max(1);
+                match &status {
+                    Some(s) if s.stale => {
+                        let msg = "This worktree is stale. Remove it to clean up the leftover directory.";
+                        let msg = truncate_ui(&mut renderer, msg, UI_PX * scale, 400, panel.w - 24.0 * scale);
+                        renderer.draw_text(panel.x + 12.0 * scale, list_y, &msg, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                    }
+                    Some(s) if s.files.is_empty() => {
+                        let msg = if s.commits > 0 {
+                            format!("Clean working tree · {} commit(s) ahead of main", s.commits)
+                        } else {
+                            "Working tree clean".to_string()
+                        };
+                        let msg = truncate_ui(&mut renderer, &msg, UI_PX * scale, 400, panel.w - 24.0 * scale);
+                        renderer.draw_text(panel.x + 12.0 * scale, list_y, &msg, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                    }
+                    Some(s) => {
+                        let total = s.files.len();
+                        let max_scroll = total.saturating_sub(visible);
+                        self.worktree_scroll = self.worktree_scroll.min(max_scroll);
+                        for (row, file) in s.files.iter().enumerate().skip(self.worktree_scroll).take(visible) {
+                            let ry = list_y + (row - self.worktree_scroll) as f32 * row_h;
+                            let color = match file.status.as_str() {
+                                "?" => theme.chrome_fg.scale_rgb(0.6),
+                                "U" => Rgba::from_hex("#f38ba8"),
+                                "R" => Rgba::from_hex("#89b4fa"),
+                                "A" => Rgba::from_hex("#a6e3a1"),
+                                _ => Rgba::from_hex("#f9e2af"),
+                            };
+                            renderer.draw_text(panel.x + 12.0 * scale, ry, &file.status, UI_PX * scale, 700, color);
+                            let stats = format!("+{} -{}", file.insertions, file.deletions);
+                            let stats_w = renderer.text_width(&stats, 10.5 * scale, 500);
+                            renderer.draw_text(panel.x + panel.w - stats_w - 12.0 * scale, ry + 1.0 * scale, &stats, 10.5 * scale, 500, theme.chrome_fg.scale_rgb(0.55));
+                            let path = truncate_ui(&mut renderer, &file.path, UI_PX * scale, 400, panel.w - 56.0 * scale - stats_w);
+                            renderer.draw_text(panel.x + 28.0 * scale, ry, &path, UI_PX * scale, 400, theme.chrome_fg);
+                        }
+                        if total > visible {
+                            let more = format!("… {} more (scroll)", total - visible);
+                            renderer.draw_text(panel.x + 12.0 * scale, buttons_y - 16.0 * scale, &more, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                        }
+                    }
+                    None => {
+                        renderer.draw_text(panel.x + 12.0 * scale, list_y, "Reading worktree…", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                    }
+                }
+                let labels = ["Commit…", if kept { "Kept ✓" } else { "Keep" }, "Land main", "Remove"];
+                let buttons = ui::worktree_panel_buttons(panel, scale, labels.len());
+                for (i, b) in buttons.iter().enumerate() {
+                    let hovered = b.contains(self.pointer.0, self.pointer.1);
+                    let bg = if hovered { theme.accent.with_alpha(0.28) } else { theme.chrome_bg.with_alpha(0.7) };
+                    renderer.fill_rect(DrawRect::new(b.x, b.y, b.w, b.h), bg);
+                    renderer.stroke_rect(DrawRect::new(b.x, b.y, b.w, b.h), if hovered { theme.accent } else { theme.border }, 1.0 * scale);
+                    let fg = if i == 2 { theme.accent } else { theme.chrome_fg };
+                    let lw = renderer.text_width(labels[i], 11.0 * scale, 600);
+                    renderer.draw_text(b.x + (b.w - lw).max(0.0) / 2.0, b.y + 5.0 * scale, labels[i], 11.0 * scale, 600, fg);
+                }
+                let hint = "Commit · Keep on close · Land = cherry-pick into main checkout · Remove";
+                let hint = truncate_ui(&mut renderer, hint, 10.5 * scale, 400, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 18.0 * scale, &hint, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+            }
+        }
+
         // ---- settings overlay ----
         if self.settings_open {
             self.render_settings_overlay(&mut renderer, &theme, scale);
@@ -6018,6 +6698,63 @@ impl App {
         // ---- form overlay (environment / git prompts) ----
         if self.form.is_some() {
             self.render_form_overlay(&mut renderer, &theme, scale);
+        }
+
+        // ---- worktree cleanup prompt ----
+        if self.worktree_prompt.is_some() {
+            let (panel, buttons) = {
+                let Some(prompt) = self.worktree_prompt.as_ref() else { unreachable!() };
+                let detail = prompt.status.files.len();
+                ui::worktree_prompt_layout(self.width as f32, self.height as f32, scale, detail, prompt.buttons.len())
+            };
+            renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.5));
+            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
+            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.accent, 1.0 * scale);
+            let prompt = self.worktree_prompt.as_ref().unwrap();
+            let title = if prompt.status.dirty {
+                format!("Close pane with dirty worktree {}?", prompt.status.name)
+            } else {
+                format!("Close pane with stale worktree {}?", prompt.status.name)
+            };
+            let title = truncate_ui(&mut renderer, &title, 14.5 * scale, 700, panel.w - 24.0 * scale);
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.5 * scale, 700, theme.chrome_fg);
+            let mut lines: Vec<String> = Vec::new();
+            lines.push(format!("Path: {}", prompt.status.path.display()));
+            if prompt.status.dirty {
+                lines.push(format!("{} uncommitted change(s) · {}", prompt.status.files.len(), prompt.status.stats_label()));
+            } else {
+                lines.push("The worktree directory or its git metadata is stale.".to_string());
+            }
+            for f in prompt.status.files.iter().take(8) {
+                lines.push(format!("  {} {} (+{} -{})", f.status, f.path, f.insertions, f.deletions));
+            }
+            if prompt.status.files.len() > 8 {
+                lines.push(format!("  … {} more", prompt.status.files.len() - 8));
+            }
+            let mut ly = panel.y + 34.0 * scale;
+            for line in lines.iter().take(11) {
+                let shown = truncate_ui(&mut renderer, line, 11.5 * scale, 400, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, ly, &shown, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.75));
+                ly += 17.0 * scale;
+            }
+            if let Some(err) = &prompt.error {
+                let err = truncate_ui(&mut renderer, err, 11.0 * scale, 500, panel.w - 24.0 * scale);
+                renderer.draw_text(panel.x + 12.0 * scale, buttons.first().map(|b| b.y - 20.0 * scale).unwrap_or(ly), &err, 11.0 * scale, 500, Rgba::from_hex("#f38ba8"));
+            }
+            for (i, b) in buttons.iter().enumerate() {
+                let hovered = b.contains(self.pointer.0, self.pointer.1);
+                let selected = i == prompt.selected || hovered;
+                let bg = if selected { theme.accent.with_alpha(0.3) } else { theme.chrome_bg.with_alpha(0.7) };
+                renderer.fill_rect(DrawRect::new(b.x, b.y, b.w, b.h), bg);
+                renderer.stroke_rect(DrawRect::new(b.x, b.y, b.w, b.h), if selected { theme.accent } else { theme.border }, 1.0 * scale);
+                let label = prompt.buttons.get(i).copied().unwrap_or("");
+                let label = truncate_ui(&mut renderer, label, 11.0 * scale, 600, b.w - 8.0 * scale);
+                let lw = renderer.text_width(&label, 11.0 * scale, 600);
+                renderer.draw_text(b.x + (b.w - lw).max(0.0) / 2.0, b.y + 5.0 * scale, &label, 11.0 * scale, 600, theme.chrome_fg);
+            }
+            let hint = "←/→ select · Enter confirm · Esc cancel";
+            let hint = truncate_ui(&mut renderer, hint, 10.5 * scale, 400, panel.w - 24.0 * scale);
+            renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 14.0 * scale, &hint, 10.5 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
         }
 
         // ---- splash / welcome overlay ----
@@ -6526,6 +7263,54 @@ impl App {
             .collect()
     }
 
+    fn worktree_status_for(&self, _pane: PaneId, p: &PaneState) -> Option<worktree::WorktreeStatus> {
+        let wt = p.worktree.as_ref()?;
+        let repo = p.worktree_repo.clone().unwrap_or_default();
+        let mut status = worktree::inspect_worktree(&repo, wt);
+        status.kept = p.worktree_kept || status.kept;
+        Some(status)
+    }
+
+    fn api_worktree_snapshot(&self, pane: Option<PaneId>, status: &worktree::WorktreeStatus) -> crate::control_api::WorktreeSnapshot {
+        crate::control_api::WorktreeSnapshot {
+            pane,
+            path: status.path.display().to_string(),
+            repo: status.repo.display().to_string(),
+            name: status.name.clone(),
+            exists: status.exists,
+            dirty: status.dirty,
+            stale: status.stale,
+            kept: status.kept,
+            files: status.files.len() as u32,
+            insertions: status.insertions,
+            deletions: status.deletions,
+            commits: status.commits,
+            changed_files: status
+                .files
+                .iter()
+                .map(|f| crate::control_api::WorktreeFileSnapshot {
+                    path: f.path.clone(),
+                    status: f.status.clone(),
+                    insertions: f.insertions,
+                    deletions: f.deletions,
+                })
+                .collect(),
+        }
+    }
+
+    fn api_worktrees_snapshot(&self) -> Vec<crate::control_api::WorktreeSnapshot> {
+        let mut ids: Vec<PaneId> = self.panes.keys().copied().collect();
+        ids.sort_unstable();
+        let mut out = Vec::new();
+        for id in ids {
+            let Some(p) = self.panes.get(&id) else { continue };
+            if let Some(status) = self.worktree_status_for(id, p) {
+                out.push(self.api_worktree_snapshot(Some(id), &status));
+            }
+        }
+        out
+    }
+
     fn api_panes_snapshot(&self) -> Vec<crate::control_api::PaneSnapshot> {
         let mut out = Vec::new();
         for (tab_index, tab) in self.tabs.iter().enumerate() {
@@ -6533,6 +7318,7 @@ impl App {
                 let Some(p) = self.panes.get(&id) else { continue };
                 let exited = p.exited.is_some();
                 let cwd = self.pane_cwd(id).or_else(|| p.cwd.clone()).and_then(|p| p.to_str().map(|s| s.to_string()));
+                let worktree = self.worktree_status_for(id, p).map(|s| self.api_worktree_snapshot(Some(id), &s));
                 out.push(crate::control_api::PaneSnapshot {
                     id,
                     title: if p.title.is_empty() { "shell".to_string() } else { p.title.clone() },
@@ -6544,6 +7330,7 @@ impl App {
                     exited,
                     activity: p.has_activity,
                     state: Some(if exited { "exited" } else { "running" }.to_string()),
+                    worktree,
                 });
             }
         }
@@ -6613,18 +7400,47 @@ impl App {
         })
     }
 
-    fn api_close_pane_id(&mut self, id: PaneId) -> bool {
-        let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else { return false };
+    /// Close a pane via the control API. Dirty/stale worktrees are kept by
+    /// default so the API can never silently discard agent work; pass
+    /// `force: true` to discard and remove. Returns the worktree outcome.
+    fn api_close_pane_id(&mut self, id: PaneId, force: bool) -> Result<Option<worktree::CloseOutcome>, String> {
+        let Some(tab_index) = self.tabs.iter().position(|t| t.layout.contains(id)) else {
+            return Err(format!("unknown pane: {id}"));
+        };
+        let mut outcome = None;
+        let wt_info = self.panes.get(&id).and_then(|p| {
+            Some((
+                p.worktree.clone()?,
+                p.worktree_repo.clone().unwrap_or_default(),
+                p.worktree_kept,
+            ))
+        });
+        if let Some((wt, repo, kept)) = wt_info {
+            let mut status = worktree::inspect_worktree(&repo, &wt);
+            status.kept = kept;
+            if kept || (!force && (status.dirty || status.stale)) {
+                outcome = Some(worktree::remove_worktree_outcome(&repo, &wt, true));
+            } else {
+                outcome = Some(worktree::remove_worktree_outcome(&repo, &wt, false));
+            }
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.worktree = None;
+                p.worktree_repo = None;
+                p.worktree_kept = false;
+            }
+            self.worktree_status.remove(&id);
+            self.worktree_pending.remove(&id);
+        }
         let tab_stays = self.tabs[tab_index].remove_pane(id, self.auto_balance_panes);
-        if let Some(mut p) = self.panes.remove(&id) {
-            p.session.kill();
+        if let Some(p) = self.panes.remove(&id) {
+            self.dispose_pane(p);
         }
         if !tab_stays {
             self.tabs.remove(tab_index);
             if self.tabs.is_empty() {
                 self.active_tab = 0;
                 self.new_tab();
-                return true;
+                return Ok(outcome);
             }
             if self.active_tab >= self.tabs.len() {
                 self.active_tab = self.tabs.len() - 1;
@@ -6632,9 +7448,38 @@ impl App {
                 self.active_tab -= 1;
             }
         }
+        if self.worktree_panel_pane == Some(id) {
+            self.worktree_panel_open = false;
+            self.worktree_panel_pane = None;
+        }
         self.focus_changed();
         self.save_workspace();
-        true
+        Ok(outcome)
+    }
+
+    fn api_body_pane(&self, body: &serde_json::Value) -> Result<PaneId, crate::control_api::ApiResponse> {
+        use crate::control_api::ApiResponse;
+        match body.get("pane") {
+            None | Some(serde_json::Value::Null) => self
+                .active_pane_id()
+                .ok_or_else(|| ApiResponse::error(400, "no active pane")),
+            Some(v) => match v.as_u64() {
+                Some(id) if self.panes.contains_key(&id) => Ok(id),
+                Some(id) if self.tabs.iter().any(|t| t.layout.contains(id)) => Ok(id),
+                Some(id) => Err(ApiResponse::error(404, format!("unknown pane: {id}"))),
+                None => Err(ApiResponse::error(400, "field \"pane\" must be a pane id number")),
+            },
+        }
+    }
+
+    fn api_pane_worktree(&self, pane: PaneId) -> Result<(PathBuf, PathBuf), crate::control_api::ApiResponse> {
+        let Some(p) = self.panes.get(&pane) else {
+            return Err(crate::control_api::ApiResponse::error(404, format!("unknown pane: {pane}")));
+        };
+        match (&p.worktree, &p.worktree_repo) {
+            (Some(wt), Some(repo)) => Ok((wt.clone(), repo.clone())),
+            _ => Err(crate::control_api::ApiResponse::error(400, format!("pane {pane} has no worktree"))),
+        }
     }
 
     fn handle_api_request(&mut self, request: crate::control_api::ApiRequest) -> crate::control_api::ApiResponse {
@@ -6733,6 +7578,11 @@ impl App {
             }
             Route::ClosePane => {
                 let body = body();
+                let force = match body.get("force") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(b)) => *b,
+                    Some(_) => return ApiResponse::error(400, "field \"force\" must be a boolean"),
+                };
                 let pane = match body.get("pane") {
                     None | Some(Value::Null) => None,
                     Some(v) => match v.as_u64() {
@@ -6740,21 +7590,145 @@ impl App {
                         None => return ApiResponse::error(400, "field \"pane\" must be a pane id number"),
                     },
                 };
-                match pane {
-                    Some(id) => {
-                        if !self.api_close_pane_id(id) {
-                            return ApiResponse::error(404, format!("unknown pane: {id}"));
-                        }
-                    }
+                let outcome = match pane {
+                    Some(id) => match self.api_close_pane_id(id, force) {
+                        Ok(outcome) => outcome,
+                        Err(e) => return ApiResponse::error(404, e),
+                    },
                     None => {
-                        if self.active_pane_id().is_none() {
+                        let Some(id) = self.active_pane_id() else {
                             return ApiResponse::error(400, "no active pane to close");
+                        };
+                        match self.api_close_pane_id(id, force) {
+                            Ok(outcome) => outcome,
+                            Err(e) => return ApiResponse::error(404, e),
                         }
-                        self.close_active_pane();
                     }
+                };
+                self.needs_redraw = true;
+                ApiResponse::ok(json!({
+                    "ok": true,
+                    "panes": panes_json(&self.api_panes_snapshot()),
+                    "worktree": outcome.as_ref().map(|o| o.to_json()),
+                }))
+            }
+            Route::Worktrees => ApiResponse::ok(crate::control_api::worktrees_json(&self.api_worktrees_snapshot())),
+            Route::WorktreeCommit => {
+                let body = body();
+                let pane = match self.api_body_pane(&body) {
+                    Ok(p) => p,
+                    Err(resp) => return resp,
+                };
+                let message = match body.get("message").and_then(Value::as_str) {
+                    Some(m) if !m.trim().is_empty() => m.trim().to_string(),
+                    _ => return ApiResponse::error(400, "missing or invalid field: message (non-empty string)"),
+                };
+                let (wt, repo) = match self.api_pane_worktree(pane) {
+                    Ok(paths) => paths,
+                    Err(resp) => return resp,
+                };
+                match worktree::commit_worktree(&repo, &wt, &message) {
+                    Ok(line) => {
+                        let status = self.refresh_worktree_status(pane);
+                        self.needs_redraw = true;
+                        ApiResponse::ok(json!({
+                            "ok": true,
+                            "result": line,
+                            "worktree": status.as_ref().map(|s| self.api_worktree_snapshot(Some(pane), s)),
+                        }))
+                    }
+                    Err(e) => ApiResponse::error(500, e),
+                }
+            }
+            Route::WorktreeKeep => {
+                let body = body();
+                let pane = match self.api_body_pane(&body) {
+                    Ok(p) => p,
+                    Err(resp) => return resp,
+                };
+                if let Err(resp) = self.api_pane_worktree(pane) {
+                    return resp;
+                }
+                self.worktree_keep(pane);
+                let status = self.refresh_worktree_status(pane);
+                ApiResponse::ok(json!({
+                    "ok": true,
+                    "worktree": status.as_ref().map(|s| self.api_worktree_snapshot(Some(pane), s)),
+                }))
+            }
+            Route::WorktreeLand => {
+                let body = body();
+                let pane = match self.api_body_pane(&body) {
+                    Ok(p) => p,
+                    Err(resp) => return resp,
+                };
+                let message = match body.get("message") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                    Some(_) => return ApiResponse::error(400, "field \"message\" must be a non-empty string"),
+                };
+                let (wt, repo) = match self.api_pane_worktree(pane) {
+                    Ok(paths) => paths,
+                    Err(resp) => return resp,
+                };
+                match worktree::land_worktree(&repo, &wt, message.as_deref()) {
+                    Ok(result) => {
+                        if result.removed {
+                            if let Some(p) = self.panes.get_mut(&pane) {
+                                p.worktree = None;
+                                p.worktree_repo = None;
+                                p.worktree_kept = false;
+                            }
+                            self.worktree_status.remove(&pane);
+                        } else {
+                            self.refresh_worktree_status(pane);
+                        }
+                        self.worktree_panel_open = false;
+                        self.worktree_panel_pane = None;
+                        self.needs_redraw = true;
+                        ApiResponse::ok(json!({
+                            "ok": true,
+                            "commits": result.commits,
+                            "committed_dirty": result.committed_dirty,
+                            "removed": result.removed,
+                            "summary": result.summary,
+                            "worktree": self
+                                .panes
+                                .get(&pane)
+                                .and_then(|p| self.worktree_status_for(pane, p))
+                                .map(|s| self.api_worktree_snapshot(Some(pane), &s)),
+                        }))
+                    }
+                    Err(e) => ApiResponse::error(500, e),
+                }
+            }
+            Route::WorktreeRemove => {
+                let body = body();
+                let pane = match self.api_body_pane(&body) {
+                    Ok(p) => p,
+                    Err(resp) => return resp,
+                };
+                let (wt, repo) = match self.api_pane_worktree(pane) {
+                    Ok(paths) => paths,
+                    Err(resp) => return resp,
+                };
+                let outcome = worktree::remove_worktree_outcome(&repo, &wt, false);
+                if let Some(p) = self.panes.get_mut(&pane) {
+                    p.worktree = None;
+                    p.worktree_repo = None;
+                    p.worktree_kept = false;
+                }
+                self.worktree_status.remove(&pane);
+                if self.worktree_panel_pane == Some(pane) {
+                    self.worktree_panel_open = false;
+                    self.worktree_panel_pane = None;
                 }
                 self.needs_redraw = true;
-                ApiResponse::ok(json!({ "ok": true, "panes": panes_json(&self.api_panes_snapshot()) }))
+                if outcome.removed || !wt.exists() {
+                    ApiResponse::ok(json!({ "ok": true, "worktree": outcome.to_json() }))
+                } else {
+                    ApiResponse::error(500, outcome.reason)
+                }
             }
             Route::Input => {
                 let body = body();
@@ -6961,6 +7935,21 @@ impl ApplicationHandler<UserEvent> for App {
                 self.git.insert(pane, (dir, summary));
                 self.needs_redraw = true;
             }
+            UserEvent::Worktree { pane, mut status } => {
+                self.worktree_pending.remove(&pane);
+                if self.panes.get(&pane).and_then(|p| p.worktree.as_ref()).is_some() {
+                    if let Some(p) = self.panes.get(&pane) {
+                        if let Some(wt) = &p.worktree {
+                            status.kept = p.worktree_kept || status.kept;
+                            if status.path != *wt {
+                                status.path = wt.clone();
+                            }
+                        }
+                    }
+                    self.worktree_status.insert(pane, status);
+                    self.needs_redraw = true;
+                }
+            }
             UserEvent::ApiRequest { id: _, request, reply } => {
                 let response = self.handle_api_request(request);
                 let _ = reply.send(response);
@@ -6996,6 +7985,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         self.tick_git(self.git_panel_open);
+        self.tick_worktree(false);
         self.autoscroll_selection();
         let now = Instant::now();
         if self.update_sidebar_hover() {

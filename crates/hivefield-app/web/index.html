@@ -322,6 +322,13 @@
             </div>`).join("") : '<div class="muted">No tabs.</div>';
         }
 
+        function worktreeBadge(wt) {
+          if (!wt) return "";
+          const state = wt.stale ? "stale" : wt.dirty ? "dirty" : wt.commits > 0 ? wt.commits + " ahead" : "clean";
+          const count = wt.file_count != null ? wt.file_count : (Array.isArray(wt.files) ? wt.files.length : 0);
+          return `⎇ ${wt.name} · +${wt.insertions} -${wt.deletions} · ${count} file${count === 1 ? "" : "s"} · ${state}${wt.kept ? " · kept" : ""}`;
+        }
+
         function renderPanes(panes) {
           state.panes = panes;
           if (state.selectedPane !== null && !panes.some((p) => p.id === state.selectedPane)) {
@@ -335,8 +342,10 @@
                 <span class="tag">#${p.id}</span>
                 ${p.active ? '<span class="tag active">active</span>' : ""}
                 ${p.exited ? '<span class="tag exited">exited</span>' : ""}
+                ${p.worktree ? '<span class="tag active">worktree</span>' : ""}
               </div>
               <div class="meta">${p.cols}×${p.rows} · tab ${p.tab + 1} · ${escapeHtml(p.cwd || "?")}${p.state ? " · " + escapeHtml(p.state) : ""}</div>
+              ${p.worktree ? `<div class="meta">${escapeHtml(worktreeBadge(p.worktree))}${p.worktree.changed_files && p.worktree.changed_files.length ? " · " + escapeHtml(p.worktree.changed_files.slice(0, 3).map((f) => f.path).join(", ")) : ""}</div>` : ""}
             </button>`).join("") : '<div class="muted">No panes.</div>';
           renderDetail();
         }
@@ -355,10 +364,23 @@
             return;
           }
           el.targetLabel.textContent = "Target: pane #" + p.id + " (" + (p.title || "shell") + ")";
+          const wt = p.worktree;
+          const wtHtml = wt ? `
+            <div style="margin-top:8px"><strong>Worktree</strong> ${escapeHtml(wt.name)}</div>
+            <div>${escapeHtml(worktreeBadge(wt))}</div>
+            <div class="muted" style="overflow-wrap:anywhere">${escapeHtml(wt.path || "")} → ${escapeHtml(wt.repo || "")}</div>
+            ${(wt.changed_files || []).map((f) => `<div class="muted">${escapeHtml(f.status)} ${escapeHtml(f.path)} (+${f.insertions} -${f.deletions})</div>`).join("")}
+            <div class="row" style="margin-top:8px">
+              <button type="button" data-wt-action="commit">Commit…</button>
+              <button type="button" data-wt-action="keep">Keep</button>
+              <button type="button" data-wt-action="land">Land main</button>
+              <button type="button" data-wt-action="remove" class="danger">Remove</button>
+            </div>` : "";
           el.detail.innerHTML = `
             <div><strong>${escapeHtml(p.title || "shell")}</strong> · #${p.id}</div>
             <div>cwd: ${escapeHtml(p.cwd || "?")}</div>
-            <div>grid: ${p.cols}×${p.rows} · tab ${p.tab + 1} · ${p.exited ? "exited" : "running"}${p.activity ? " · activity" : ""}</div>`;
+            <div>grid: ${p.cols}×${p.rows} · tab ${p.tab + 1} · ${p.exited ? "exited" : "running"}${p.activity ? " · activity" : ""}</div>
+            ${wtHtml}`;
         }
 
         async function refresh() {
@@ -481,6 +503,26 @@
           const id = Number(item.dataset.pane);
           state.selectedPane = state.selectedPane === id ? null : id;
           renderPanes(state.panes);
+        });
+        el.detail.addEventListener("click", (ev) => {
+          const btn = ev.target.closest("[data-wt-action]");
+          const p = selectedPane();
+          if (!btn || !p || !p.worktree) return;
+          const act = btn.dataset.wtAction;
+          if (act === "commit") {
+            const message = window.prompt("Commit message", "Worktree changes from " + p.worktree.name);
+            if (!message) return;
+            action(api("POST", "/api/worktrees/commit", { pane: p.id, message }), "Committed worktree changes");
+          } else if (act === "keep") {
+            action(api("POST", "/api/worktrees/keep", { pane: p.id }), "Kept worktree");
+          } else if (act === "land") {
+            const message = window.prompt("Commit message if dirty", "Land changes from " + p.worktree.name);
+            if (message === null) return;
+            action(api("POST", "/api/worktrees/land", { pane: p.id, message }), "Landed worktree into main");
+          } else if (act === "remove") {
+            if (!window.confirm("Remove this worktree? Uncommitted changes will be discarded.")) return;
+            action(api("POST", "/api/worktrees/remove", { pane: p.id }), "Removed worktree");
+          }
         });
 
         async function connect(token) {

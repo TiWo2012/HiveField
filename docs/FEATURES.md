@@ -41,10 +41,22 @@ removed Tauri/xterm.js app. Architecture and testing live in
   `<repo>-<HHMM>-<DD>-<adjective>-<animal>` directly in that directory
   (`~` expands). Existing paths are never reused: the adjective/animal pair is
   re-rolled until the path is free. Raw shells and Editor skip worktree
-  creation. Closing the pane force-removes the worktree; if it had uncommitted
-  changes they are discarded and reported in a toast/log. Outside git (or if
-  `git worktree add` fails) the agent starts in the current directory and a
-  toast explains why.
+  creation. Outside git (or if `git worktree add` fails) the agent starts in
+  the current directory and a toast explains why.
+- **Worktree review & land flow** — sessions in a worktree show a badge in the
+  sidebar with live diff stats (`⎇ +12 -3 · 2 files`, plus `clean`, `stale` or
+  `kept`). Clicking the badge (or the pane context menu's **Review worktree
+  changes…**) opens the worktree review panel listing every changed file with
+  its `A`/`M`/`?`/`U`/`R` status and `+`/`-` line counts, with actions:
+  **Commit…** (stage all and commit in the worktree), **Keep** (leave the
+  worktree on disk when the pane closes), **Land main** (commit dirty work if
+  needed, cherry-pick all worktree commits into the main checkout, then remove
+  the clean worktree; conflicts abort the cherry-pick and leave main
+  untouched), and **Remove**. Closing a pane with a dirty or stale worktree
+  opens a cleanup prompt (Keep & close, Land & close, Discard & close, Cancel;
+  stale worktrees offer Remove stale & close / Keep & close). Clean worktrees
+  are removed silently. The same status and actions are exposed by the control
+  API (`/api/panes`, `/api/worktrees`, `/api/worktrees/*`).
 - **Agent awareness** — output is classified heuristically as `starting`,
   `working`, `waiting`, `idle` or `exited`. The state is shown in the sessions
   sidebar; background panes transitioning `working→waiting`, `working→exited`
@@ -252,8 +264,8 @@ returns `EBADIMAGE` / `ENOIMAGE`.
 - **Context menu** — right-click a pane for Copy, Paste, Select all, Copy
   transcript, Save transcript…, Clear scrollback, Copy last command output,
   Rerun last command, Split right, Split down, Maximize pane / Restore pane
-  size, Balance panes and Close pane.
-  `↑`/`↓` move, Enter activates; disabled entries are skipped.
+  size, Balance panes, Review worktree changes… (when the pane owns one) and
+  Close pane. `↑`/`↓` move, Enter activates; disabled entries are skipped.
 - **Command palette** (`Ctrl+Shift+P`) — multi-term case-insensitive filter
   over built-in commands (with shortcuts shown), then matching snippets
   (`snippet <name>`), agent launchers (`agent <id|label>`), environment
