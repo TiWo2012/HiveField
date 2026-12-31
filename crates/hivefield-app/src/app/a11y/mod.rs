@@ -270,7 +270,8 @@ impl App {
                     2 => SettingsPage::Snippets,
                     3 => SettingsPage::Envs,
                     4 => SettingsPage::Plugins,
-                    _ => SettingsPage::Keybindings,
+                    5 => SettingsPage::Keybindings,
+                    _ => SettingsPage::Updates,
                 };
                 self.switch_settings_page(page);
             }
@@ -307,6 +308,12 @@ impl App {
             }
             AppAction::ToggleAgentVisible(id) => self.toggle_visible_agent(&id),
             AppAction::EditAgent(id) => self.open_agent_form(id),
+            AppAction::UpdateCheck => self.start_update_check(true),
+            AppAction::UpdateInstall => {
+                if let Some(action) = self.update_state.install_action() {
+                    self.start_update_install_action(action);
+                }
+            }
             AppAction::TodoSelect(index) => {
                 if index < self.todo_items.len() {
                     self.todo_selected = index;

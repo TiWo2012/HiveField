@@ -398,6 +398,7 @@ enum SettingsPage {
     Envs,
     Plugins,
     Keybindings,
+    Updates,
 }
 
 impl SettingsPage {
@@ -409,6 +410,122 @@ impl SettingsPage {
             SettingsPage::Envs => 3,
             SettingsPage::Plugins => 4,
             SettingsPage::Keybindings => 5,
+            SettingsPage::Updates => 6,
+        }
+    }
+}
+
+/// State of the Settings -> Updates page. All network/download/apply work
+/// happens on worker threads; results arrive as update `UserEvent`s.
+#[derive(Clone, Debug, PartialEq)]
+enum UpdateUiState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(updater::UpdateInfo),
+    Downloading(updater::UpdateInfo),
+    Installing {
+        info: updater::UpdateInfo,
+        staged: PathBuf,
+    },
+    Installed {
+        version: String,
+        path: PathBuf,
+    },
+    Failed {
+        message: String,
+        info: Option<updater::UpdateInfo>,
+        staged: Option<PathBuf>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum UpdateInstallAction {
+    /// Download, verify, stage and install the available release.
+    Download(updater::UpdateInfo),
+    /// Retry installing an already staged binary after an apply failure.
+    Apply {
+        info: updater::UpdateInfo,
+        staged: PathBuf,
+    },
+}
+
+impl UpdateUiState {
+    fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            UpdateUiState::Checking
+                | UpdateUiState::Downloading(_)
+                | UpdateUiState::Installing { .. }
+        )
+    }
+
+    fn info(&self) -> Option<&updater::UpdateInfo> {
+        match self {
+            UpdateUiState::Available(info)
+            | UpdateUiState::Downloading(info)
+            | UpdateUiState::Installing { info, .. } => Some(info),
+            UpdateUiState::Failed { info, .. } => info.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn install_action(&self) -> Option<UpdateInstallAction> {
+        match self {
+            UpdateUiState::Available(info) => Some(UpdateInstallAction::Download(info.clone())),
+            UpdateUiState::Failed {
+                info: Some(info),
+                staged: Some(staged),
+                ..
+            } => Some(UpdateInstallAction::Apply {
+                info: info.clone(),
+                staged: staged.clone(),
+            }),
+            UpdateUiState::Failed {
+                info: Some(info),
+                staged: None,
+                ..
+            } => Some(UpdateInstallAction::Download(info.clone())),
+            _ => None,
+        }
+    }
+
+    fn status_text(&self) -> String {
+        match self {
+            UpdateUiState::Idle => "Not checked yet — click Check for updates.".to_string(),
+            UpdateUiState::Checking => "Checking for updates…".to_string(),
+            UpdateUiState::UpToDate => {
+                format!("Up to date (v{}).", updater::current_version())
+            }
+            UpdateUiState::Available(info) => {
+                format!("Update v{} is available.", info.version)
+            }
+            UpdateUiState::Downloading(info) => {
+                format!("Downloading, verifying and installing v{}…", info.version)
+            }
+            UpdateUiState::Installing { info, .. } => {
+                format!("Installing v{}…", info.version)
+            }
+            UpdateUiState::Installed { version, .. } => {
+                format!("Installed v{version}. Restart hiveField to use it.")
+            }
+            UpdateUiState::Failed { message, .. } => message.clone(),
+        }
+    }
+
+    fn is_error(&self) -> bool {
+        matches!(self, UpdateUiState::Failed { .. })
+    }
+
+    fn install_button_label(&self) -> &'static str {
+        match self {
+            UpdateUiState::Downloading(_) => "Downloading…",
+            UpdateUiState::Installing { .. } => "Installing…",
+            UpdateUiState::Installed { .. } => "Installed ✓",
+            UpdateUiState::Failed {
+                staged: Some(_), ..
+            } => "Install update",
+            _ => "Download & install",
         }
     }
 }
@@ -601,6 +718,7 @@ pub struct App {
     menu: Option<ContextMenu>,
     settings_open: bool,
     settings_page: SettingsPage,
+    update_state: UpdateUiState,
     broadcast: bool,
     files_open: bool,
     files_dir: Option<PathBuf>,
@@ -899,6 +1017,7 @@ impl App {
             menu: None,
             settings_open: false,
             settings_page: SettingsPage::General,
+            update_state: UpdateUiState::Idle,
             broadcast: false,
             files_open: false,
             files_dir: None,
@@ -5596,7 +5715,14 @@ impl App {
 
     /// Kick off a GitHub release check on a worker thread; the result comes
     /// back as `UserEvent::UpdateCheck` so the UI thread never blocks.
-    fn start_update_check(&self, manual: bool) {
+    fn start_update_check(&mut self, manual: bool) {
+        if manual {
+            if self.update_state.is_busy() {
+                return;
+            }
+            self.update_state = UpdateUiState::Checking;
+            self.needs_redraw = true;
+        }
         let proxy = self.proxy.clone();
         let current = updater::current_version();
         let spawned = std::thread::Builder::new()
@@ -5607,6 +5733,110 @@ impl App {
             });
         if let Err(e) = spawned {
             log::warn!("could not spawn update-check thread: {e}");
+            if manual {
+                self.update_state = UpdateUiState::Failed {
+                    message: format!("Could not start update check: {e}"),
+                    info: None,
+                    staged: None,
+                };
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    /// Download, verify, stage and install an available release on a worker
+    /// thread, reporting back via `UserEvent::UpdateInstall`.
+    fn start_update_download(&mut self, info: updater::UpdateInfo) {
+        let Some(config_dir) = self.config_dir.clone().or_else(config::config_dir) else {
+            self.update_state = UpdateUiState::Failed {
+                message: "Could not resolve the config directory for staging updates.".into(),
+                info: Some(info),
+                staged: None,
+            };
+            self.needs_redraw = true;
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let worker_info = info.clone();
+        let version = info.version.clone();
+        self.update_state = UpdateUiState::Downloading(info.clone());
+        self.needs_redraw = true;
+        let spawned = std::thread::Builder::new()
+            .name("update-install".into())
+            .spawn(move || {
+                let (staged, result) =
+                    match updater::download_and_stage(&worker_info, &config_dir, None) {
+                        Ok(staged) => {
+                            let target = std::env::current_exe().map_err(|e| {
+                                format!("could not locate the running executable: {e}")
+                            });
+                            let outcome = target.and_then(|target| {
+                                updater::apply_update(&staged, &target)?;
+                                Ok(target)
+                            });
+                            (Some(staged), outcome)
+                        }
+                        Err(e) => (None, Err(e)),
+                    };
+                let _ = proxy.send_event(UserEvent::UpdateInstall {
+                    version,
+                    staged,
+                    result,
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("could not spawn update-install thread: {e}");
+            self.update_state = UpdateUiState::Failed {
+                message: format!("Could not start update install: {e}"),
+                info: Some(info),
+                staged: None,
+            };
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Apply an already downloaded and verified staging binary.
+    fn start_apply_staged_update(&mut self, info: updater::UpdateInfo, staged: PathBuf) {
+        let proxy = self.proxy.clone();
+        let version = info.version.clone();
+        let worker_staged = staged.clone();
+        self.update_state = UpdateUiState::Installing {
+            info: info.clone(),
+            staged: staged.clone(),
+        };
+        self.needs_redraw = true;
+        let spawned = std::thread::Builder::new()
+            .name("update-apply".into())
+            .spawn(move || {
+                let result = std::env::current_exe()
+                    .map_err(|e| format!("could not locate the running executable: {e}"))
+                    .and_then(|target| {
+                        updater::apply_update(&worker_staged, &target)?;
+                        Ok(target)
+                    });
+                let _ = proxy.send_event(UserEvent::UpdateInstall {
+                    version,
+                    staged: Some(worker_staged),
+                    result,
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("could not spawn update-apply thread: {e}");
+            self.update_state = UpdateUiState::Failed {
+                message: format!("Could not start update install: {e}"),
+                info: Some(info),
+                staged: Some(staged),
+            };
+            self.needs_redraw = true;
+        }
+    }
+
+    fn start_update_install_action(&mut self, action: UpdateInstallAction) {
+        match action {
+            UpdateInstallAction::Download(info) => self.start_update_download(info),
+            UpdateInstallAction::Apply { info, staged } => {
+                self.start_apply_staged_update(info, staged)
+            }
         }
     }
 
@@ -11906,9 +12136,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::UpdateCheck { result, manual } => match result {
                 Ok(Some(info)) => {
+                    self.update_state = UpdateUiState::Available(info.clone());
                     self.toast = Some((
                         format!(
-                            "Update v{} available — run with --check-updates",
+                            "Update v{} available — open Settings → Updates",
                             info.version
                         ),
                         Instant::now(),
@@ -11917,6 +12148,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 Ok(None) => {
                     if manual {
+                        self.update_state = UpdateUiState::UpToDate;
                         self.toast = Some((
                             format!("Up to date (v{})", updater::current_version()),
                             Instant::now(),
@@ -11927,11 +12159,59 @@ impl ApplicationHandler<UserEvent> for App {
                 Err(e) => {
                     log::warn!("update check failed: {e}");
                     if manual {
+                        self.update_state = UpdateUiState::Failed {
+                            message: format!("Update check failed: {e}"),
+                            info: None,
+                            staged: None,
+                        };
                         self.toast = Some((format!("Update check failed: {e}"), Instant::now()));
                         self.needs_redraw = true;
                     }
                 }
             },
+            UserEvent::UpdateInstall {
+                version,
+                staged,
+                result,
+            } => {
+                let info = match &self.update_state {
+                    UpdateUiState::Failed { info, .. } => info.clone(),
+                    state => state.info().cloned(),
+                };
+                match result {
+                    Ok(target) => {
+                        self.update_state = UpdateUiState::Installed {
+                            version: version.clone(),
+                            path: target.clone(),
+                        };
+                        self.toast = Some((
+                            format!(
+                                "Installed v{version} → {}. Restart hiveField to use it.",
+                                target.display()
+                            ),
+                            Instant::now(),
+                        ));
+                    }
+                    Err(e) => {
+                        log::warn!("update install failed: {e}");
+                        let message = if let Some(staged) = &staged {
+                            format!(
+                                "Update v{version} was downloaded but could not be installed: {e} (staged at {})",
+                                staged.display()
+                            )
+                        } else {
+                            format!("Update v{version} failed: {e}")
+                        };
+                        self.toast = Some((format!("Update failed: {e}"), Instant::now()));
+                        self.update_state = UpdateUiState::Failed {
+                            message,
+                            info,
+                            staged,
+                        };
+                    }
+                }
+                self.needs_redraw = true;
+            }
         }
     }
 
@@ -12476,6 +12756,118 @@ mod tests {
         match restore_layout(&single, &map).unwrap() {
             layout::Layout::Split { ratio, .. } => assert_eq!(ratio, 0.5),
             other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn sample_update_info(version: &str) -> updater::UpdateInfo {
+        updater::UpdateInfo {
+            version: version.to_string(),
+            tag: format!("v{version}"),
+            name: Some(format!("hiveField {version}")),
+            notes: Some("- Fixed things\n- Added updates UI".to_string()),
+            prerelease: false,
+            asset: updater::ReleaseAsset {
+                name: "hivefield-linux-x86_64.tar.gz".to_string(),
+                url: "https://example.invalid/asset".to_string(),
+                size: 42,
+            },
+            checksums_url: "https://example.invalid/checksums.txt".to_string(),
+        }
+    }
+
+    #[test]
+    fn update_ui_state_offers_install_actions_for_the_right_phases() {
+        let info = sample_update_info("0.3.0");
+        let idle = UpdateUiState::Idle;
+        assert!(!idle.is_busy());
+        assert_eq!(idle.install_action(), None);
+        assert!(!idle.is_error());
+        assert!(idle.status_text().contains("Not checked"));
+
+        let available = UpdateUiState::Available(info.clone());
+        assert_eq!(
+            available.install_action(),
+            Some(UpdateInstallAction::Download(info.clone()))
+        );
+        assert!(available.status_text().contains("0.3.0"));
+        assert_eq!(available.install_button_label(), "Download & install");
+
+        for busy in [
+            UpdateUiState::Checking,
+            UpdateUiState::Downloading(info.clone()),
+            UpdateUiState::Installing {
+                info: info.clone(),
+                staged: PathBuf::from("/tmp/staged"),
+            },
+        ] {
+            assert!(busy.is_busy());
+            assert_eq!(busy.install_action(), None);
+        }
+        assert_eq!(
+            UpdateUiState::Checking.status_text(),
+            "Checking for updates…"
+        );
+        assert!(UpdateUiState::UpToDate
+            .status_text()
+            .contains(&updater::current_version()));
+
+        let staged = PathBuf::from("/tmp/updates/0.3.0/staged/hivefield");
+        let apply_failed = UpdateUiState::Failed {
+            message: "download ok but install failed".to_string(),
+            info: Some(info.clone()),
+            staged: Some(staged.clone()),
+        };
+        assert!(apply_failed.is_error());
+        assert_eq!(
+            apply_failed.install_action(),
+            Some(UpdateInstallAction::Apply {
+                info: info.clone(),
+                staged,
+            })
+        );
+        assert_eq!(apply_failed.install_button_label(), "Install update");
+
+        let download_failed = UpdateUiState::Failed {
+            message: "network down".to_string(),
+            info: Some(info.clone()),
+            staged: None,
+        };
+        assert_eq!(
+            download_failed.install_action(),
+            Some(UpdateInstallAction::Download(info))
+        );
+        assert_eq!(download_failed.install_button_label(), "Download & install");
+
+        let check_failed = UpdateUiState::Failed {
+            message: "offline".to_string(),
+            info: None,
+            staged: None,
+        };
+        assert_eq!(check_failed.install_action(), None);
+        assert_eq!(check_failed.status_text(), "offline");
+
+        let installed = UpdateUiState::Installed {
+            version: "0.3.0".to_string(),
+            path: PathBuf::from("/usr/local/bin/hivefield"),
+        };
+        assert_eq!(installed.install_action(), None);
+        assert_eq!(installed.install_button_label(), "Installed ✓");
+        assert!(installed.status_text().contains("Restart"));
+    }
+
+    #[test]
+    fn settings_pages_have_unique_tab_indices() {
+        let pages = [
+            SettingsPage::General,
+            SettingsPage::Agents,
+            SettingsPage::Snippets,
+            SettingsPage::Envs,
+            SettingsPage::Plugins,
+            SettingsPage::Keybindings,
+            SettingsPage::Updates,
+        ];
+        for (i, page) in pages.iter().enumerate() {
+            assert_eq!(page.tab_index(), i);
         }
     }
 

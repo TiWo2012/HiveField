@@ -276,6 +276,11 @@ returns `EBADIMAGE` / `ENOIMAGE`.
     `native-keybindings.json` (custom bindings take precedence over defaults
     when chords conflict); the palette, help overlay, menus and global key
     handling use the active bindings.
+  - **Updates**: shows the current version and the latest stable GitHub
+    release with release notes, **Check for updates**, and **Download &
+    install** (downloads, verifies SHA-256, stages and applies to the running
+    executable; restart to use it). Errors keep a verified staged binary so
+    **Install update** can retry.
 - **Context menu** — right-click a pane for Copy, Paste, Select all, Copy
   transcript, Save transcript…, Clear scrollback, Copy last command output,
   Rerun last command, Split right, Split down, Maximize pane / Restore pane
@@ -311,7 +316,9 @@ returns `EBADIMAGE` / `ENOIMAGE`.
 - **Set ntfy topic… / Set ntfy server…** — edit and save the ntfy config; an
   empty topic disables ntfy.
 - **Check for updates** — runs a background GitHub release check and toasts
-  the result (stable releases only; see [NATIVE_UPDATER.md](NATIVE_UPDATER.md)).
+  the result (stable releases only); the same state is shown with download and
+  install controls in **Settings → Updates** (see
+  [NATIVE_UPDATER.md](NATIVE_UPDATER.md)).
 
 ## Multiple Windows
 
@@ -478,7 +485,8 @@ fields):
   `{url, token, pid}` JSON (or writes the note/`{}` when not running).
 - `hivefield --check-updates` / `--download-update` / `--apply-update` — see
   [NATIVE_UPDATER.md](NATIVE_UPDATER.md); the palette's **Check for updates**
-  runs the same check in a worker thread.
+  and **Settings → Updates** run the same check in a worker thread and the
+  settings page can install the verified update.
 - `hivefield --demo` creates/reuses a sample project with `README.md` and
   `todo.txt` under `<config>/dev.hivefield.terminal/demo` and launches there
   (the normal splash screen appears). There is no compatibility report and no

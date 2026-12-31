@@ -51,21 +51,32 @@ hivefield --apply-update <staged-binary> <target-binary>
   executable on Unix. Run it explicitly — the app never does this behind your
   back and does not choose an install location for you.
 
-## Palette command and startup check
+## Settings page, palette command and startup check
 
-- Palette entry **Check for updates** (under `Ctrl+Shift+P`) runs the check on
-  a worker thread and reports via a toast: `Up to date (v0.2.0)`,
-  `Update v0.3.0 available — run with --check-updates`, or
-  `Update check failed: …`. It checks stable releases only
-  (`allow_prerelease = false`) and never downloads or applies anything. The UI
-  thread never blocks.
+- **Settings → Updates** shows the running version, the latest release with
+  its release notes, and two actions: **Check for updates** and **Download &
+  install**. Checking runs on a worker thread and updates the page status
+  (checking / up to date / update available / error). Download & install
+  downloads, verifies and stages the selected asset, then applies the staged
+  binary over the running executable (`std::env::current_exe()`) via
+  `apply_update`; the page reports progress in its status line and asks for a
+  restart after success. If applying fails, the verified staged binary is kept
+  so **Install update** can retry without downloading again. The UI thread
+  never blocks, and no update is downloaded or applied unless the user clicks
+  the button.
+- Palette entry **Check for updates** (under `Ctrl+Shift+P`) runs the same
+  stable check on a worker thread and reports via a toast:
+  `Up to date (v0.2.0)`, `Update v0.3.0 available — open Settings → Updates`,
+  or `Update check failed: …`. It checks stable releases only
+  (`allow_prerelease = false`). The UI thread never blocks.
 - Release builds (`!cfg!(debug_assertions)`) also run one silent background
   stable check at startup; failures are logged only. Debug builds and
   `HIVEFIELD_NO_UPDATE_CHECK=1` skip it. Newer releases found by either check
-  are shown as a toast.
-- Downloading/staging and applying are CLI-only (`--download-update` with
-  optional `--prerelease`, then `--apply-update <staged> <target>`); there is
-  no Settings update page or update-source selector in the app.
+  are shown as a toast and appear on the Updates page.
+- The CLI (`--download-update` with optional `--prerelease`, then
+  `--apply-update <staged> <target>`) remains available for scripted installs
+  and explicit target paths. There is still no stable/dev update-source
+  selector in the app.
 
 ## Tests
 

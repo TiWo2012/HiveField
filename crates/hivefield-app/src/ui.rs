@@ -357,14 +357,16 @@ pub fn settings_layout(
 }
 
 /// Labels and order of the settings overlay tabs.
-pub const SETTINGS_TABS: [&str; 6] = ["General", "Agents", "Snippets", "Envs", "Plugins", "Keys"];
+pub const SETTINGS_TABS: [&str; 7] = [
+    "General", "Agents", "Snippets", "Envs", "Plugins", "Keys", "Updates",
+];
 
 /// Geometry of every settings page tab in the title row, left to right.
-pub fn settings_tab_boxes_all(panel: Box2, scale: f32) -> [Box2; 6] {
+pub fn settings_tab_boxes_all(panel: Box2, scale: f32) -> [Box2; 7] {
     let gap = 4.0 * scale;
     let right = panel.x + panel.w - 40.0 * scale;
     let left = panel.x + 92.0 * scale;
-    let w = (((right - left) - gap * 5.0) / 6.0).max(30.0 * scale);
+    let w = (((right - left) - gap * 6.0) / 7.0).max(24.0 * scale);
     let h = 24.0 * scale;
     let y = panel.y + 8.0 * scale;
     std::array::from_fn(|i| Box2::new(left + i as f32 * (w + gap), y, w, h))
@@ -383,7 +385,7 @@ pub struct AgentsSettingsLayout {
     pub panel: Box2,
     pub tab_general: Box2,
     pub tab_agents: Box2,
-    pub tabs: [Box2; 6],
+    pub tabs: [Box2; 7],
     pub close: Box2,
     pub default_agent_prev: Box2,
     pub default_agent_next: Box2,
@@ -465,7 +467,7 @@ pub struct ListRowLayout {
 #[allow(dead_code)]
 pub struct ListSettingsLayout {
     pub panel: Box2,
-    pub tabs: [Box2; 6],
+    pub tabs: [Box2; 7],
     pub close: Box2,
     pub add: Box2,
     pub add2: Box2,
@@ -562,7 +564,7 @@ pub fn list_settings_layout(
 #[allow(dead_code)]
 pub struct KeybindingsSettingsLayout {
     pub panel: Box2,
-    pub tabs: [Box2; 6],
+    pub tabs: [Box2; 7],
     pub close: Box2,
     pub rows: Vec<Box2>,
     pub list: Box2,
@@ -629,6 +631,63 @@ pub fn keybindings_settings_layout(
         max_visible: KEYBINDING_SETTINGS_MAX_ROWS,
         reset_all,
         hint_y: y + h - 22.0 * scale,
+    }
+}
+
+/// Geometry of the Settings -> Updates page: current version/status rows,
+/// a release-notes box, and the Check / Download & install buttons.
+#[allow(dead_code)]
+pub struct UpdatesSettingsLayout {
+    pub panel: Box2,
+    pub tabs: [Box2; 7],
+    pub close: Box2,
+    pub notes: Box2,
+    pub check: Box2,
+    pub install: Box2,
+    pub hint_y: f32,
+}
+
+pub const UPDATES_SETTINGS_H: f32 = 360.0;
+
+pub fn updates_settings_layout(window_w: f32, window_h: f32, scale: f32) -> UpdatesSettingsLayout {
+    let w = (580.0 * scale).min(window_w - 16.0 * scale);
+    let h = UPDATES_SETTINGS_H * scale;
+    let x = ((window_w - w) / 2.0).floor().max(0.0);
+    let y = ((window_h - h) / 2.0).floor().max(0.0);
+    let panel = Box2::new(x, y, w, h);
+    let tabs = settings_tab_boxes_all(panel, scale);
+    let close = Box2::new(
+        x + w - 34.0 * scale,
+        y + 8.0 * scale,
+        24.0 * scale,
+        24.0 * scale,
+    );
+    let notes = Box2::new(
+        x + 16.0 * scale,
+        y + 124.0 * scale,
+        w - 32.0 * scale,
+        122.0 * scale,
+    );
+    let check = Box2::new(
+        x + 16.0 * scale,
+        y + 260.0 * scale,
+        160.0 * scale,
+        26.0 * scale,
+    );
+    let install = Box2::new(
+        check.x + check.w + 10.0 * scale,
+        check.y,
+        190.0 * scale,
+        26.0 * scale,
+    );
+    UpdatesSettingsLayout {
+        panel,
+        tabs,
+        close,
+        notes,
+        check,
+        install,
+        hint_y: y + h - 24.0 * scale,
     }
 }
 
@@ -1657,9 +1716,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_tabs_fit_six_pages_and_new_layouts_stay_on_screen() {
+    fn settings_tabs_fit_all_pages_and_new_layouts_stay_on_screen() {
         let g = settings_layout(1100.0, 700.0, 4, 1.0);
-        assert_eq!(SETTINGS_TABS.len(), 6);
+        assert_eq!(SETTINGS_TABS.len(), 7);
         let tabs = settings_tab_boxes_all(g.panel, 1.0);
         assert!(tabs[0].x >= g.panel.x + 80.0);
         for pair in tabs.windows(2) {
@@ -1696,6 +1755,29 @@ mod tests {
                 && small.panel.x >= 0.0
                 && small.panel.y >= 0.0
         );
+    }
+
+    #[test]
+    fn updates_settings_layout_keeps_controls_and_notes_inside_panel() {
+        let l = updates_settings_layout(1100.0, 700.0, 1.0);
+        assert_eq!(l.panel.w, 580.0);
+        assert_eq!(l.panel.h, UPDATES_SETTINGS_H);
+        assert!(l.panel.x >= 0.0 && l.panel.x + l.panel.w <= 1100.0);
+        assert!(l.panel.y >= 0.0 && l.panel.y + l.panel.h <= 700.0);
+        let inside = |b: Box2| {
+            b.x >= l.panel.x
+                && b.x + b.w <= l.panel.x + l.panel.w
+                && b.y >= l.panel.y
+                && b.y + b.h <= l.panel.y + l.panel.h
+        };
+        assert!(inside(l.notes) && inside(l.check) && inside(l.install) && inside(l.close));
+        assert!(l.notes.y > l.tabs[0].y + l.tabs[0].h);
+        assert!(l.check.y > l.notes.y + l.notes.h);
+        assert!(l.install.x > l.check.x + l.check.w);
+        assert_eq!(l.tabs.len(), SETTINGS_TABS.len());
+        let hidpi = updates_settings_layout(2200.0, 1400.0, 2.0);
+        assert_eq!(hidpi.panel.w, 1160.0);
+        assert_eq!(hidpi.panel.h, UPDATES_SETTINGS_H * 2.0);
     }
 
     #[test]

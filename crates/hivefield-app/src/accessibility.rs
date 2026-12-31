@@ -112,6 +112,8 @@ pub enum AppAction {
     GitSelectCommit(String),
     GitFooterAction(usize),
     GitNewBranch,
+    UpdateCheck,
+    UpdateInstall,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

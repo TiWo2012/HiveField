@@ -1201,7 +1201,7 @@ impl App {
         }
     }
 
-    fn settings_tab_click(&mut self, tabs: &[Box2; 6], x: f32, y: f32) -> bool {
+    fn settings_tab_click(&mut self, tabs: &[Box2; 7], x: f32, y: f32) -> bool {
         for (i, tab) in tabs.iter().enumerate() {
             if tab.contains(x, y) {
                 let page = match i {
@@ -1210,7 +1210,8 @@ impl App {
                     2 => SettingsPage::Snippets,
                     3 => SettingsPage::Envs,
                     4 => SettingsPage::Plugins,
-                    _ => SettingsPage::Keybindings,
+                    5 => SettingsPage::Keybindings,
+                    _ => SettingsPage::Updates,
                 };
                 self.switch_settings_page(page);
                 return true;
@@ -1490,6 +1491,28 @@ impl App {
                     }
                 }
             }
+            SettingsPage::Updates => {
+                let lay = ui::updates_settings_layout(w, h, scale);
+                if lay.close.contains(x, y) || !lay.panel.contains(x, y) {
+                    self.settings_open = false;
+                    self.key_capture = None;
+                    self.needs_redraw = true;
+                    return;
+                }
+                if self.settings_tab_click(&lay.tabs, x, y) {
+                    return;
+                }
+                if lay.check.contains(x, y) {
+                    self.start_update_check(true);
+                    return;
+                }
+                if lay.install.contains(x, y) {
+                    if let Some(action) = self.update_state.install_action() {
+                        self.start_update_install_action(action);
+                    }
+                    return;
+                }
+            }
         }
         self.needs_redraw = true;
     }
@@ -1605,7 +1628,7 @@ impl App {
         &self,
         renderer: &mut Renderer<VkBackend>,
         theme: &Theme,
-        tabs: &[Box2; 6],
+        tabs: &[Box2; 7],
         active_index: usize,
         scale: f32,
     ) {
@@ -1648,7 +1671,7 @@ impl App {
         theme: &Theme,
         panel: Box2,
         close: Box2,
-        tabs: &[Box2; 6],
+        tabs: &[Box2; 7],
         active_index: usize,
         scale: f32,
     ) {
@@ -1692,16 +1715,38 @@ impl App {
         label: &str,
         scale: f32,
     ) {
-        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
+        self.render_small_button_enabled(renderer, theme, rect, label, scale, true);
+    }
+
+    fn render_small_button_enabled(
+        &self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        rect: Box2,
+        label: &str,
+        scale: f32,
+        enabled: bool,
+    ) {
+        let bg = if enabled {
+            theme.border
+        } else {
+            theme.border.with_alpha(0.45)
+        };
+        renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), bg);
         let font = 11.0 * scale;
         let tw = renderer.text_width(label, font, 500);
+        let fg = if enabled {
+            theme.chrome_fg
+        } else {
+            theme.chrome_fg.scale_rgb(0.4)
+        };
         renderer.draw_text(
             rect.x + ((rect.w - tw) / 2.0).max(2.0),
             rect.y + 4.0 * scale,
             label,
             font,
             500,
-            theme.chrome_fg,
+            fg,
         );
     }
 
@@ -2451,6 +2496,176 @@ impl App {
                     11.0 * scale,
                     400,
                     lay.panel.w - 150.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.hint_y,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
+            }
+            SettingsPage::Updates => {
+                let lay = ui::updates_settings_layout(w, h, scale);
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 6, scale,
+                );
+                let current = format!(
+                    "Current version: v{}  ·  Stable releases (master)",
+                    updater::current_version()
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 40.0 * scale,
+                    &current,
+                    UI_PX * scale,
+                    600,
+                    theme.chrome_fg.scale_rgb(0.8),
+                );
+                let status = self.update_state.status_text();
+                let status = truncate_ui(
+                    renderer,
+                    &status,
+                    UI_PX * scale,
+                    500,
+                    lay.panel.w - 32.0 * scale,
+                );
+                let status_fg = if self.update_state.is_error() {
+                    Rgba::from_hex("#f38ba8")
+                } else {
+                    theme.chrome_fg
+                };
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 64.0 * scale,
+                    &status,
+                    UI_PX * scale,
+                    500,
+                    status_fg,
+                );
+                let latest = match self.update_state.info() {
+                    Some(info) => match &info.name {
+                        Some(name) if !name.trim().is_empty() => {
+                            format!("Latest release: v{} — {}", info.version, name)
+                        }
+                        _ => format!("Latest release: v{}", info.version),
+                    },
+                    None => "Latest release: —".to_string(),
+                };
+                let latest = truncate_ui(
+                    renderer,
+                    &latest,
+                    11.5 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 88.0 * scale,
+                    &latest,
+                    11.5 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.65),
+                );
+                renderer.fill_rect(
+                    DrawRect::new(lay.notes.x, lay.notes.y, lay.notes.w, lay.notes.h),
+                    theme.chrome_bg.with_alpha(0.8),
+                );
+                renderer.stroke_rect(
+                    DrawRect::new(lay.notes.x, lay.notes.y, lay.notes.w, lay.notes.h),
+                    theme.border,
+                    1.0 * scale,
+                );
+                let notes = self
+                    .update_state
+                    .info()
+                    .and_then(|info| info.notes.as_deref())
+                    .map(str::trim)
+                    .filter(|notes| !notes.is_empty());
+                match notes {
+                    Some(notes) => {
+                        let line_h = 15.0 * scale;
+                        let max_lines =
+                            ((lay.notes.h - 12.0 * scale) / line_h).floor().max(0.0) as usize;
+                        for (i, line) in notes.lines().take(max_lines).enumerate() {
+                            let line = truncate_ui(
+                                renderer,
+                                line,
+                                11.0 * scale,
+                                400,
+                                lay.notes.w - 16.0 * scale,
+                            );
+                            renderer.draw_text(
+                                lay.notes.x + 8.0 * scale,
+                                lay.notes.y + 6.0 * scale + i as f32 * line_h,
+                                &line,
+                                11.0 * scale,
+                                400,
+                                theme.chrome_fg.scale_rgb(0.75),
+                            );
+                        }
+                    }
+                    None => {
+                        renderer.draw_text(
+                            lay.notes.x + 8.0 * scale,
+                            lay.notes.y + 6.0 * scale,
+                            "Release notes will appear here after checking for updates.",
+                            11.0 * scale,
+                            400,
+                            theme.chrome_fg.scale_rgb(0.5),
+                        );
+                    }
+                }
+                let busy = self.update_state.is_busy();
+                let check_label = if matches!(self.update_state, UpdateUiState::Checking) {
+                    "Checking…"
+                } else {
+                    "Check for updates"
+                };
+                self.render_small_button_enabled(
+                    renderer,
+                    theme,
+                    lay.check,
+                    check_label,
+                    scale,
+                    !busy,
+                );
+                let install_enabled = self.update_state.install_action().is_some();
+                let install_label = self.update_state.install_button_label();
+                self.render_small_button_enabled(
+                    renderer,
+                    theme,
+                    lay.install,
+                    install_label,
+                    scale,
+                    install_enabled,
+                );
+                let target = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "current executable".to_string());
+                let install_target = truncate_ui(
+                    renderer,
+                    &format!("Installs to: {target}"),
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + lay.panel.h - 44.0 * scale,
+                    &install_target,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
+                let hint = "Checks github.com/TiWo2012/HiveField · downloads and verifies SHA-256 · restart after install · Esc close";
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
                 );
                 renderer.draw_text(
                     lay.panel.x + 16.0 * scale,

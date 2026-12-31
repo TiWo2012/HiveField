@@ -58,6 +58,15 @@ pub enum UserEvent {
         result: Result<Option<crate::updater::UpdateInfo>, String>,
         manual: bool,
     },
+    /// Result of a background update download/install. `version` is the
+    /// release being installed; `staged` is the verified staged binary when
+    /// download succeeded, even if applying it failed; `result` is the
+    /// installed target path on success.
+    UpdateInstall {
+        version: String,
+        staged: Option<PathBuf>,
+        result: Result<PathBuf, String>,
+    },
     /// AccessKit asks for the initial tree, forwards a screen-reader action,
     /// or reports that accessibility was deactivated. Delivered through the
     /// winit proxy by `accesskit_winit::Adapter`.
