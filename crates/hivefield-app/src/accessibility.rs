@@ -98,6 +98,16 @@ pub enum AppAction {
     /// Scroll a terminal pane by a number of rows (negative = toward older
     /// output).
     ScrollPane(PaneId, isize),
+    GitToolbar(usize),
+    GitTab(usize),
+    GitStageFile(String),
+    GitUnstageFile(String),
+    GitDiscardFile(String, bool),
+    GitBranchCheckout(String),
+    GitBranchRemote(String),
+    GitSelectCommit(String),
+    GitFooterAction(usize),
+    GitNewBranch,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

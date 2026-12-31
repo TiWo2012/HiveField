@@ -514,48 +514,171 @@ impl App {
             return;
         }
         let scale = self.scale;
-        let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
-        let summary = self.active_pane_id().and_then(|id| self.git.get(&id)).and_then(|(_, s)| s.clone());
+        let lay = ui::git_panel_layout(self.width as f32, self.height as f32, scale, self.extra_bottom());
+        let panel = lay.panel;
+        let summary = self.git_active_summary().cloned();
+        let details = self.git_detail_for_active().cloned();
         let title = match &summary {
-            Some(s) => format!("Git changes — {}", s.label()),
-            None => "Git changes".to_string(),
+            Some(s) => format!("Git — {}", s.label()),
+            None => "Git".to_string(),
         };
         let region = b.add(ROOT_ID, "git", Role::Complementary, title);
         b.set_bounds(region, panel);
-        match &summary {
-            None => {
-                let id = b.add_label(region, "git:empty", "Not a git repository (or git is not installed)");
-                b.set_bounds_xywh(id, panel.x, panel.y + 44.0 * scale, panel.w, 20.0 * scale);
+
+        if let Some((msg, _)) = &self.git_message {
+            let id = b.add_label(region, "git:status", msg.clone());
+            b.set_bounds(id, lay.message);
+        }
+        for (i, rect) in lay.toolbar.iter().enumerate() {
+            let id = b.add(region, format!("git:toolbar:{i}"), Role::Button, ui::GIT_TOOLBAR_LABELS[i]);
+            b.set_bounds(id, *rect);
+            if self.git_busy.is_some() && i < 3 {
+                b.set_disabled(id, true);
+            } else {
+                b.on_click(id, AppAction::GitToolbar(i));
             }
-            Some(s) if s.files.is_empty() => {
-                let id = b.add_label(region, "git:clean", "Working tree clean");
-                b.set_bounds_xywh(id, panel.x, panel.y + 44.0 * scale, panel.w, 20.0 * scale);
-                if let Some(upstream) = &s.upstream {
-                    let up = b.add_label(region, "git:upstream", format!("Upstream: {upstream}"));
-                    b.set_bounds_xywh(up, panel.x, panel.y + 66.0 * scale, panel.w, 20.0 * scale);
+        }
+        for (i, rect) in lay.tabs.iter().enumerate() {
+            let id = b.add(region, format!("git:tab:{i}"), Role::Tab, ui::GIT_TAB_LABELS[i]);
+            b.set_bounds(id, *rect);
+            let selected = matches!(
+                (i, self.git_tab),
+                (0, GitTab::Changes) | (1, GitTab::Branches) | (2, GitTab::History)
+            );
+            b.set_selected(id, selected);
+            b.on_click(id, AppAction::GitTab(i));
+        }
+
+        match self.git_tab {
+            GitTab::Changes => {
+                let rows = self.git_change_rows();
+                if summary.is_none() {
+                    let id = b.add_label(region, "git:empty", "Not a git repository (or git is not installed)");
+                    b.set_bounds(id, lay.content);
+                } else if rows.is_empty() {
+                    let id = b.add_label(region, "git:clean", "Working tree clean");
+                    b.set_bounds(id, lay.content);
+                } else {
+                    let list = b.add(region, "git:changes", Role::List, "Changed files");
+                    b.set_bounds(list, lay.content);
+                    let row_h = ui::GIT_ROW_H * scale;
+                    let visible = ((lay.content.h / row_h).floor() as usize).max(1);
+                    for (i, row) in rows.iter().enumerate().skip(self.git_scroll).take(visible) {
+                        let ry = lay.content.y + (i - self.git_scroll) as f32 * row_h;
+                        match row {
+                            GitChangeRow::Header { label } => {
+                                let id = b.add_label(list, format!("git:change-header:{i}"), label.clone());
+                                b.set_bounds_xywh(id, lay.content.x, ry, lay.content.w, row_h);
+                            }
+                            GitChangeRow::File { path, badge, group } => {
+                                let row_id = b.add(list, format!("git:file:{i}"), Role::ListItem, path.clone());
+                                b.set_bounds_xywh(row_id, lay.content.x, ry, lay.content.w, row_h);
+                                b.set_description(row_id, format!("{} ({badge})", group.stage_label()));
+                                let row_rect = Box2::new(lay.content.x + 4.0 * scale, ry, (lay.content.w - 8.0 * scale).max(0.0), (row_h - 2.0 * scale).max(0.0));
+                                let (stage_rect, discard_rect) = ui::git_file_action_boxes(row_rect, scale);
+                                let stage_id = b.add(region, format!("git:file:{i}:stage"), Role::Button, group.stage_label());
+                                b.set_bounds(stage_id, stage_rect);
+                                b.on_click(
+                                    stage_id,
+                                    match group {
+                                        GitChangeGroup::Staged => AppAction::GitUnstageFile(path.clone()),
+                                        _ => AppAction::GitStageFile(path.clone()),
+                                    },
+                                );
+                                let discard_id = b.add(region, format!("git:file:{i}:discard"), Role::Button, "Discard");
+                                b.set_bounds(discard_id, discard_rect);
+                                b.on_click(discard_id, AppAction::GitDiscardFile(path.clone(), *group == GitChangeGroup::Untracked));
+                            }
+                        }
+                    }
                 }
             }
-            Some(s) => {
-                let list = b.add(region, "git:list", Role::List, "Changed files");
-                b.set_bounds(list, panel);
-                let row_h = 22.0 * scale;
-                let rows = ((panel.h - 48.0 * scale) / row_h).floor() as usize;
-                for (row, file) in s.files.iter().take(rows).enumerate() {
-                    let badge = match file.state {
-                        FileState::Staged => "Added",
-                        FileState::Unstaged => "Modified",
-                        FileState::Untracked => "Untracked",
-                        FileState::Conflicted => "Conflicted",
-                        FileState::Renamed => "Renamed",
-                    };
-                    let id = b.add(list, format!("git:file:{row}"), Role::ListItem, file.path.clone());
-                    b.set_bounds_xywh(id, panel.x, panel.y + 44.0 * scale + row as f32 * row_h, panel.w, row_h);
-                    b.set_description(id, badge);
+            GitTab::Branches => {
+                let rows = self.git_branch_rows();
+                if details.is_none() {
+                    let id = b.add_label(region, "git:branches-empty", "Not a git repository (or git is not installed)");
+                    b.set_bounds(id, lay.content);
+                } else if rows.is_empty() {
+                    let id = b.add_label(region, "git:branches-empty", "No branches yet");
+                    b.set_bounds(id, lay.content);
+                } else {
+                    let list = b.add(region, "git:branches", Role::List, "Branches");
+                    b.set_bounds(list, lay.content);
+                    let row_h = ui::GIT_ROW_H * scale;
+                    let visible = ((lay.content.h / row_h).floor() as usize).max(1);
+                    for (i, row) in rows.iter().enumerate().skip(self.git_scroll).take(visible) {
+                        let ry = lay.content.y + (i - self.git_scroll) as f32 * row_h;
+                        match row {
+                            GitBranchRow::Header(label) => {
+                                let id = b.add_label(list, format!("git:branch-header:{i}"), label.clone());
+                                b.set_bounds_xywh(id, lay.content.x, ry, lay.content.w, row_h);
+                            }
+                            GitBranchRow::Local { name, upstream, current } => {
+                                let id = b.add(list, format!("git:branch:{i}"), Role::Button, name.clone());
+                                b.set_bounds_xywh(id, lay.content.x, ry, lay.content.w, row_h);
+                                if let Some(up) = upstream {
+                                    b.set_description(id, format!("Tracking {up}"));
+                                }
+                                if *current {
+                                    b.set_selected(id, true);
+                                } else {
+                                    b.on_click(id, AppAction::GitBranchCheckout(name.clone()));
+                                }
+                            }
+                            GitBranchRow::Remote { name } => {
+                                let id = b.add(list, format!("git:branch:{i}"), Role::Button, name.clone());
+                                b.set_bounds_xywh(id, lay.content.x, ry, lay.content.w, row_h);
+                                b.set_description(id, "Remote branch");
+                                b.on_click(id, AppAction::GitBranchRemote(name.clone()));
+                            }
+                        }
+                    }
                 }
-                if s.files.len() > rows {
-                    let more = b.add_label(region, "git:more", format!("{} more changed files", s.files.len() - rows));
-                    b.set_bounds_xywh(more, panel.x, panel.y + panel.h - 22.0 * scale, panel.w, 20.0 * scale);
+            }
+            GitTab::History => match &details {
+                None => {
+                    let id = b.add_label(region, "git:history-empty", "Not a git repository (or git is not installed)");
+                    b.set_bounds(id, lay.content);
                 }
+                Some(details) if details.commits.is_empty() => {
+                    let id = b.add_label(region, "git:history-empty", "No commits yet");
+                    b.set_bounds(id, lay.content);
+                }
+                Some(details) => {
+                    let list = b.add(region, "git:history", Role::List, "Commit history");
+                    b.set_bounds(list, lay.content);
+                    let row_h = ui::GIT_COMMIT_ROW_H * scale;
+                    let visible = ((lay.content.h / row_h).floor() as usize).max(1);
+                    for (i, commit) in details.commits.iter().enumerate().skip(self.git_scroll).take(visible) {
+                        let ry = lay.content.y + (i - self.git_scroll) as f32 * row_h;
+                        let subject = if commit.subject.is_empty() { "(no subject)" } else { commit.subject.as_str() };
+                        let id = b.add(list, format!("git:commit:{i}"), Role::ListItem, format!("{} {subject}", commit.short_hash));
+                        b.set_bounds_xywh(id, lay.content.x, ry, lay.content.w, row_h);
+                        let mut description = format!("{} · {}", commit.author, commit.hash);
+                        if !commit.refs.is_empty() {
+                            description.push_str(&format!(" · {}", commit.refs.join(", ")));
+                        }
+                        b.set_description(id, description);
+                        if self.git_selected_commit.as_deref() == Some(commit.hash.as_str()) {
+                            b.set_selected(id, true);
+                        }
+                        b.on_click(id, AppAction::GitSelectCommit(commit.hash.clone()));
+                    }
+                }
+            },
+        }
+
+        if self.git_tab == GitTab::Branches {
+            let rect = ui::git_new_branch_box(lay.footer, scale);
+            let id = b.add(region, "git:new-branch", Role::Button, "New branch");
+            b.set_bounds(id, rect);
+            b.on_click(id, AppAction::GitNewBranch);
+        } else if self.git_tab == GitTab::History && self.git_selected_commit.is_some() {
+            let labels = ["Soft rollback", "Mixed rollback", "Hard rollback", "Checkout commit"];
+            for (i, rect) in ui::git_footer_actions(lay.footer, scale, 4).iter().enumerate() {
+                let id = b.add(region, format!("git:footer:{i}"), Role::Button, labels[i]);
+                b.set_bounds(id, *rect);
+                b.on_click(id, AppAction::GitFooterAction(i));
             }
         }
     }

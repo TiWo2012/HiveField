@@ -353,6 +353,76 @@ impl App {
                     p.scroll_offset = (p.scroll_offset as isize + delta).clamp(0, max) as usize;
                 }
             }
+            AppAction::GitToolbar(i) => match i {
+                0 => self.start_git_remote(RemoteAction::Fetch),
+                1 => self.start_git_remote(RemoteAction::Pull),
+                2 => self.start_git_remote(RemoteAction::Push),
+                3 => self.run_git_action(|dir| gitinfo::stage_all(dir).map(|_| "staged all changes".to_string())),
+                _ => self.git_open_commit_form(false),
+            },
+            AppAction::GitTab(i) => {
+                self.git_tab = match i {
+                    0 => GitTab::Changes,
+                    1 => GitTab::Branches,
+                    _ => GitTab::History,
+                };
+                self.git_scroll = 0;
+            }
+            AppAction::GitStageFile(path) => {
+                self.run_git_action(|dir| gitinfo::stage(dir, std::slice::from_ref(&path)).map(|_| format!("staged {path}")));
+            }
+            AppAction::GitUnstageFile(path) => {
+                self.run_git_action(|dir| gitinfo::unstage(dir, std::slice::from_ref(&path)).map(|_| format!("unstaged {path}")));
+            }
+            AppAction::GitDiscardFile(path, untracked) => {
+                let title = if untracked {
+                    format!("Git: delete untracked {path}")
+                } else {
+                    format!("Git: discard changes to {path}")
+                };
+                let prompt = if untracked {
+                    "Type yes to delete this untracked file"
+                } else {
+                    "Type yes to discard changes (index and working tree)"
+                };
+                self.open_form(&title, vec![FormField::text(prompt, "")], FormAction::GitDiscardPathConfirm { path, untracked });
+            }
+            AppAction::GitBranchCheckout(name) => {
+                self.run_git_action(|dir| gitinfo::checkout(dir, &name, false));
+            }
+            AppAction::GitBranchRemote(name) => {
+                self.run_git_action(|dir| gitinfo::checkout_remote(dir, &name));
+            }
+            AppAction::GitSelectCommit(hash) => {
+                if self.git_selected_commit.as_deref() == Some(hash.as_str()) {
+                    self.git_selected_commit = None;
+                } else {
+                    self.git_selected_commit = Some(hash);
+                }
+            }
+            AppAction::GitFooterAction(i) => {
+                if let Some((commit, subject)) = self.git_selected_commit_info() {
+                    let short: String = commit.chars().take(7).collect();
+                    let title_subject = if subject.is_empty() { "(no subject)".to_string() } else { subject.clone() };
+                    if i < 3 {
+                        let mode = [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard][i.min(2)];
+                        self.open_form(
+                            &format!("Git: rollback {} to {short}", mode.id()),
+                            vec![FormField::text(&format!("Reset {} to {short} ({title_subject}) — type yes to confirm", mode.flag()), "")],
+                            FormAction::GitRollbackConfirm { commit, subject, mode },
+                        );
+                    } else {
+                        self.open_form(
+                            &format!("Git: checkout {short} (detached)"),
+                            vec![FormField::text(&format!("Checkout {short} ({title_subject}) — type yes to confirm"), "")],
+                            FormAction::GitCheckoutCommitConfirm { commit, subject },
+                        );
+                    }
+                }
+            }
+            AppAction::GitNewBranch => {
+                self.open_form("Git: new branch", vec![FormField::text("Branch name", "")], FormAction::GitNewBranch);
+            }
         }
         self.needs_redraw = true;
     }

@@ -26,7 +26,8 @@ use crate::commands::{self, Command};
 use crate::config::{self, PersistedSettings};
 use crate::envs::{self, EnvProfile};
 use crate::files::{self, FileEntry};
-use crate::gitinfo::{self, FileState, GitSummary};
+use crate::gitgraph;
+use crate::gitinfo::{self, GitSummary, RemoteAction, ResetMode};
 use crate::keybindings::{self, KeyChord, Keybindings};
 use crate::keys;
 use crate::layout::{self, Axis, PaneId, Tab};
@@ -163,8 +164,71 @@ enum FormAction {
     EditPlugin(String),
     GitCommit,
     GitDiscardConfirm,
+    GitDiscardPathConfirm {
+        path: String,
+        untracked: bool,
+    },
+    GitNewBranch,
+    GitRollbackConfirm {
+        commit: String,
+        subject: String,
+        mode: ResetMode,
+    },
+    GitCheckoutCommitConfirm {
+        commit: String,
+        subject: String,
+    },
     EditWorktreeBase,
     SaveTranscript,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GitTab {
+    Changes,
+    Branches,
+    History,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GitChangeGroup {
+    Staged,
+    Unstaged,
+    Untracked,
+    Conflicted,
+}
+
+impl GitChangeGroup {
+    fn stage_label(self) -> &'static str {
+        match self {
+            GitChangeGroup::Staged => "Unstage",
+            _ => "Stage",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum GitChangeRow {
+    Header {
+        label: String,
+    },
+    File {
+        path: String,
+        badge: char,
+        group: GitChangeGroup,
+    },
+}
+
+#[derive(Clone, Debug)]
+enum GitBranchRow {
+    Header(String),
+    Local {
+        name: String,
+        upstream: Option<String>,
+        current: bool,
+    },
+    Remote {
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +384,7 @@ enum Drag {
     Selection(PaneId),
     Scrollbar(PaneId),
     TodoScrollbar,
+    GitScrollbar,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -429,6 +494,17 @@ pub struct App {
     git_query: Option<(PathBuf, Instant)>,
     git_pending: bool,
     git_panel_open: bool,
+    git_tab: GitTab,
+    git_scroll: usize,
+    git_selected_commit: Option<String>,
+    /// Last git operation result: `(message, is_error)`.
+    git_message: Option<(String, bool)>,
+    /// Label of a running background network operation.
+    git_busy: Option<String>,
+    git_details: Option<(PathBuf, gitinfo::GitDetails)>,
+    git_details_query: Option<(PathBuf, Instant)>,
+    git_details_pending: bool,
+    last_git_details_tick: Instant,
     last_git_tick: Instant,
     menu: Option<ContextMenu>,
     settings_open: bool,
@@ -666,6 +742,15 @@ impl App {
             git_query: None,
             git_pending: false,
             git_panel_open: false,
+            git_tab: GitTab::Changes,
+            git_scroll: 0,
+            git_selected_commit: None,
+            git_message: None,
+            git_busy: None,
+            git_details: None,
+            git_details_query: None,
+            git_details_pending: false,
+            last_git_details_tick: Instant::now(),
             last_git_tick: Instant::now(),
             menu: None,
             settings_open: false,
@@ -1625,6 +1710,539 @@ impl App {
         });
     }
 
+    fn tick_git_details(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && now.duration_since(self.last_git_details_tick) < Duration::from_millis(2500) {
+            return;
+        }
+        self.last_git_details_tick = now;
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        let Some(dir) = self.pane_cwd(pane) else {
+            return;
+        };
+        if self.git_details_pending
+            && self
+                .git_details_query
+                .as_ref()
+                .map(|(d, _)| *d == dir)
+                .unwrap_or(false)
+        {
+            return;
+        }
+        let fresh = match &self.git_details_query {
+            Some((qdir, at)) => {
+                *qdir == dir && now.duration_since(*at) < Duration::from_millis(5000)
+            }
+            None => false,
+        };
+        let has_result = self
+            .git_details
+            .as_ref()
+            .map(|(d, _)| *d == dir)
+            .unwrap_or(false);
+        if !force && fresh && has_result {
+            return;
+        }
+        self.git_details_query = Some((dir.clone(), now));
+        self.git_details_pending = true;
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("git-details".into())
+            .spawn(move || {
+                let details = gitinfo::read_details(&dir);
+                proxy.send(UserEvent::GitDetails { dir, details });
+            });
+    }
+
+    fn git_detail_for_active(&self) -> Option<&gitinfo::GitDetails> {
+        let pane = self.active_pane_id()?;
+        let dir = self.pane_cwd(pane)?;
+        let (stored_dir, details) = self.git_details.as_ref()?;
+        (*stored_dir == dir).then_some(details)
+    }
+
+    fn git_active_summary(&self) -> Option<&GitSummary> {
+        let pane = self.active_pane_id()?;
+        self.git
+            .get(&pane)
+            .and_then(|(_, summary)| summary.as_ref())
+    }
+
+    fn compact_git_text(text: &str, fallback: &str) -> String {
+        let joined = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let msg = if joined.is_empty() {
+            fallback.to_string()
+        } else {
+            joined
+        };
+        if msg.chars().count() > 240 {
+            let mut out: String = msg.chars().take(239).collect();
+            out.push('…');
+            out
+        } else {
+            msg
+        }
+    }
+
+    fn set_git_message(&mut self, message: String, error: bool) {
+        self.git_message = Some((message.clone(), error));
+        self.toast = Some((message, Instant::now()));
+        self.needs_redraw = true;
+    }
+
+    /// Force a status + history refresh after any git mutation.
+    fn git_after_change(&mut self) {
+        self.git_query = None;
+        self.git_pending = false;
+        self.git_details_query = None;
+        self.git_details_pending = false;
+        self.tick_git(true);
+        if self.git_panel_open {
+            self.tick_git_details(true);
+        }
+        self.needs_redraw = true;
+    }
+
+    fn run_git_action<F>(&mut self, action: F)
+    where
+        F: FnOnce(&std::path::Path) -> Result<String, String>,
+    {
+        let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+            self.set_git_message("Git: no active directory".to_string(), true);
+            return;
+        };
+        match action(&dir) {
+            Ok(out) => {
+                let summary = Self::compact_git_text(&out, "done");
+                self.set_git_message(format!("Git: {summary}"), false);
+                self.git_after_change();
+            }
+            Err(e) => {
+                let summary = Self::compact_git_text(&e, "failed");
+                self.set_git_message(format!("Git failed: {summary}"), true);
+                self.git_after_change();
+            }
+        }
+    }
+
+    fn start_git_remote(&mut self, action: RemoteAction) {
+        if let Some(busy) = &self.git_busy {
+            self.set_git_message(format!("Git: {busy} already in progress…"), false);
+            return;
+        }
+        let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
+            self.set_git_message("Git: no active directory".to_string(), true);
+            return;
+        };
+        self.git_busy = Some(action.label().to_string());
+        self.git_message = None;
+        self.needs_redraw = true;
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("git-remote".into())
+            .spawn(move || {
+                let result = gitinfo::remote(&dir, action);
+                proxy.send(UserEvent::GitAction { action, result });
+            });
+    }
+
+    fn git_change_rows(&self) -> Vec<GitChangeRow> {
+        let Some(s) = self.git_active_summary() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let groups: [(GitChangeGroup, &str); 4] = [
+            (GitChangeGroup::Conflicted, "Conflicts"),
+            (GitChangeGroup::Staged, "Staged"),
+            (GitChangeGroup::Unstaged, "Changes"),
+            (GitChangeGroup::Untracked, "Untracked"),
+        ];
+        for (group, label) in groups {
+            let files: Vec<&gitinfo::ChangedFile> = s
+                .files
+                .iter()
+                .filter(|f| match group {
+                    GitChangeGroup::Conflicted => f.is_conflicted(),
+                    GitChangeGroup::Staged => f.is_staged(),
+                    GitChangeGroup::Unstaged => f.is_unstaged(),
+                    GitChangeGroup::Untracked => f.is_untracked(),
+                })
+                .collect();
+            if files.is_empty() {
+                continue;
+            }
+            out.push(GitChangeRow::Header {
+                label: format!("{label} ({})", files.len()),
+            });
+            for file in files {
+                let badge = match group {
+                    GitChangeGroup::Conflicted => 'U',
+                    GitChangeGroup::Untracked => '?',
+                    GitChangeGroup::Unstaged => {
+                        if file.worktree == 'D' {
+                            'D'
+                        } else {
+                            'M'
+                        }
+                    }
+                    GitChangeGroup::Staged => match file.index {
+                        'A' => 'A',
+                        'R' => 'R',
+                        'D' => 'D',
+                        'C' => 'C',
+                        _ => 'M',
+                    },
+                };
+                out.push(GitChangeRow::File {
+                    path: file.path.clone(),
+                    badge,
+                    group,
+                });
+            }
+        }
+        out
+    }
+
+    fn git_branch_rows(&self) -> Vec<GitBranchRow> {
+        let Some(details) = self.git_detail_for_active() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if !details.branches.local.is_empty() {
+            out.push(GitBranchRow::Header(format!(
+                "Local ({})",
+                details.branches.local.len()
+            )));
+            for branch in &details.branches.local {
+                out.push(GitBranchRow::Local {
+                    name: branch.name.clone(),
+                    upstream: branch.upstream.clone(),
+                    current: branch.current,
+                });
+            }
+        }
+        if !details.branches.remote.is_empty() {
+            out.push(GitBranchRow::Header(format!(
+                "Remote ({})",
+                details.branches.remote.len()
+            )));
+            for branch in &details.branches.remote {
+                out.push(GitBranchRow::Remote {
+                    name: branch.name.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    fn git_selected_commit_info(&self) -> Option<(String, String)> {
+        let hash = self.git_selected_commit.as_ref()?;
+        let details = self.git_detail_for_active()?;
+        let commit = details.commits.iter().find(|c| &c.hash == hash)?;
+        Some((commit.hash.clone(), commit.subject.clone()))
+    }
+
+    fn git_tab_row_metrics(&self, lay: &ui::GitPanelLayout) -> (usize, f32, usize) {
+        let scale = self.scale;
+        let (total, row_h) = match self.git_tab {
+            GitTab::Changes => (self.git_change_rows().len(), ui::GIT_ROW_H * scale),
+            GitTab::Branches => (self.git_branch_rows().len(), ui::GIT_ROW_H * scale),
+            GitTab::History => {
+                let total = self
+                    .git_detail_for_active()
+                    .map(|d| d.commits.len())
+                    .unwrap_or(0);
+                (total, ui::GIT_COMMIT_ROW_H * scale)
+            }
+        };
+        let visible = if row_h > 0.0 {
+            ((lay.content.h / row_h).floor() as usize).max(1)
+        } else {
+            1
+        };
+        (total, row_h, visible)
+    }
+
+    fn git_open_commit_form(&mut self, stage_all_default: bool) {
+        self.open_form(
+            "Git: commit",
+            vec![
+                FormField::text("Message", ""),
+                FormField::toggle("Stage all changes", stage_all_default),
+            ],
+            FormAction::GitCommit,
+        );
+    }
+
+    fn git_panel_click(&mut self, x: f32, y: f32) {
+        let lay = ui::git_panel_layout(
+            self.width as f32,
+            self.height as f32,
+            self.scale,
+            self.extra_bottom(),
+        );
+        // Toolbar.
+        for (i, rect) in lay.toolbar.iter().enumerate() {
+            if !rect.contains(x, y) {
+                continue;
+            }
+            match i {
+                0 => self.start_git_remote(RemoteAction::Fetch),
+                1 => self.start_git_remote(RemoteAction::Pull),
+                2 => self.start_git_remote(RemoteAction::Push),
+                3 => self.run_git_action(|dir| {
+                    gitinfo::stage_all(dir).map(|_| "staged all changes".to_string())
+                }),
+                _ => self.git_open_commit_form(false),
+            }
+            return;
+        }
+        // Tabs.
+        for (i, rect) in lay.tabs.iter().enumerate() {
+            if !rect.contains(x, y) {
+                continue;
+            }
+            self.git_tab = match i {
+                0 => GitTab::Changes,
+                1 => GitTab::Branches,
+                _ => GitTab::History,
+            };
+            self.git_scroll = 0;
+            self.needs_redraw = true;
+            return;
+        }
+        // Footer actions.
+        if self.git_tab == GitTab::Branches {
+            if ui::git_new_branch_box(lay.footer, self.scale).contains(x, y) {
+                self.open_form(
+                    "Git: new branch",
+                    vec![FormField::text("Branch name", "")],
+                    FormAction::GitNewBranch,
+                );
+                return;
+            }
+        } else if self.git_tab == GitTab::History {
+            if let Some((commit, subject)) = self.git_selected_commit_info() {
+                let boxes = ui::git_footer_actions(lay.footer, self.scale, 4);
+                if let Some(i) = boxes.iter().position(|r| r.contains(x, y)) {
+                    let title_subject = if subject.is_empty() {
+                        "(no subject)".to_string()
+                    } else {
+                        subject.clone()
+                    };
+                    if i < 3 {
+                        let mode = [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard][i];
+                        self.open_form(
+                            &format!(
+                                "Git: rollback {} to {}",
+                                mode.id(),
+                                &commit[..commit.len().min(7)]
+                            ),
+                            vec![FormField::text(
+                                &format!(
+                                    "Reset {} to {} ({}) — type yes to confirm",
+                                    mode.flag(),
+                                    &commit[..commit.len().min(7)],
+                                    title_subject
+                                ),
+                                "",
+                            )],
+                            FormAction::GitRollbackConfirm {
+                                commit,
+                                subject,
+                                mode,
+                            },
+                        );
+                    } else {
+                        self.open_form(
+                            &format!(
+                                "Git: checkout {} (detached)",
+                                &commit[..commit.len().min(7)]
+                            ),
+                            vec![FormField::text(
+                                &format!(
+                                    "Checkout {} ({}) — type yes to confirm",
+                                    &commit[..commit.len().min(7)],
+                                    title_subject
+                                ),
+                                "",
+                            )],
+                            FormAction::GitCheckoutCommitConfirm { commit, subject },
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+        if !lay.content.contains(x, y) {
+            return;
+        }
+        let (total, row_h, visible) = self.git_tab_row_metrics(&lay);
+        if total > visible && x >= lay.content.x + lay.content.w - 8.0 * self.scale {
+            self.git_scroll = ui::list_scroll_at(y, lay.content.y, lay.content.h, visible, total);
+            self.drag = Some(Drag::GitScrollbar);
+            self.needs_redraw = true;
+            return;
+        }
+        let total = total.max(1);
+        self.git_scroll = ui::clamp_list_scroll(self.git_scroll, total, visible);
+        let Some(idx) = ui::list_row_at(lay.content.y, lay.content.h, y, self.git_scroll, row_h)
+        else {
+            return;
+        };
+        match self.git_tab {
+            GitTab::Changes => {
+                let rows = self.git_change_rows();
+                let Some(GitChangeRow::File { path, group, .. }) = rows.get(idx).cloned() else {
+                    return;
+                };
+                let row_y = lay.content.y + (idx - self.git_scroll) as f32 * row_h;
+                let row_rect = Box2::new(
+                    lay.content.x + 4.0 * self.scale,
+                    row_y,
+                    (lay.content.w - 8.0 * self.scale).max(0.0),
+                    (row_h - 2.0 * self.scale).max(0.0),
+                );
+                let (stage_rect, discard_rect) = ui::git_file_action_boxes(row_rect, self.scale);
+                if stage_rect.contains(x, y) {
+                    match group {
+                        GitChangeGroup::Staged => self.run_git_action(|dir| {
+                            gitinfo::unstage(dir, std::slice::from_ref(&path))
+                                .map(|_| format!("unstaged {path}"))
+                        }),
+                        _ => self.run_git_action(|dir| {
+                            gitinfo::stage(dir, std::slice::from_ref(&path))
+                                .map(|_| format!("staged {path}"))
+                        }),
+                    }
+                } else if discard_rect.contains(x, y) {
+                    let untracked = group == GitChangeGroup::Untracked;
+                    let title = if untracked {
+                        format!("Git: delete untracked {path}")
+                    } else {
+                        format!("Git: discard changes to {path}")
+                    };
+                    let prompt = if untracked {
+                        "Type yes to delete this untracked file"
+                    } else {
+                        "Type yes to discard changes (index and working tree)"
+                    };
+                    self.open_form(
+                        &title,
+                        vec![FormField::text(prompt, "")],
+                        FormAction::GitDiscardPathConfirm { path, untracked },
+                    );
+                }
+            }
+            GitTab::Branches => {
+                let rows = self.git_branch_rows();
+                match rows.get(idx).cloned() {
+                    Some(GitBranchRow::Local {
+                        name,
+                        current: false,
+                        ..
+                    }) => {
+                        self.run_git_action(|dir| gitinfo::checkout(dir, &name, false));
+                    }
+                    Some(GitBranchRow::Remote { name }) => {
+                        self.run_git_action(|dir| gitinfo::checkout_remote(dir, &name));
+                    }
+                    _ => {}
+                }
+            }
+            GitTab::History => {
+                let Some(details) = self.git_detail_for_active().cloned() else {
+                    return;
+                };
+                let Some(commit) = details.commits.get(idx) else {
+                    return;
+                };
+                if self.git_selected_commit.as_deref() == Some(commit.hash.as_str()) {
+                    self.git_selected_commit = None;
+                } else {
+                    self.git_selected_commit = Some(commit.hash.clone());
+                }
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    fn git_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
+        if !self.git_panel_open {
+            return false;
+        }
+        if self.shortcut(key, mods).is_some() {
+            return false;
+        }
+        let lay = ui::git_panel_layout(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+        let (total, _, visible) = self.git_tab_row_metrics(&lay);
+        let page = visible.saturating_sub(1).max(1);
+        if self.git_tab == GitTab::History {
+            let hashes: Vec<String> = self
+                .git_detail_for_active()
+                .map(|d| d.commits.iter().map(|c| c.hash.clone()).collect())
+                .unwrap_or_default();
+            if !hashes.is_empty() {
+                let current = self
+                    .git_selected_commit
+                    .as_ref()
+                    .and_then(|h| hashes.iter().position(|x| x == h));
+                let target = match key {
+                    WKey::Named(NamedKey::ArrowUp) => Some(match current {
+                        Some(i) => i.saturating_sub(1),
+                        None => 0,
+                    }),
+                    WKey::Named(NamedKey::ArrowDown) => Some(match current {
+                        Some(i) => (i + 1).min(hashes.len() - 1),
+                        None => 0,
+                    }),
+                    WKey::Named(NamedKey::Home) => Some(0),
+                    WKey::Named(NamedKey::End) => Some(hashes.len() - 1),
+                    _ => None,
+                };
+                if let Some(idx) = target {
+                    self.git_selected_commit = Some(hashes[idx].clone());
+                    self.git_scroll = ui::palette_scroll(idx, hashes.len(), visible, self.git_scroll);
+                    self.needs_redraw = true;
+                    return true;
+                }
+            }
+        }
+        match key {
+            WKey::Named(NamedKey::Escape) => {
+                self.git_panel_open = false;
+            }
+            WKey::Named(NamedKey::ArrowUp) => {
+                self.git_scroll = ui::scroll_list(self.git_scroll, -1, total, visible);
+            }
+            WKey::Named(NamedKey::ArrowDown) => {
+                self.git_scroll = ui::scroll_list(self.git_scroll, 1, total, visible);
+            }
+            WKey::Named(NamedKey::PageUp) => {
+                self.git_scroll = ui::scroll_list(self.git_scroll, -(page as isize), total, visible);
+            }
+            WKey::Named(NamedKey::PageDown) => {
+                self.git_scroll = ui::scroll_list(self.git_scroll, page as isize, total, visible);
+            }
+            WKey::Named(NamedKey::Home) => {
+                self.git_scroll = 0;
+            }
+            WKey::Named(NamedKey::End) => {
+                self.git_scroll = ui::clamp_list_scroll(total, total, visible);
+            }
+            _ => return false,
+        }
+        self.needs_redraw = true;
+        true
+    }
+
     // ---- links ----
 
     /// Update the hovered link under the pointer (only with Ctrl held) and
@@ -1891,18 +2509,7 @@ impl App {
     }
 
     fn git_stage_all(&mut self) {
-        let Some(dir) = self.active_pane_id().and_then(|p| self.pane_cwd(p)) else {
-            self.toast = Some(("Git: no active directory".to_string(), Instant::now()));
-            self.needs_redraw = true;
-            return;
-        };
-        let msg = match gitinfo::stage_all(&dir) {
-            Ok(()) => "Git: staged all changes".to_string(),
-            Err(e) => format!("Git stage failed: {e}"),
-        };
-        self.toast = Some((msg, Instant::now()));
-        self.git_query = None;
-        self.needs_redraw = true;
+        self.run_git_action(|dir| gitinfo::stage_all(dir).map(|_| "staged all changes".to_string()));
     }
 
     fn remove_env(&mut self, index: usize) {
@@ -3024,6 +3631,12 @@ impl App {
         self.git.clear();
         self.git_query = None;
         self.git_pending = false;
+        self.git_details = None;
+        self.git_details_query = None;
+        self.git_details_pending = false;
+        self.git_selected_commit = None;
+        self.git_message = None;
+        self.git_scroll = 0;
         self.search = None;
         self.palette = None;
         self.menu = None;
@@ -3825,11 +4438,14 @@ impl App {
                 self.git_panel_open = !self.git_panel_open;
                 if self.git_panel_open {
                     self.todo_open = false;
-                }
-                if self.git_panel_open {
                     self.git_query = None;
                     self.git_pending = false;
+                    self.git_details_query = None;
+                    self.git_details_pending = false;
+                    self.tick_git(true);
+                    self.tick_git_details(true);
                 }
+                self.needs_redraw = true;
             }
             Command::Palette => self.open_palette(),
             Command::Settings => {
@@ -3927,11 +4543,7 @@ impl App {
             }
             Command::ReloadConfig => self.reload_config(),
             Command::GitStageAll => self.git_stage_all(),
-            Command::GitCommit => self.open_form(
-                "Git: commit all changes",
-                vec![FormField::text("Message", "")],
-                FormAction::GitCommit,
-            ),
+            Command::GitCommit => self.git_open_commit_form(true),
             Command::GitDiscard => self.open_form(
                 "Git: discard tracked changes",
                 vec![FormField::text("Type yes to confirm", "")],
@@ -4184,9 +4796,7 @@ impl App {
         if self.files_open && self.files_key(&key, mods) {
             return;
         }
-        if self.git_panel_open && matches!(key, WKey::Named(NamedKey::Escape)) && self.shortcut(&key, mods).is_none() {
-            self.git_panel_open = false;
-            self.needs_redraw = true;
+        if self.git_panel_open && self.git_key(&key, mods) {
             return;
         }
         if self.help_open {
@@ -4520,10 +5130,16 @@ impl App {
                     return;
                 }
                 if self.git_panel_open {
-                    let panel = ui::git_panel_box(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
-                    if !panel.contains(x, y) {
-                        self.git_panel_open = false;
+                    let lay = ui::git_panel_layout(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+                    if lay.panel.contains(x, y) {
+                        if left {
+                            self.git_panel_click(x, y);
+                        }
+                        self.needs_redraw = true;
+                        return;
                     }
+                    self.git_panel_open = false;
+                    self.needs_redraw = true;
                 }
                 // Search bar click stays in the search bar.
                 if self.search.is_some() {
@@ -4653,7 +5269,7 @@ impl App {
                         self.drop_tab_drag(drag, x, y);
                         return;
                     }
-                    if matches!(self.drag, Some(Drag::TodoScrollbar)) {
+                    if matches!(self.drag, Some(Drag::TodoScrollbar | Drag::GitScrollbar)) {
                         self.drag = None;
                         return;
                     }
@@ -4765,6 +5381,12 @@ impl App {
                 self.todo_clamp_selection_to_view(lay.visible);
                 self.needs_redraw = true;
             }
+            Some(Drag::GitScrollbar) => {
+                let lay = ui::git_panel_layout(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+                let (total, _, visible) = self.git_tab_row_metrics(&lay);
+                self.git_scroll = ui::list_scroll_at(y, lay.content.y, lay.content.h, visible, total);
+                self.needs_redraw = true;
+            }
             Some(Drag::Selection(pane)) => {
                 let dragging = self.panes.get(&pane).map(|p| p.select_dragging).unwrap_or(false);
                 if !dragging {
@@ -4826,6 +5448,16 @@ impl App {
             return;
         }
         let (x, y) = self.pointer;
+        if self.git_panel_open {
+            let lay = ui::git_panel_layout(self.width as f32, self.height as f32, self.scale, self.extra_bottom());
+            if lay.panel.contains(x, y) {
+                let (total, _, visible) = self.git_tab_row_metrics(&lay);
+                let step = -(lines * 3.0).round() as isize;
+                self.git_scroll = ui::scroll_list(self.git_scroll, step, total, visible);
+                self.needs_redraw = true;
+                return;
+            }
+        }
         if self.todo_open {
             let lay = self.todo_list_layout();
             if lay.panel.contains(x, y) {
@@ -5256,6 +5888,674 @@ impl App {
                 700,
                 theme.bg,
             );
+        }
+    }
+
+    fn render_git_panel(&mut self, renderer: &mut Renderer<VkBackend>, theme: &Theme, scale: f32) {
+        let lay = ui::git_panel_layout(
+            self.width as f32,
+            self.height as f32,
+            scale,
+            self.extra_bottom(),
+        );
+        let panel = lay.panel;
+        renderer.fill_rect(
+            DrawRect::new(panel.x, panel.y, panel.w, panel.h),
+            theme.chrome_bg,
+        );
+        renderer.stroke_rect(
+            DrawRect::new(panel.x, panel.y, panel.w, panel.h),
+            theme.border,
+            1.0 * scale,
+        );
+
+        let summary = self.git_active_summary().cloned();
+        let details = self.git_detail_for_active().cloned();
+        let selected_info = self.git_selected_commit_info();
+
+        let title = match &summary {
+            Some(s) => format!("Git  ·  {}", s.label()),
+            None => "Git".to_string(),
+        };
+        let title = truncate_ui(renderer, &title, 14.0 * scale, 700, panel.w - 24.0 * scale);
+        renderer.draw_text(
+            panel.x + 12.0 * scale,
+            panel.y + 8.0 * scale,
+            &title,
+            14.0 * scale,
+            700,
+            theme.chrome_fg,
+        );
+
+        // Message / status line.
+        let (status, status_color) = if let Some(busy) = &self.git_busy {
+            (format!("{busy}…"), theme.accent)
+        } else if let Some((msg, is_error)) = &self.git_message {
+            (
+                msg.clone(),
+                if *is_error {
+                    Rgba::from_hex("#f38ba8")
+                } else {
+                    Rgba::from_hex("#a6e3a1")
+                },
+            )
+        } else if self.git_tab == GitTab::History {
+            if let Some((hash, subject)) = &selected_info {
+                let short: String = hash.chars().take(7).collect();
+                (
+                    format!("{short} · {subject}"),
+                    theme.chrome_fg.scale_rgb(0.78),
+                )
+            } else {
+                (String::new(), theme.chrome_fg)
+            }
+        } else if let Some(s) = &summary {
+            match &s.upstream {
+                Some(up) => (
+                    format!("upstream {up} · ↑{} ↓{}", s.ahead, s.behind),
+                    theme.chrome_fg.scale_rgb(0.6),
+                ),
+                None => ("no upstream".to_string(), theme.chrome_fg.scale_rgb(0.55)),
+            }
+        } else {
+            (
+                "Not a git repository (or git is not installed)".to_string(),
+                theme.chrome_fg.scale_rgb(0.65),
+            )
+        };
+        if !status.is_empty() {
+            let status = truncate_ui(renderer, &status, 11.5 * scale, 500, lay.message.w);
+            renderer.draw_text(
+                lay.message.x,
+                lay.message.y,
+                &status,
+                11.5 * scale,
+                500,
+                status_color,
+            );
+        }
+        renderer.fill_rect(
+            DrawRect::new(
+                panel.x + 10.0 * scale,
+                panel.y + 44.0 * scale,
+                panel.w - 20.0 * scale,
+                1.0 * scale,
+            ),
+            theme.border,
+        );
+
+        // Toolbar.
+        for (i, rect) in lay.toolbar.iter().enumerate() {
+            let label = ui::GIT_TOOLBAR_LABELS[i];
+            let busy_disabled = self.git_busy.is_some() && i < 3;
+            let bg = if busy_disabled {
+                theme.chrome_bg.scale_rgb(0.9)
+            } else {
+                theme.accent.with_alpha(0.12)
+            };
+            let fg = if busy_disabled {
+                theme.chrome_fg.scale_rgb(0.45)
+            } else {
+                theme.chrome_fg
+            };
+            renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), bg);
+            renderer.stroke_rect(
+                DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                theme.border,
+                1.0 * scale,
+            );
+            let tw = renderer.text_width(label, 11.5 * scale, 600);
+            renderer.draw_text(
+                rect.x + ((rect.w - tw) / 2.0).max(2.0 * scale),
+                rect.y + 5.0 * scale,
+                label,
+                11.5 * scale,
+                600,
+                fg,
+            );
+        }
+
+        // Tabs.
+        for (i, rect) in lay.tabs.iter().enumerate() {
+            let active = match (i, self.git_tab) {
+                (0, GitTab::Changes) | (1, GitTab::Branches) | (2, GitTab::History) => true,
+                _ => false,
+            };
+            let label = ui::GIT_TAB_LABELS[i];
+            if active {
+                renderer.fill_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.accent.with_alpha(0.22),
+                );
+                renderer.fill_rect(
+                    DrawRect::new(rect.x, rect.y + rect.h - 2.0 * scale, rect.w, 2.0 * scale),
+                    theme.accent,
+                );
+            } else {
+                renderer.fill_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.chrome_fg.with_alpha(0.05),
+                );
+            }
+            let tw = renderer.text_width(label, 12.0 * scale, if active { 700 } else { 500 });
+            renderer.draw_text(
+                rect.x + ((rect.w - tw) / 2.0).max(2.0 * scale),
+                rect.y + 4.0 * scale,
+                label,
+                12.0 * scale,
+                if active { 700 } else { 500 },
+                if active {
+                    theme.accent
+                } else {
+                    theme.chrome_fg.scale_rgb(0.75)
+                },
+            );
+        }
+
+        let (total, row_h, visible) = self.git_tab_row_metrics(&lay);
+        self.git_scroll = ui::clamp_list_scroll(self.git_scroll, total, visible);
+        let content = lay.content;
+
+        match self.git_tab {
+            GitTab::Changes => {
+                let rows = self.git_change_rows();
+                if summary.is_none() {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "Not a git repository (or git is not installed)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                } else if rows.is_empty() {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "Working tree clean",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                    if let Some(up) = summary.as_ref().and_then(|s| s.upstream.as_ref()) {
+                        renderer.draw_text(
+                            content.x + 2.0 * scale,
+                            content.y + 24.0 * scale,
+                            &format!("upstream: {up}"),
+                            UI_PX * scale,
+                            400,
+                            theme.chrome_fg.scale_rgb(0.5),
+                        );
+                    }
+                } else {
+                    for (i, row) in rows.iter().enumerate().skip(self.git_scroll).take(visible) {
+                        let ry = content.y + (i - self.git_scroll) as f32 * row_h;
+                        match row {
+                            GitChangeRow::Header { label } => {
+                                renderer.fill_rect(
+                                    DrawRect::new(content.x, ry, content.w, row_h - 1.0 * scale),
+                                    theme.chrome_fg.with_alpha(0.06),
+                                );
+                                renderer.draw_text(
+                                    content.x + 4.0 * scale,
+                                    ry + 4.0 * scale,
+                                    label,
+                                    11.5 * scale,
+                                    700,
+                                    theme.accent,
+                                );
+                            }
+                            GitChangeRow::File { path, badge, group } => {
+                                let color = match badge {
+                                    'A' => Rgba::from_hex("#a6e3a1"),
+                                    'U' | '!' => Rgba::from_hex("#f38ba8"),
+                                    'R' | 'C' => Rgba::from_hex("#89b4fa"),
+                                    '?' => theme.chrome_fg.scale_rgb(0.6),
+                                    _ => Rgba::from_hex("#f9e2af"),
+                                };
+                                let row_rect = Box2::new(
+                                    content.x + 4.0 * scale,
+                                    ry,
+                                    (content.w - 8.0 * scale).max(0.0),
+                                    (row_h - 2.0 * scale).max(0.0),
+                                );
+                                let (stage_rect, discard_rect) =
+                                    ui::git_file_action_boxes(row_rect, scale);
+                                renderer.draw_text(
+                                    content.x + 4.0 * scale,
+                                    ry + 3.0 * scale,
+                                    &badge.to_string(),
+                                    UI_PX * scale,
+                                    700,
+                                    color,
+                                );
+                                let path_w =
+                                    (stage_rect.x - (content.x + 20.0 * scale) - 4.0 * scale)
+                                        .max(20.0 * scale);
+                                let shown = truncate_ui(renderer, path, UI_PX * scale, 400, path_w);
+                                renderer.draw_text(
+                                    content.x + 20.0 * scale,
+                                    ry + 3.0 * scale,
+                                    &shown,
+                                    UI_PX * scale,
+                                    400,
+                                    theme.chrome_fg,
+                                );
+                                let stage_label = if *group == GitChangeGroup::Staged {
+                                    "−"
+                                } else {
+                                    "+"
+                                };
+                                for (rect, label, fg) in [
+                                    (stage_rect, stage_label, theme.accent),
+                                    (discard_rect, "↺", Rgba::from_hex("#f38ba8")),
+                                ] {
+                                    renderer.fill_rect(
+                                        DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                                        fg.with_alpha(0.12),
+                                    );
+                                    renderer.stroke_rect(
+                                        DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                                        fg.with_alpha(0.4),
+                                        1.0 * scale,
+                                    );
+                                    let tw = renderer.text_width(label, 12.0 * scale, 700);
+                                    renderer.draw_text(
+                                        rect.x + (rect.w - tw) / 2.0,
+                                        rect.y + 1.0 * scale,
+                                        label,
+                                        12.0 * scale,
+                                        700,
+                                        fg,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            GitTab::Branches => {
+                let rows = self.git_branch_rows();
+                if details.is_none() {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "Not a git repository (or git is not installed)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                } else if rows.is_empty() {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "No branches yet",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                } else {
+                    for (i, row) in rows.iter().enumerate().skip(self.git_scroll).take(visible) {
+                        let ry = content.y + (i - self.git_scroll) as f32 * row_h;
+                        match row {
+                            GitBranchRow::Header(label) => {
+                                renderer.fill_rect(
+                                    DrawRect::new(content.x, ry, content.w, row_h - 1.0 * scale),
+                                    theme.chrome_fg.with_alpha(0.06),
+                                );
+                                renderer.draw_text(
+                                    content.x + 4.0 * scale,
+                                    ry + 4.0 * scale,
+                                    label,
+                                    11.5 * scale,
+                                    700,
+                                    theme.accent,
+                                );
+                            }
+                            GitBranchRow::Local {
+                                name,
+                                upstream,
+                                current,
+                            } => {
+                                if *current {
+                                    renderer.fill_rect(
+                                        DrawRect::new(
+                                            content.x,
+                                            ry,
+                                            content.w,
+                                            row_h - 2.0 * scale,
+                                        ),
+                                        theme.accent.with_alpha(0.16),
+                                    );
+                                }
+                                let mark = if *current { "✓ " } else { "  " };
+                                let fg = if *current {
+                                    theme.accent
+                                } else {
+                                    theme.chrome_fg
+                                };
+                                let label = format!("{mark}{name}");
+                                let label = truncate_ui(
+                                    renderer,
+                                    &label,
+                                    UI_PX * scale,
+                                    if *current { 700 } else { 400 },
+                                    content.w - 12.0 * scale,
+                                );
+                                renderer.draw_text(
+                                    content.x + 4.0 * scale,
+                                    ry + 3.0 * scale,
+                                    &label,
+                                    UI_PX * scale,
+                                    if *current { 700 } else { 400 },
+                                    fg,
+                                );
+                                if let Some(up) = upstream {
+                                    let uw = renderer.text_width(up, 10.5 * scale, 400);
+                                    if uw < content.w * 0.42 {
+                                        renderer.draw_text(
+                                            content.x + content.w - uw - 4.0 * scale,
+                                            ry + 4.0 * scale,
+                                            up,
+                                            10.5 * scale,
+                                            400,
+                                            theme.chrome_fg.scale_rgb(0.5),
+                                        );
+                                    }
+                                }
+                            }
+                            GitBranchRow::Remote { name } => {
+                                let label = truncate_ui(
+                                    renderer,
+                                    name,
+                                    UI_PX * scale,
+                                    400,
+                                    content.w - 12.0 * scale,
+                                );
+                                renderer.draw_text(
+                                    content.x + 18.0 * scale,
+                                    ry + 3.0 * scale,
+                                    &label,
+                                    UI_PX * scale,
+                                    400,
+                                    theme.chrome_fg.scale_rgb(0.72),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            GitTab::History => match &details {
+                None => {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "Not a git repository (or git is not installed)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                }
+                Some(details) if details.commits.is_empty() => {
+                    renderer.draw_text(
+                        content.x + 2.0 * scale,
+                        content.y + 4.0 * scale,
+                        "No commits yet",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.65),
+                    );
+                }
+                Some(details) => {
+                    let graph = gitgraph::layout(&details.commits);
+                    let graph_w = ((graph.lane_count as f32 * 11.0 + 12.0) * scale).min(content.w * 0.32);
+                    let lane_w = if graph.lane_count > 0 {
+                        ((graph_w - 12.0 * scale) / graph.lane_count as f32).max(2.0 * scale)
+                    } else {
+                        11.0 * scale
+                    };
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let colors = [
+                        "#89b4fa", "#a6e3a1", "#f9e2af", "#f5c2e7", "#94e2d5", "#fab387",
+                        "#cba6f7", "#f38ba8",
+                    ];
+                    let lane_color = |c: usize| Rgba::from_hex(colors[c % colors.len()]);
+                    let top = self.git_scroll as isize;
+                    let bottom = top + visible as isize;
+                    let thick = (1.5 * scale).max(1.0);
+                    // Graph edges behind the commit rows.
+                    for edge in &graph.edges {
+                        let min_row = edge.from_row.min(edge.to_row) as isize;
+                        let max_row = edge.from_row.max(edge.to_row) as isize;
+                        if max_row < top || min_row >= bottom {
+                            continue;
+                        }
+                        let y1 =
+                            content.y + (edge.from_row as isize - top) as f32 * row_h + row_h / 2.0;
+                        let y2 =
+                            content.y + (edge.to_row as isize - top) as f32 * row_h + row_h / 2.0;
+                        let ymin = y1.min(y2).max(content.y);
+                        let ymax = y1.max(y2).min(content.y + content.h);
+                        if ymax <= ymin {
+                            continue;
+                        }
+                        let color = lane_color(edge.color).with_alpha(0.55);
+                        let x1 = content.x + 7.0 * scale + edge.from_lane as f32 * lane_w;
+                        let x2 = content.x + 7.0 * scale + edge.to_lane as f32 * lane_w;
+                        renderer.fill_rect(
+                            DrawRect::new(x1 - thick / 2.0, ymin, thick, ymax - ymin),
+                            color,
+                        );
+                        if (x2 - x1).abs() > 0.5 {
+                            renderer.fill_rect(
+                                DrawRect::new(x2 - thick / 2.0, ymin, thick, ymax - ymin),
+                                color,
+                            );
+                            if y2 >= content.y && y2 <= content.y + content.h {
+                                let hx = x1.min(x2);
+                                renderer.fill_rect(
+                                    DrawRect::new(
+                                        hx,
+                                        y2 - thick / 2.0,
+                                        (x2 - x1).abs() + thick,
+                                        thick,
+                                    ),
+                                    color,
+                                );
+                            }
+                        }
+                    }
+                    let text_x = content.x + graph_w;
+                    let text_w = (content.x + content.w - text_x - 4.0 * scale).max(30.0 * scale);
+                    for (i, commit) in details
+                        .commits
+                        .iter()
+                        .enumerate()
+                        .skip(self.git_scroll)
+                        .take(visible)
+                    {
+                        let Some((_, grow)) = graph.by_hash.get(&commit.hash) else {
+                            continue;
+                        };
+                        let ry = content.y + (i - self.git_scroll) as f32 * row_h;
+                        let selected =
+                            self.git_selected_commit.as_deref() == Some(commit.hash.as_str());
+                        if selected {
+                            renderer.fill_rect(
+                                DrawRect::new(content.x, ry, content.w, row_h - 2.0 * scale),
+                                theme.accent.with_alpha(0.18),
+                            );
+                        }
+                        let cx = content.x + 7.0 * scale + grow.lane as f32 * lane_w;
+                        let cy = ry + row_h / 2.0;
+                        let dot = if selected { 7.0 * scale } else { 5.0 * scale };
+                        renderer.fill_rect(
+                            DrawRect::new(cx - dot / 2.0, cy - dot / 2.0 - 2.0 * scale, dot, dot),
+                            lane_color(grow.color),
+                        );
+                        let subject = if commit.subject.is_empty() {
+                            "(no subject)"
+                        } else {
+                            commit.subject.as_str()
+                        };
+                        let subject =
+                            truncate_ui(renderer, subject, UI_PX * scale * 0.92, 500, text_w);
+                        renderer.draw_text(
+                            text_x,
+                            ry + 3.0 * scale,
+                            &subject,
+                            UI_PX * scale * 0.92,
+                            500,
+                            theme.chrome_fg,
+                        );
+                        let mut meta = commit.short_hash.clone();
+                        if !commit.refs.is_empty() {
+                            meta.push_str(" · ");
+                            meta.push_str(&commit.refs.join(", "));
+                        }
+                        meta.push_str(&format!(
+                            " · {} · {}",
+                            commit.author,
+                            splash::time_ago((commit.time.max(0) as u64) * 1000, now_ms)
+                        ));
+                        let meta = truncate_ui(renderer, &meta, 10.5 * scale, 400, text_w);
+                        renderer.draw_text(
+                            text_x,
+                            ry + 18.0 * scale,
+                            &meta,
+                            10.5 * scale,
+                            400,
+                            theme.chrome_fg.scale_rgb(0.58),
+                        );
+                    }
+                }
+            },
+        }
+
+        // Scrollbar.
+        if total > visible && content.h > 0.0 {
+            let track_w = 8.0 * scale;
+            let track_x = content.x + content.w - track_w;
+            renderer.fill_rect(
+                DrawRect::new(track_x, content.y, track_w, content.h),
+                theme.chrome_bg.with_alpha(0.6),
+            );
+            let thumb_h = (content.h * visible as f32 / total as f32)
+                .max(20.0 * scale)
+                .min(content.h);
+            let max_scroll = total - visible;
+            let frac = if max_scroll > 0 {
+                self.git_scroll as f32 / max_scroll as f32
+            } else {
+                0.0
+            };
+            let thumb_y = content.y + (content.h - thumb_h) * frac.clamp(0.0, 1.0);
+            renderer.fill_rect(
+                DrawRect::new(track_x + 2.0 * scale, thumb_y, 4.0 * scale, thumb_h),
+                theme.accent.with_alpha(0.7),
+            );
+        }
+
+        // Footer.
+        match self.git_tab {
+            GitTab::Changes => {
+                let hint = "Click +/− to stage/unstage · ↺ discards · scroll for more";
+                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.footer.w);
+                renderer.draw_text(
+                    lay.footer.x,
+                    lay.footer.y + 3.0 * scale,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
+            }
+            GitTab::Branches => {
+                let add = ui::git_new_branch_box(lay.footer, scale);
+                renderer.fill_rect(
+                    DrawRect::new(add.x, add.y, add.w, add.h),
+                    theme.accent.with_alpha(0.14),
+                );
+                renderer.stroke_rect(
+                    DrawRect::new(add.x, add.y, add.w, add.h),
+                    theme.accent.with_alpha(0.45),
+                    1.0 * scale,
+                );
+                let label = "＋ New branch…";
+                let tw = renderer.text_width(label, 11.5 * scale, 600);
+                renderer.draw_text(
+                    add.x + ((add.w - tw) / 2.0).max(2.0 * scale),
+                    add.y + 3.0 * scale,
+                    label,
+                    11.5 * scale,
+                    600,
+                    theme.accent,
+                );
+                let hint = truncate_ui(
+                    renderer,
+                    "Click a branch to switch",
+                    11.0 * scale,
+                    400,
+                    (lay.footer.w - add.w - 8.0 * scale).max(0.0),
+                );
+                renderer.draw_text(
+                    add.x + add.w + 8.0 * scale,
+                    lay.footer.y + 3.0 * scale,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
+            }
+            GitTab::History => {
+                if selected_info.is_some() {
+                    let labels = ["Soft", "Mixed", "Hard", "Checkout"];
+                    for (i, rect) in ui::git_footer_actions(lay.footer, scale, 4)
+                        .iter()
+                        .enumerate()
+                    {
+                        let danger = matches!(i, 2 | 3);
+                        let fg = if danger {
+                            Rgba::from_hex("#f38ba8")
+                        } else {
+                            theme.accent
+                        };
+                        renderer.fill_rect(
+                            DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                            fg.with_alpha(0.13),
+                        );
+                        renderer.stroke_rect(
+                            DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                            fg.with_alpha(0.4),
+                            1.0 * scale,
+                        );
+                        let label = labels[i];
+                        let tw = renderer.text_width(label, 11.5 * scale, 600);
+                        renderer.draw_text(
+                            rect.x + ((rect.w - tw) / 2.0).max(2.0 * scale),
+                            rect.y + 3.0 * scale,
+                            label,
+                            11.5 * scale,
+                            600,
+                            fg,
+                        );
+                    }
+                } else {
+                    let hint = "Click a commit to select · then rollback or checkout below";
+                    let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.footer.w);
+                    renderer.draw_text(
+                        lay.footer.x,
+                        lay.footer.y + 3.0 * scale,
+                        &hint,
+                        11.0 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.55),
+                    );
+                }
+            }
         }
     }
 
@@ -5792,51 +7092,9 @@ impl App {
             }
         }
 
-        // ---- git changes panel ----
+        // ---- git panel ----
         if self.git_panel_open {
-            let panel = ui::git_panel_box(self.width as f32, self.height as f32, scale, self.extra_bottom());
-            renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
-            renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.border, 1.0 * scale);
-            let summary = active_pane.and_then(|id| self.git.get(&id)).and_then(|(_, s)| s.clone());
-            let title = match &summary {
-                Some(s) => format!("Git changes  ·  {}", s.label()),
-                None => "Git changes".to_string(),
-            };
-            let title = truncate_ui(&mut renderer, &title, 14.0 * scale, 700, panel.w - 24.0 * scale);
-            renderer.draw_text(panel.x + 12.0 * scale, panel.y + 10.0 * scale, &title, 14.0 * scale, 700, theme.chrome_fg);
-            renderer.fill_rect(DrawRect::new(panel.x + 10.0 * scale, panel.y + 34.0 * scale, panel.w - 20.0 * scale, 1.0 * scale), theme.border);
-            match &summary {
-                None => {
-                    renderer.draw_text(panel.x + 12.0 * scale, panel.y + 46.0 * scale, "Not a git repository (or git is not installed)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
-                }
-                Some(s) if s.files.is_empty() => {
-                    renderer.draw_text(panel.x + 12.0 * scale, panel.y + 46.0 * scale, "Working tree clean", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.65));
-                    if let Some(up) = &s.upstream {
-                        renderer.draw_text(panel.x + 12.0 * scale, panel.y + 68.0 * scale, &format!("upstream: {up}"), UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.5));
-                    }
-                }
-                Some(s) => {
-                    let row_h = 22.0 * scale;
-                    let rows = ((panel.h - 48.0 * scale) / row_h).floor() as usize;
-                    for (row, file) in s.files.iter().take(rows).enumerate() {
-                        let ry = panel.y + 44.0 * scale + row as f32 * row_h;
-                        let (badge, color) = match file.state {
-                            FileState::Staged => ('A', Rgba::from_hex("#a6e3a1")),
-                            FileState::Unstaged => ('M', Rgba::from_hex("#f9e2af")),
-                            FileState::Untracked => ('?', theme.chrome_fg.scale_rgb(0.6)),
-                            FileState::Conflicted => ('U', Rgba::from_hex("#f38ba8")),
-                            FileState::Renamed => ('R', Rgba::from_hex("#89b4fa")),
-                        };
-                        renderer.draw_text(panel.x + 12.0 * scale, ry, &badge.to_string(), UI_PX * scale, 700, color);
-                        let path = truncate_ui(&mut renderer, &file.path, UI_PX * scale, 400, panel.w - 44.0 * scale);
-                        renderer.draw_text(panel.x + 28.0 * scale, ry, &path, UI_PX * scale, 400, theme.chrome_fg);
-                    }
-                    if s.files.len() > rows {
-                        let more = format!("… {} more", s.files.len() - rows);
-                        renderer.draw_text(panel.x + 12.0 * scale, panel.y + panel.h - 22.0 * scale, &more, UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.6));
-                    }
-                }
-            }
+            self.render_git_panel(&mut renderer, &theme, scale);
         }
 
         // ---- settings overlay ----
@@ -6961,6 +8219,30 @@ impl ApplicationHandler<UserEvent> for App {
                 self.git.insert(pane, (dir, summary));
                 self.needs_redraw = true;
             }
+            UserEvent::GitDetails { dir, details } => {
+                self.git_details_pending = false;
+                if let Some(selected) = &self.git_selected_commit {
+                    if !details.commits.iter().any(|c| &c.hash == selected) {
+                        self.git_selected_commit = None;
+                    }
+                }
+                self.git_details = Some((dir, details));
+                self.needs_redraw = true;
+            }
+            UserEvent::GitAction { action, result } => {
+                self.git_busy = None;
+                match result {
+                    Ok(out) => {
+                        let summary = Self::compact_git_text(&out, &format!("{} done", action.label()));
+                        self.set_git_message(format!("Git {}: {}", action.label().to_lowercase(), summary), false);
+                    }
+                    Err(e) => {
+                        let summary = Self::compact_git_text(&e, "failed");
+                        self.set_git_message(format!("Git {} failed: {}", action.label().to_lowercase(), summary), true);
+                    }
+                }
+                self.git_after_change();
+            }
             UserEvent::ApiRequest { id: _, request, reply } => {
                 let response = self.handle_api_request(request);
                 let _ = reply.send(response);
@@ -6995,7 +8277,10 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
             return;
         }
-        self.tick_git(self.git_panel_open);
+        self.tick_git(false);
+        if self.git_panel_open {
+            self.tick_git_details(false);
+        }
         self.autoscroll_selection();
         let now = Instant::now();
         if self.update_sidebar_hover() {
