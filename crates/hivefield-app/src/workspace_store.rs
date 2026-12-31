@@ -15,7 +15,12 @@ pub enum SavedAxis {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SavedLayout {
     Leaf(usize),
-    Split { axis: SavedAxis, ratio: f32, first: Box<SavedLayout>, second: Box<SavedLayout> },
+    Split {
+        axis: SavedAxis,
+        ratio: f32,
+        first: Box<SavedLayout>,
+        second: Box<SavedLayout>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -69,7 +74,10 @@ impl SavedWorkspace {
     /// active slot is clamped to a non-empty slot when possible.
     pub fn normalize(mut self) -> Self {
         if self.workspaces.is_empty() {
-            self.workspaces = vec![SavedSlot { tabs: std::mem::take(&mut self.tabs), active_tab: self.active_tab }];
+            self.workspaces = vec![SavedSlot {
+                tabs: std::mem::take(&mut self.tabs),
+                active_tab: self.active_tab,
+            }];
         } else {
             // Keep the legacy fields in sync with the active slot.
             let idx = self.active_workspace.min(self.workspaces.len() - 1);
@@ -126,13 +134,22 @@ impl SavedLayout {
     pub fn validated(&self, pane_count: usize) -> Option<SavedLayout> {
         match self {
             SavedLayout::Leaf(i) => (*i < pane_count).then_some(SavedLayout::Leaf(*i)),
-            SavedLayout::Split { axis, ratio, first, second } => {
+            SavedLayout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let first = first.validated(pane_count);
                 let second = second.validated(pane_count);
                 match (first, second) {
                     (Some(f), Some(s)) => Some(SavedLayout::Split {
                         axis: *axis,
-                        ratio: if ratio.is_finite() { ratio.clamp(0.1, 0.9) } else { 0.5 },
+                        ratio: if ratio.is_finite() {
+                            ratio.clamp(0.1, 0.9)
+                        } else {
+                            0.5
+                        },
                         first: Box::new(f),
                         second: Box::new(s),
                     }),
@@ -150,13 +167,17 @@ impl SavedTab {
     /// True when the tab has a usable layout whose leaves are all valid
     /// panes and every pane is referenced at most once.
     pub fn is_valid(&self) -> bool {
-        let Some(layout) = &self.layout else { return false };
+        let Some(layout) = &self.layout else {
+            return false;
+        };
         let leaves = layout.leaves();
         if leaves.is_empty() || self.panes.is_empty() {
             return false;
         }
         let mut seen = std::collections::HashSet::new();
-        leaves.iter().all(|i| *i < self.panes.len() && seen.insert(*i))
+        leaves
+            .iter()
+            .all(|i| *i < self.panes.len() && seen.insert(*i))
             && layout.validated(self.panes.len()).as_ref() == Some(layout)
             && self.active < self.panes.len()
     }
@@ -175,7 +196,10 @@ pub fn workspace_key(dir: &Path) -> String {
 }
 
 pub fn workspace_path(config_dir: &Path, launch_dir: &Path) -> PathBuf {
-    config_dir.join(format!("native-workspace-{}.json", workspace_key(launch_dir)))
+    config_dir.join(format!(
+        "native-workspace-{}.json",
+        workspace_key(launch_dir)
+    ))
 }
 
 pub fn load_workspace(path: &Path) -> Option<SavedWorkspace> {
@@ -262,11 +286,18 @@ pub fn list_recent(config_dir: &Path) -> Vec<RecentProject> {
     let mut out: Vec<RecentProject> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
-        let Some(key) = name.strip_prefix("native-workspace-").and_then(|s| s.strip_suffix(".json")) else {
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        let Some(ws) = load_workspace(&path) else { continue };
+        let Some(key) = name
+            .strip_prefix("native-workspace-")
+            .and_then(|s| s.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let Some(ws) = load_workspace(&path) else {
+            continue;
+        };
         let cwd = ws
             .cwd
             .clone()
@@ -277,9 +308,17 @@ pub fn list_recent(config_dir: &Path) -> Vec<RecentProject> {
             continue;
         }
         let exists = Path::new(&cwd).is_dir();
-        out.push(RecentProject { cwd, last_opened: ws.last_opened, exists });
+        out.push(RecentProject {
+            cwd,
+            last_opened: ws.last_opened,
+            exists,
+        });
     }
-    out.sort_by(|a, b| b.last_opened.cmp(&a.last_opened).then_with(|| a.cwd.cmp(&b.cwd)));
+    out.sort_by(|a, b| {
+        b.last_opened
+            .cmp(&a.last_opened)
+            .then_with(|| a.cwd.cmp(&b.cwd))
+    });
     out
 }
 
@@ -311,7 +350,12 @@ mod tests {
                     panes: vec![Some("/tmp/a".into()), None],
                     name: None,
                 },
-                SavedTab { layout: Some(SavedLayout::Leaf(0)), active: 0, panes: vec![None], name: None },
+                SavedTab {
+                    layout: Some(SavedLayout::Leaf(0)),
+                    active: 0,
+                    panes: vec![None],
+                    name: None,
+                },
             ],
             active_tab: 1,
             workspaces: Vec::new(),
@@ -359,7 +403,9 @@ mod tests {
         assert_eq!(a, workspace_key(Path::new("/projects/one")));
         assert_ne!(a, b);
         assert_eq!(a.len(), 16);
-        assert!(workspace_key(Path::new("/projects/one")).chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(workspace_key(Path::new("/projects/one"))
+            .chars()
+            .all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]
@@ -414,7 +460,12 @@ mod tests {
             SavedLayout::Split { ratio, .. } => assert_eq!(ratio, 0.9),
             other => panic!("unexpected {other:?}"),
         }
-        let nan = SavedLayout::Split { axis: SavedAxis::Vertical, ratio: f32::NAN, first: Box::new(SavedLayout::Leaf(0)), second: Box::new(SavedLayout::Leaf(1)) };
+        let nan = SavedLayout::Split {
+            axis: SavedAxis::Vertical,
+            ratio: f32::NAN,
+            first: Box::new(SavedLayout::Leaf(0)),
+            second: Box::new(SavedLayout::Leaf(1)),
+        };
         match nan.validated(2).unwrap() {
             SavedLayout::Split { ratio, .. } => assert_eq!(ratio, 0.5),
             other => panic!("unexpected {other:?}"),
@@ -427,14 +478,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hivefield-ws-slots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = workspace_path(&dir, Path::new("/projects/slots"));
-        let slot_tab = |cwd: &str| SavedTab { layout: Some(SavedLayout::Leaf(0)), active: 0, panes: vec![Some(cwd.into())], name: None };
-        let mut ws = SavedWorkspace::default();
-        ws.workspaces = vec![
-            SavedSlot { tabs: vec![slot_tab("/a")], active_tab: 0 },
-            SavedSlot::default(),
-            SavedSlot { tabs: vec![slot_tab("/c1"), slot_tab("/c2")], active_tab: 5 },
-        ];
-        ws.active_workspace = 2;
+        let slot_tab = |cwd: &str| SavedTab {
+            layout: Some(SavedLayout::Leaf(0)),
+            active: 0,
+            panes: vec![Some(cwd.into())],
+            name: None,
+        };
+        let ws = SavedWorkspace {
+            workspaces: vec![
+                SavedSlot {
+                    tabs: vec![slot_tab("/a")],
+                    active_tab: 0,
+                },
+                SavedSlot::default(),
+                SavedSlot {
+                    tabs: vec![slot_tab("/c1"), slot_tab("/c2")],
+                    active_tab: 5,
+                },
+            ],
+            active_workspace: 2,
+            ..Default::default()
+        };
         let ws = ws.normalize();
         assert_eq!(ws.workspaces.len(), WORKSPACE_SLOTS);
         assert_eq!(ws.active_workspace, 2);
@@ -451,7 +515,11 @@ mod tests {
         let n = fallback.normalize();
         assert_eq!(n.active_workspace, 0);
         // An all-empty workspace is considered empty.
-        let empty = SavedWorkspace { workspaces: vec![SavedSlot::default(); 3], active_workspace: 2, ..Default::default() };
+        let empty = SavedWorkspace {
+            workspaces: vec![SavedSlot::default(); 3],
+            active_workspace: 2,
+            ..Default::default()
+        };
         assert!(empty.normalize().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -463,7 +531,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = workspace_path(&dir, Path::new("/p"));
         let mut ws = sample();
-        ws.tabs.push(SavedTab { layout: Some(SavedLayout::Leaf(9)), active: 0, panes: vec![None], name: None });
+        ws.tabs.push(SavedTab {
+            layout: Some(SavedLayout::Leaf(9)),
+            active: 0,
+            panes: vec![None],
+            name: None,
+        });
         ws.active_tab = 99;
         save_workspace(&path, &ws).unwrap();
         let loaded = load_workspace(&path).unwrap();
@@ -486,8 +559,16 @@ mod tests {
             last_opened: opened,
             ..sample()
         };
-        save_workspace(&workspace_path(&dir, &a), &ws(Some(a.to_str().unwrap()), 100)).unwrap();
-        save_workspace(&workspace_path(&dir, &b), &ws(Some(b.to_str().unwrap()), 200)).unwrap();
+        save_workspace(
+            &workspace_path(&dir, &a),
+            &ws(Some(a.to_str().unwrap()), 100),
+        )
+        .unwrap();
+        save_workspace(
+            &workspace_path(&dir, &b),
+            &ws(Some(b.to_str().unwrap()), 200),
+        )
+        .unwrap();
         let recent = list_recent(&dir);
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[0].cwd, b.to_str().unwrap());
@@ -496,18 +577,35 @@ mod tests {
         assert_eq!(recent[1].cwd, a.to_str().unwrap());
         // A legacy file without cwd recovers the directory matching its filename key.
         let mut legacy = ws(None, 50);
-        legacy.tabs[0].panes = vec![Some(dir.join("project-a/sub").to_string_lossy().into_owned()), None];
+        legacy.tabs[0].panes = vec![
+            Some(dir.join("project-a/sub").to_string_lossy().into_owned()),
+            None,
+        ];
         save_workspace(&workspace_path(&dir, &a), &legacy).unwrap();
         let recent = list_recent(&dir);
-        assert_eq!(recent.iter().find(|p| p.cwd == a.to_str().unwrap()).unwrap().last_opened, 50);
+        assert_eq!(
+            recent
+                .iter()
+                .find(|p| p.cwd == a.to_str().unwrap())
+                .unwrap()
+                .last_opened,
+            50
+        );
         // Missing directories stay listed but are flagged.
         std::fs::remove_dir_all(&b).unwrap();
-        assert!(!list_recent(&dir).iter().find(|p| p.cwd == b.to_str().unwrap()).unwrap().exists);
+        assert!(
+            !list_recent(&dir)
+                .iter()
+                .find(|p| p.cwd == b.to_str().unwrap())
+                .unwrap()
+                .exists
+        );
         // Forgetting removes the workspace file and the recent entry.
         remove_workspace(&dir, &a).unwrap();
-        assert!(list_recent(&dir).iter().all(|p| p.cwd != a.to_str().unwrap()));
+        assert!(list_recent(&dir)
+            .iter()
+            .all(|p| p.cwd != a.to_str().unwrap()));
         remove_workspace(&dir, &a).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

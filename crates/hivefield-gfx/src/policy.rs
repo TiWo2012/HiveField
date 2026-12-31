@@ -89,16 +89,15 @@ pub fn select_device(
     if candidates.is_empty() {
         return Err(SelectError::NoDevices);
     }
-    let usable = |c: &&DeviceCandidate| c.supports_surface && version_at_least(c.api_version, MIN_API_VERSION);
+    let usable = |c: &&DeviceCandidate| {
+        c.supports_surface && version_at_least(c.api_version, MIN_API_VERSION)
+    };
     let mut hardware: Vec<&DeviceCandidate> = candidates
         .iter()
         .filter(usable)
         .filter(|c| c.kind != DeviceKind::Cpu)
         .collect();
-    if let Some(best) = hardware
-        .drain(..)
-        .min_by_key(|c| (c.kind.rank(), c.index))
-    {
+    if let Some(best) = hardware.drain(..).min_by_key(|c| (c.kind.rank(), c.index)) {
         return Ok(best.index);
     }
     let software = candidates
@@ -132,7 +131,13 @@ where
 mod tests {
     use super::*;
 
-    fn dev(index: usize, name: &str, kind: DeviceKind, api: (u32, u32, u32), surface: bool) -> DeviceCandidate {
+    fn dev(
+        index: usize,
+        name: &str,
+        kind: DeviceKind,
+        api: (u32, u32, u32),
+        surface: bool,
+    ) -> DeviceCandidate {
         DeviceCandidate {
             index,
             name: name.into(),
@@ -160,7 +165,13 @@ mod tests {
     #[test]
     fn ignores_devices_without_surface_support() {
         let list = vec![
-            dev(0, "dgpu-no-surface", DeviceKind::DiscreteGpu, (1, 3, 0), false),
+            dev(
+                0,
+                "dgpu-no-surface",
+                DeviceKind::DiscreteGpu,
+                (1, 3, 0),
+                false,
+            ),
             dev(1, "igpu", DeviceKind::IntegratedGpu, (1, 3, 0), true),
         ];
         assert_eq!(select_device(&list, false), Ok(1));
@@ -180,7 +191,9 @@ mod tests {
         let list = vec![dev(0, "llvmpipe", DeviceKind::Cpu, (1, 3, 0), true)];
         assert_eq!(
             select_device(&list, false),
-            Err(SelectError::SoftwareRequiresFlag { name: "llvmpipe".into() })
+            Err(SelectError::SoftwareRequiresFlag {
+                name: "llvmpipe".into()
+            })
         );
         assert_eq!(select_device(&list, true), Ok(0));
     }
@@ -201,20 +214,33 @@ mod tests {
             dev(0, "dgpu-old", DeviceKind::DiscreteGpu, (1, 0, 0), true),
             dev(1, "swiftshader", DeviceKind::Cpu, (1, 3, 0), true),
         ];
-        assert_eq!(select_device(&list, false), Err(SelectError::SoftwareRequiresFlag { name: "swiftshader".into() }));
+        assert_eq!(
+            select_device(&list, false),
+            Err(SelectError::SoftwareRequiresFlag {
+                name: "swiftshader".into()
+            })
+        );
         assert_eq!(select_device(&list, true), Ok(1));
     }
 
     #[test]
     fn only_unsuitable_devices_reports_no_suitable() {
         let list = vec![dev(0, "old", DeviceKind::DiscreteGpu, (1, 0, 0), true)];
-        assert_eq!(select_device(&list, false), Err(SelectError::NoSuitableDevice { considered: 1 }));
-        assert_eq!(select_device(&list, true), Err(SelectError::NoSuitableDevice { considered: 1 }));
+        assert_eq!(
+            select_device(&list, false),
+            Err(SelectError::NoSuitableDevice { considered: 1 })
+        );
+        assert_eq!(
+            select_device(&list, true),
+            Err(SelectError::NoSuitableDevice { considered: 1 })
+        );
     }
 
     #[test]
     fn error_messages_name_the_flag() {
-        let err = SelectError::SoftwareRequiresFlag { name: "SwiftShader".into() };
+        let err = SelectError::SoftwareRequiresFlag {
+            name: "SwiftShader".into(),
+        };
         let msg = err.to_string();
         assert!(msg.contains("--software-vulkan"), "{msg}");
         assert!(msg.contains("SwiftShader"), "{msg}");

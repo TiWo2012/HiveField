@@ -75,7 +75,11 @@ fn decode_image(control: &Control, data: &[u8]) -> Option<ImageData> {
         100 => {
             let img = image::load_from_memory(&raw).ok()?;
             let (width, height) = img.dimensions();
-            Some(ImageData { width, height, rgba: img.to_rgba8().into_raw() })
+            Some(ImageData {
+                width,
+                height,
+                rgba: img.to_rgba8().into_raw(),
+            })
         }
         24 | 32 => {
             let width = control.u32("s")?;
@@ -88,7 +92,11 @@ fn decode_image(control: &Control, data: &[u8]) -> Option<ImageData> {
             for px in raw.chunks_exact(bpp) {
                 rgba.extend_from_slice(&[px[0], px[1], px[2], if bpp == 4 { px[3] } else { 255 }]);
             }
-            Some(ImageData { width, height, rgba })
+            Some(ImageData {
+                width,
+                height,
+                rgba,
+            })
         }
         _ => None,
     }
@@ -115,7 +123,9 @@ impl KittyState {
                 return Some("OK".into());
             }
             let completed = std::mem::take(&mut self.chunk);
-            let ctrl = Control { pairs: std::mem::take(&mut self.chunk_control) };
+            let ctrl = Control {
+                pairs: std::mem::take(&mut self.chunk_control),
+            };
             return self.dispatch(&ctrl, &completed);
         }
         self.dispatch(&control, data)
@@ -174,7 +184,8 @@ mod tests {
     fn raw_rgba_image_is_transmitted_and_placed() {
         let mut k = KittyState::default();
         // 2x1 RGBA: red, green.
-        let data = base64::engine::general_purpose::STANDARD.encode([255, 0, 0, 255, 0, 255, 0, 255]);
+        let data =
+            base64::engine::general_purpose::STANDARD.encode([255, 0, 0, 255, 0, 255, 0, 255]);
         let reply = k.feed(&payload(&format!("a=T,f=32,s=2,v=1,i=7;{data}")));
         assert_eq!(reply.as_deref(), Some("OK"));
         assert_eq!(k.images[&7].width, 2);
@@ -197,7 +208,11 @@ mod tests {
         let mut k = KittyState::default();
         let full = base64::engine::general_purpose::STANDARD.encode([10u8, 20, 30, 40]);
         let (a, b) = full.split_at(4);
-        assert_eq!(k.feed(&payload(&format!("a=T,f=32,s=1,v=1,i=9,m=1;{a}"))).as_deref(), Some("OK"));
+        assert_eq!(
+            k.feed(&payload(&format!("a=T,f=32,s=1,v=1,i=9,m=1;{a}")))
+                .as_deref(),
+            Some("OK")
+        );
         assert!(k.images.is_empty());
         assert_eq!(k.feed(&payload(&format!("m=0;{b}"))).as_deref(), Some("OK"));
         assert_eq!(k.images[&9].rgba, vec![10, 20, 30, 40]);
@@ -219,7 +234,10 @@ mod tests {
     #[test]
     fn malformed_image_is_reported() {
         let mut k = KittyState::default();
-        assert_eq!(k.feed(&payload("a=T,f=32,s=2,v=2,i=1;AAAA")).as_deref(), Some("EBADIMAGE"));
+        assert_eq!(
+            k.feed(&payload("a=T,f=32,s=2,v=2,i=1;AAAA")).as_deref(),
+            Some("EBADIMAGE")
+        );
     }
 
     #[test]
@@ -231,7 +249,11 @@ mod tests {
             .unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
         let mut k = KittyState::default();
-        assert_eq!(k.feed(&payload(&format!("a=T,f=100,i=4;{data}"))).as_deref(), Some("OK"));
+        assert_eq!(
+            k.feed(&payload(&format!("a=T,f=100,i=4;{data}")))
+                .as_deref(),
+            Some("OK")
+        );
         let im = &k.images[&4];
         assert_eq!((im.width, im.height), (2, 2));
         assert_eq!(&im.rgba[..4], &[1, 2, 3, 255]);

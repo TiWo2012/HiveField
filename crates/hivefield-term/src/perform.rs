@@ -12,7 +12,12 @@ fn arg(params: &Params, i: usize, default: usize) -> usize {
 }
 
 fn arg0(params: &Params, i: usize) -> usize {
-    params.iter().nth(i).and_then(|g| g.first()).copied().unwrap_or(0) as usize
+    params
+        .iter()
+        .nth(i)
+        .and_then(|g| g.first())
+        .copied()
+        .unwrap_or(0) as usize
 }
 
 impl Perform for Term {
@@ -119,7 +124,7 @@ impl Perform for Term {
                     self.restore_cursor();
                 }
             }
-            't' => {} // window manipulation: ignored
+            't' => {}                        // window manipulation: ignored
             'q' if inter == Some(b' ') => {} // DECSCUSR cursor style: ignored
             'p' if inter == Some(b'!') => self.soft_reset(),
             'p' if inter == Some(b'"') => {} // DECSCL: ignored

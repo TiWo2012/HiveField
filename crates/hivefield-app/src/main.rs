@@ -104,8 +104,14 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
                 let staged = iter.next();
                 let target = iter.next();
                 match (staged, target) {
-                    (Some(staged), Some(target)) => apply_update = Some((PathBuf::from(staged), PathBuf::from(target))),
-                    _ => return Cli::Error("--apply-update needs <staged> <target> arguments".into()),
+                    (Some(staged), Some(target)) => {
+                        apply_update = Some((PathBuf::from(staged), PathBuf::from(target)))
+                    }
+                    _ => {
+                        return Cli::Error(
+                            "--apply-update needs <staged> <target> arguments".into(),
+                        )
+                    }
                 }
             }
             "--version" | "-V" => version = true,
@@ -143,7 +149,10 @@ pub fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Cli {
                     options.theme = Some(theme.to_string());
                 } else if let Some(font) = other.strip_prefix("--font=") {
                     options.font = Some(font.to_string());
-                } else if let Some(px) = other.strip_prefix("--font-size=").and_then(|v| v.parse::<f32>().ok()) {
+                } else if let Some(px) = other
+                    .strip_prefix("--font-size=")
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
                     options.font_size = Some(px);
                 } else if other.starts_with('-') {
                     return Cli::Error(format!("unknown option: {other} (try --help)"));
@@ -304,7 +313,10 @@ fn download_update(allow_prerelease: bool) -> ExitCode {
     match updater::download_and_stage(&info, &config_dir, None) {
         Ok(staged) => {
             println!("Staged update v{} at {}", info.version, staged.display());
-            println!("Install it with: hivefield --apply-update {} <target-binary>", staged.display());
+            println!(
+                "Install it with: hivefield --apply-update {} <target-binary>",
+                staged.display()
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -343,7 +355,9 @@ fn doctor(options: &Options) -> ExitCode {
             }
             println!("hivefield_backend: {}", backend.backend_name());
             if info.software {
-                println!("note: using a software Vulkan device because --software-vulkan was passed");
+                println!(
+                    "note: using a software Vulkan device because --software-vulkan was passed"
+                );
             }
             ExitCode::SUCCESS
         }
@@ -371,7 +385,9 @@ fn print_api_info() -> ExitCode {
         None => {
             eprintln!(
                 "hivefield --api-info: no running native control API ({} not found)",
-                control_api::api_info_path().map(|p| p.display().to_string()).unwrap_or_else(|| "native-api.json".into())
+                control_api::api_info_path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "native-api.json".into())
             );
             println!("{{}}");
             ExitCode::SUCCESS
@@ -421,7 +437,11 @@ fn init_logging() {
         .and_then(|dir| {
             let logs = dir.join("logs");
             std::fs::create_dir_all(&logs).ok()?;
-            std::fs::OpenOptions::new().create(true).append(true).open(logs.join("hivefield.log")).ok()
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(logs.join("hivefield.log"))
+                .ok()
         })
         .map(std::sync::Mutex::new);
     let logger = Box::leak(Box::new(AppLogger { file, stderr }));
@@ -452,7 +472,9 @@ fn main() -> ExitCode {
         Cli::ApplyUpdate { staged, target } => apply_update(&staged, &target),
         Cli::Run(mut options) => {
             if options.demo {
-                let base = config::config_dir().unwrap_or_else(std::env::temp_dir).join("demo");
+                let base = config::config_dir()
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("demo");
                 match prepare_demo_dir(&base) {
                     Ok(dir) => options.cwd = Some(dir),
                     Err(e) => eprintln!("hivefield: could not prepare the demo project: {e}"),
@@ -484,17 +506,31 @@ mod tests {
 
     #[test]
     fn software_flag_has_two_spellings() {
-        let mut expected = Options::default();
-        expected.software = true;
-        assert_eq!(parse(&["hivefield", "--software-vulkan"]), Cli::Run(expected.clone()));
+        let expected = Options {
+            software: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            parse(&["hivefield", "--software-vulkan"]),
+            Cli::Run(expected.clone())
+        );
         assert_eq!(parse(&["hivefield", "--software"]), Cli::Run(expected));
         assert!(!Options::default().software);
     }
 
     #[test]
     fn doctor_version_and_help_are_modes() {
-        assert_eq!(parse(&["hivefield", "--doctor"]), Cli::Doctor(Options::default()));
-        assert_eq!(parse(&["hivefield", "--doctor", "--software-vulkan"]), Cli::Doctor(Options { software: true, ..Options::default() }));
+        assert_eq!(
+            parse(&["hivefield", "--doctor"]),
+            Cli::Doctor(Options::default())
+        );
+        assert_eq!(
+            parse(&["hivefield", "--doctor", "--software-vulkan"]),
+            Cli::Doctor(Options {
+                software: true,
+                ..Options::default()
+            })
+        );
         assert_eq!(parse(&["hivefield", "--version"]), Cli::Version);
         assert_eq!(parse(&["hivefield", "-V"]), Cli::Version);
         assert_eq!(parse(&["hivefield", "--help"]), Cli::Help);
@@ -503,7 +539,14 @@ mod tests {
 
     #[test]
     fn directory_shell_theme_and_cwd_forms() {
-        let cli = parse(&["hivefield", "/tmp/project", "--shell", "/bin/zsh", "--theme=Nord", "--cwd=/var"]);
+        let cli = parse(&[
+            "hivefield",
+            "/tmp/project",
+            "--shell",
+            "/bin/zsh",
+            "--theme=Nord",
+            "--cwd=/var",
+        ]);
         match cli {
             Cli::Run(o) => {
                 assert_eq!(o.cwd, Some(PathBuf::from("/var")));
@@ -520,7 +563,14 @@ mod tests {
 
     #[test]
     fn font_and_restore_options_parse() {
-        match parse(&["hivefield", "--font", "Maple Mono NF", "--font-size", "17.5", "--no-restore"]) {
+        match parse(&[
+            "hivefield",
+            "--font",
+            "Maple Mono NF",
+            "--font-size",
+            "17.5",
+            "--no-restore",
+        ]) {
             Cli::Run(o) => {
                 assert_eq!(o.font.as_deref(), Some("Maple Mono NF"));
                 assert_eq!(o.font_size, Some(17.5));
@@ -536,7 +586,9 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert!(matches!(parse(&["hivefield", "--font"]), Cli::Error(m) if m.contains("--font")));
-        assert!(matches!(parse(&["hivefield", "--font-size", "big"]), Cli::Error(m) if m.contains("--font-size")));
+        assert!(
+            matches!(parse(&["hivefield", "--font-size", "big"]), Cli::Error(m) if m.contains("--font-size"))
+        );
     }
 
     #[test]
@@ -555,7 +607,10 @@ mod tests {
         // A second call keeps user edits.
         std::fs::write(dir.join("todo.txt"), "my own task\n").unwrap();
         prepare_demo_dir(&base).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("todo.txt")).unwrap(), "my own task\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("todo.txt")).unwrap(),
+            "my own task\n"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -571,11 +626,15 @@ mod tests {
             Cli::Run(o) => assert!(o.transparent),
             other => panic!("unexpected {other:?}"),
         }
-        assert!(matches!(parse(&["hivefield", "--doctor", "--transparent"]), Cli::Doctor(o) if o.transparent));
+        assert!(
+            matches!(parse(&["hivefield", "--doctor", "--transparent"]), Cli::Doctor(o) if o.transparent)
+        );
         assert!(matches!(parse(&["hivefield", "--shell"]), Cli::Error(m) if m.contains("--shell")));
         assert!(matches!(parse(&["hivefield", "--cwd"]), Cli::Error(m) if m.contains("--cwd")));
         assert!(matches!(parse(&["hivefield", "--theme"]), Cli::Error(m) if m.contains("--theme")));
-        assert!(matches!(parse(&["hivefield", "a", "b"]), Cli::Error(m) if m.contains("unexpected")));
+        assert!(
+            matches!(parse(&["hivefield", "a", "b"]), Cli::Error(m) if m.contains("unexpected"))
+        );
     }
 
     #[test]
@@ -602,14 +661,41 @@ mod tests {
 
     #[test]
     fn update_cli_flags_parse() {
-        assert_eq!(parse(&["hivefield", "--check-updates"]), Cli::CheckUpdates { allow_prerelease: false });
-        assert_eq!(parse(&["hivefield", "--check-updates", "--prerelease"]), Cli::CheckUpdates { allow_prerelease: true });
-        assert_eq!(parse(&["hivefield", "--download-update"]), Cli::DownloadUpdate { allow_prerelease: false });
         assert_eq!(
-            parse(&["hivefield", "--apply-update", "/tmp/staged/hivefield", "/usr/local/bin/hivefield"]),
-            Cli::ApplyUpdate { staged: PathBuf::from("/tmp/staged/hivefield"), target: PathBuf::from("/usr/local/bin/hivefield") }
+            parse(&["hivefield", "--check-updates"]),
+            Cli::CheckUpdates {
+                allow_prerelease: false
+            }
         );
-        assert!(matches!(parse(&["hivefield", "--apply-update"]), Cli::Error(m) if m.contains("--apply-update")));
-        assert!(matches!(parse(&["hivefield", "--apply-update", "only-one"]), Cli::Error(m) if m.contains("--apply-update")));
+        assert_eq!(
+            parse(&["hivefield", "--check-updates", "--prerelease"]),
+            Cli::CheckUpdates {
+                allow_prerelease: true
+            }
+        );
+        assert_eq!(
+            parse(&["hivefield", "--download-update"]),
+            Cli::DownloadUpdate {
+                allow_prerelease: false
+            }
+        );
+        assert_eq!(
+            parse(&[
+                "hivefield",
+                "--apply-update",
+                "/tmp/staged/hivefield",
+                "/usr/local/bin/hivefield"
+            ]),
+            Cli::ApplyUpdate {
+                staged: PathBuf::from("/tmp/staged/hivefield"),
+                target: PathBuf::from("/usr/local/bin/hivefield")
+            }
+        );
+        assert!(
+            matches!(parse(&["hivefield", "--apply-update"]), Cli::Error(m) if m.contains("--apply-update"))
+        );
+        assert!(
+            matches!(parse(&["hivefield", "--apply-update", "only-one"]), Cli::Error(m) if m.contains("--apply-update"))
+        );
     }
 }

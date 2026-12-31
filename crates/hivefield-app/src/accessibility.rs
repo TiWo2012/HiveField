@@ -58,12 +58,16 @@ pub enum AppAction {
     SplashSkip,
     LaunchAgent(usize),
     LaunchShell,
-    FocusSession { tab: usize, pane: PaneId },
+    FocusSession {
+        tab: usize,
+        pane: PaneId,
+    },
     SpecialKey(usize),
     PaletteSelect(usize),
     PaletteActivate(usize),
     SettingsClose,
     /// `false` = General page, `true` = Agents page.
+    #[allow(dead_code)]
     SettingsTab(bool),
     /// Tab index in `ui::SETTINGS_TABS`.
     SettingsTabIndex(usize),
@@ -136,7 +140,10 @@ impl AccessibilityTree {
 
     #[cfg(test)]
     pub fn node(&self, id: NodeId) -> Option<&Node> {
-        self.nodes.iter().find(|(node_id, _)| *node_id == id).map(|(_, node)| node)
+        self.nodes
+            .iter()
+            .find(|(node_id, _)| *node_id == id)
+            .map(|(_, node)| node)
     }
 
     pub fn to_update(&self) -> TreeUpdate {
@@ -261,7 +268,13 @@ impl TreeBuilder {
     /// Add a child node. `key` must be unique within the tree; it determines
     /// the node id. Duplicate keys are treated as an update of that node but
     /// are not added as a child twice.
-    pub fn add(&mut self, parent: NodeId, key: impl AsRef<str>, role: Role, label: impl Into<String>) -> NodeId {
+    pub fn add(
+        &mut self,
+        parent: NodeId,
+        key: impl AsRef<str>,
+        role: Role,
+        label: impl Into<String>,
+    ) -> NodeId {
         let key = key.as_ref();
         let id = node_id(key);
         let label = label.into();
@@ -282,7 +295,12 @@ impl TreeBuilder {
     /// Add a non-interactive text label. Labels expose their text through
     /// `value`, as AccessKit expects for `Role::Label`.
     #[allow(dead_code)]
-    pub fn add_label(&mut self, parent: NodeId, key: impl AsRef<str>, text: impl Into<String>) -> NodeId {
+    pub fn add_label(
+        &mut self,
+        parent: NodeId,
+        key: impl AsRef<str>,
+        text: impl Into<String>,
+    ) -> NodeId {
         let text = text.into();
         let id = self.add(parent, key, Role::Label, "");
         if let Some(node) = self.node_mut(id) {
@@ -339,7 +357,11 @@ impl TreeBuilder {
 
     pub fn set_toggled(&mut self, id: NodeId, checked: bool) {
         if let Some(node) = self.node_mut(id) {
-            node.set_toggled(if checked { Toggled::True } else { Toggled::False });
+            node.set_toggled(if checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            });
         }
     }
 
@@ -446,14 +468,34 @@ impl TreeBuilder {
     }
 
     pub fn finish(self) -> AccessibilityTree {
-        let TreeBuilder { nodes, index, bindings, focus, root } = self;
-        let focus = if index.contains_key(&focus) { focus } else { root };
-        AccessibilityTree { root, focus, nodes, bindings }
+        let TreeBuilder {
+            nodes,
+            index,
+            bindings,
+            focus,
+            root,
+        } = self;
+        let focus = if index.contains_key(&focus) {
+            focus
+        } else {
+            root
+        };
+        AccessibilityTree {
+            root,
+            focus,
+            nodes,
+            bindings,
+        }
     }
 }
 
 fn rect(b: Box2) -> Rect {
-    Rect::new(b.x as f64, b.y as f64, (b.x + b.w) as f64, (b.y + b.h) as f64)
+    Rect::new(
+        b.x as f64,
+        b.y as f64,
+        (b.x + b.w) as f64,
+        (b.y + b.h) as f64,
+    )
 }
 
 #[cfg(test)]
@@ -476,7 +518,12 @@ mod tests {
         b.set_bounds(tab, Box2::new(8.0, 5.0, 120.0, 24.0));
         b.set_selected(tab, true);
         b.on_click(tab, AppAction::SelectTab(0));
-        let input = b.add(ROOT_ID, "search:input", Role::SearchInput, "Find in terminal");
+        let input = b.add(
+            ROOT_ID,
+            "search:input",
+            Role::SearchInput,
+            "Find in terminal",
+        );
         b.set_value(input, "needle");
         b.on_set_value(input, TextTarget::SearchQuery);
         b.focus(input);
@@ -486,18 +533,27 @@ mod tests {
         let root = tree.node(ROOT_ID).unwrap();
         assert_eq!(root.role(), Role::Window);
         assert_eq!(root.children(), &[tabs, input]);
-        assert_eq!(root.bounds(), Some(rect(Box2::new(0.0, 0.0, 1000.0, 700.0))));
+        assert_eq!(
+            root.bounds(),
+            Some(rect(Box2::new(0.0, 0.0, 1000.0, 700.0)))
+        );
         let tab_node = tree.node(tab).unwrap();
         assert_eq!(tab_node.role(), Role::Tab);
         assert_eq!(tab_node.label(), Some("shell"));
         assert_eq!(tab_node.is_selected(), Some(true));
         assert!(tab_node.supports_action(Action::Click));
-        assert_eq!(tree.binding(tab).unwrap().click, Some(AppAction::SelectTab(0)));
+        assert_eq!(
+            tree.binding(tab).unwrap().click,
+            Some(AppAction::SelectTab(0))
+        );
         let input_node = tree.node(input).unwrap();
         assert_eq!(input_node.role(), Role::SearchInput);
         assert_eq!(input_node.value(), Some("needle"));
         assert!(input_node.supports_action(Action::SetValue));
-        assert_eq!(tree.binding(input).unwrap().set_value, Some(TextTarget::SearchQuery));
+        assert_eq!(
+            tree.binding(input).unwrap().set_value,
+            Some(TextTarget::SearchQuery)
+        );
 
         let update = tree.to_update();
         assert_eq!(update.focus, input);
@@ -505,7 +561,12 @@ mod tests {
         let json = tree.to_json();
         assert_eq!(json["root"], 1);
         assert_eq!(json["focus"], input.0);
-        let tab_json = json["nodes"].as_array().unwrap().iter().find(|n| n["id"] == tab.0).unwrap();
+        let tab_json = json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == tab.0)
+            .unwrap();
         assert_eq!(tab_json["role"], "Tab");
         assert_eq!(tab_json["selected"], true);
         assert_eq!(tab_json["actions"], json!(["click"]));

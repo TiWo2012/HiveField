@@ -75,10 +75,22 @@ struct Vertex {
 }
 
 const QUAD_VERTS: [Vertex; 4] = [
-    Vertex { pos: [0.0, 0.0], uv: [0.0, 0.0] },
-    Vertex { pos: [1.0, 0.0], uv: [1.0, 0.0] },
-    Vertex { pos: [0.0, 1.0], uv: [0.0, 1.0] },
-    Vertex { pos: [1.0, 1.0], uv: [1.0, 1.0] },
+    Vertex {
+        pos: [0.0, 0.0],
+        uv: [0.0, 0.0],
+    },
+    Vertex {
+        pos: [1.0, 0.0],
+        uv: [1.0, 0.0],
+    },
+    Vertex {
+        pos: [0.0, 1.0],
+        uv: [0.0, 1.0],
+    },
+    Vertex {
+        pos: [1.0, 1.0],
+        uv: [1.0, 1.0],
+    },
 ];
 
 #[repr(C)]
@@ -106,7 +118,12 @@ impl Rect {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
     pub fn inset(&self, d: f32) -> Rect {
-        Rect { x: self.x + d, y: self.y + d, w: (self.w - 2.0 * d).max(0.0), h: (self.h - 2.0 * d).max(0.0) }
+        Rect {
+            x: self.x + d,
+            y: self.y + d,
+            w: (self.w - 2.0 * d).max(0.0),
+            h: (self.h - 2.0 * d).max(0.0),
+        }
     }
 }
 
@@ -127,7 +144,14 @@ pub struct TerminalStyle {
 
 impl Default for TerminalStyle {
     fn default() -> Self {
-        Self { px: 15.0, line_height: 1.3, bold_weight: 700, italic: false, family: None, ligatures: false }
+        Self {
+            px: 15.0,
+            line_height: 1.3,
+            bold_weight: 700,
+            italic: false,
+            family: None,
+            ligatures: false,
+        }
     }
 }
 
@@ -227,6 +251,7 @@ impl TerminalCache {
             }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update(
         &mut self,
         term: &Term,
@@ -258,10 +283,16 @@ impl TerminalCache {
 
 impl<R: Rhi> Renderer<R> {
     pub fn new(mut rhi: R) -> GfxResult<Self> {
-        let vb = rhi.create_buffer(BufferDesc { size: std::mem::size_of_val(&QUAD_VERTS) as u64, kind: BufferKind::Vertex })?;
+        let vb = rhi.create_buffer(BufferDesc {
+            size: std::mem::size_of_val(&QUAD_VERTS) as u64,
+            kind: BufferKind::Vertex,
+        })?;
         rhi.write_buffer(vb, 0, bytemuck::cast_slice(&QUAD_VERTS))?;
         let initial_cap = 4096usize;
-        let ib = rhi.create_buffer(BufferDesc { size: (initial_cap * std::mem::size_of::<QuadInstance>()) as u64, kind: BufferKind::Vertex })?;
+        let ib = rhi.create_buffer(BufferDesc {
+            size: (initial_cap * std::mem::size_of::<QuadInstance>()) as u64,
+            kind: BufferKind::Vertex,
+        })?;
         let pipeline = rhi.create_pipeline(&PipelineDesc {
             label: "quad",
             shader_wgsl: QUAD_WGSL,
@@ -270,18 +301,42 @@ impl<R: Rhi> Renderer<R> {
                     stride: std::mem::size_of::<Vertex>() as u32,
                     step: VertexStep::PerVertex,
                     attributes: vec![
-                        VertexAttribute { location: 0, format: VertexFormat::Float2, offset: 0 },
-                        VertexAttribute { location: 1, format: VertexFormat::Float2, offset: 8 },
+                        VertexAttribute {
+                            location: 0,
+                            format: VertexFormat::Float2,
+                            offset: 0,
+                        },
+                        VertexAttribute {
+                            location: 1,
+                            format: VertexFormat::Float2,
+                            offset: 8,
+                        },
                     ],
                 },
                 VertexBufferLayout {
                     stride: std::mem::size_of::<QuadInstance>() as u32,
                     step: VertexStep::PerInstance,
                     attributes: vec![
-                        VertexAttribute { location: 2, format: VertexFormat::Float4, offset: 0 },
-                        VertexAttribute { location: 3, format: VertexFormat::Float4, offset: 16 },
-                        VertexAttribute { location: 4, format: VertexFormat::Float4, offset: 32 },
-                        VertexAttribute { location: 5, format: VertexFormat::Float4, offset: 48 },
+                        VertexAttribute {
+                            location: 2,
+                            format: VertexFormat::Float4,
+                            offset: 0,
+                        },
+                        VertexAttribute {
+                            location: 3,
+                            format: VertexFormat::Float4,
+                            offset: 16,
+                        },
+                        VertexAttribute {
+                            location: 4,
+                            format: VertexFormat::Float4,
+                            offset: 32,
+                        },
+                        VertexAttribute {
+                            location: 5,
+                            format: VertexFormat::Float4,
+                            offset: 48,
+                        },
                     ],
                 },
             ],
@@ -406,7 +461,10 @@ impl<R: Rhi> Renderer<R> {
         self.fill_rect(Rect::new(rect.x, rect.y, rect.w, t), color);
         self.fill_rect(Rect::new(rect.x, rect.y + rect.h - t, rect.w, t), color);
         self.fill_rect(Rect::new(rect.x, rect.y + t, t, rect.h - 2.0 * t), color);
-        self.fill_rect(Rect::new(rect.x + rect.w - t, rect.y + t, t, rect.h - 2.0 * t), color);
+        self.fill_rect(
+            Rect::new(rect.x + rect.w - t, rect.y + t, t, rect.h - 2.0 * t),
+            color,
+        );
     }
 
     fn reset_atlas(&mut self) {
@@ -425,15 +483,33 @@ impl<R: Rhi> Renderer<R> {
     }
 
     fn push_part(&mut self, part: &crate::fonts::GlyphPart, x: f32, y: f32, fg: Rgba) {
-        let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
-        let prect = Rect::new(x + part.offset[0], y + part.offset[1], part.size[0], part.size[1]);
+        let tint = if part.color {
+            Rgba::new(1.0, 1.0, 1.0, fg.a)
+        } else {
+            fg
+        };
+        let prect = Rect::new(
+            x + part.offset[0],
+            y + part.offset[1],
+            part.size[0],
+            part.size[1],
+        );
         self.push_quad(prect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
     }
 
-    fn glyph_with_atlas(&mut self, role: FontRole, text: &str, px: f32, weight: u16, italic: bool) -> std::rc::Rc<crate::fonts::GlyphEntry> {
+    fn glyph_with_atlas(
+        &mut self,
+        role: FontRole,
+        text: &str,
+        px: f32,
+        weight: u16,
+        italic: bool,
+    ) -> std::rc::Rc<crate::fonts::GlyphEntry> {
         for attempt in 0..2 {
             let mut full = false;
-            let entry = self.fonts.glyph(&mut self.atlas, role, text, px, weight, italic, &mut full);
+            let entry =
+                self.fonts
+                    .glyph(&mut self.atlas, role, text, px, weight, italic, &mut full);
             if !full {
                 return entry;
             }
@@ -441,12 +517,23 @@ impl<R: Rhi> Renderer<R> {
                 self.reset_atlas();
             }
         }
-        std::rc::Rc::new(crate::fonts::GlyphEntry { parts: Vec::new(), advance: 0.0 })
+        std::rc::Rc::new(crate::fonts::GlyphEntry {
+            parts: Vec::new(),
+            advance: 0.0,
+        })
     }
 
     /// Draw a run of UI text with its top-left at `(x, y)`. Returns the
     /// advance width.
-    pub fn draw_text(&mut self, x: f32, y: f32, text: &str, px: f32, weight: u16, color: Rgba) -> f32 {
+    pub fn draw_text(
+        &mut self,
+        x: f32,
+        y: f32,
+        text: &str,
+        px: f32,
+        weight: u16,
+        color: Rgba,
+    ) -> f32 {
         let baseline = y + self.fonts.ui_baseline(&mut self.atlas, px, weight);
         let mut pen = x;
         for ch in text.chars() {
@@ -454,8 +541,17 @@ impl<R: Rhi> Renderer<R> {
             let s: &str = ch.encode_utf8(&mut buf);
             let entry = self.glyph_with_atlas(FontRole::Ui, s, px, weight, false);
             for part in &entry.parts {
-                let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, color.a) } else { color };
-                let rect = Rect::new(pen + part.offset[0], baseline + part.offset[1], part.size[0], part.size[1]);
+                let tint = if part.color {
+                    Rgba::new(1.0, 1.0, 1.0, color.a)
+                } else {
+                    color
+                };
+                let rect = Rect::new(
+                    pen + part.offset[0],
+                    baseline + part.offset[1],
+                    part.size[0],
+                    part.size[1],
+                );
                 self.push_quad(rect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
             }
             pen += entry.advance;
@@ -480,13 +576,20 @@ impl<R: Rhi> Renderer<R> {
         let weight = 400u16;
         // The family is applied through Fonts::set_family, which invalidates
         // its caches; mirror that in our metrics cache key.
-        self.fonts.set_family(FontRole::Terminal, style.family.as_deref());
+        self.fonts
+            .set_family(FontRole::Terminal, style.family.as_deref());
         if let Some((p, w, lh, family, m)) = &self.metrics_cache {
-            if *p == px10 && *w == weight && (*lh - style.line_height).abs() < 1e-4 && family.as_deref() == style.family.as_deref() {
+            if *p == px10
+                && *w == weight
+                && (*lh - style.line_height).abs() < 1e-4
+                && family.as_deref() == style.family.as_deref()
+            {
                 return *m;
             }
         }
-        let m = self.fonts.cell_metrics(&mut self.atlas, style.px, weight, style.line_height);
+        let m = self
+            .fonts
+            .cell_metrics(&mut self.atlas, style.px, weight, style.line_height);
         self.metrics_cache = Some((px10, weight, style.line_height, style.family.clone(), m));
         m
     }
@@ -553,7 +656,13 @@ impl<R: Rhi> Renderer<R> {
     }
 
     /// Draw a terminal view into `rect`. Returns the cell metrics used.
-    pub fn draw_terminal(&mut self, term: &Term, rect: Rect, style: &TerminalStyle, view: &TerminalView<'_>) -> crate::fonts::CellMetrics {
+    pub fn draw_terminal(
+        &mut self,
+        term: &Term,
+        rect: Rect,
+        style: &TerminalStyle,
+        view: &TerminalView<'_>,
+    ) -> crate::fonts::CellMetrics {
         let fallback_theme;
         let theme = match view.theme {
             Some(theme) => theme,
@@ -582,7 +691,9 @@ impl<R: Rhi> Renderer<R> {
             // Shaping offsets are relative to the baseline; place that baseline
             // `ascent` pixels below the top of the cell so glyphs sit in their row.
             let baseline_y = y + metrics.ascent;
-            let selection_span = view.selection.and_then(|s| s.span_on(abs_line, cells.len()));
+            let selection_span = view
+                .selection
+                .and_then(|s| s.span_on(abs_line, cells.len()));
             if !use_ligatures {
                 for col in 0..cols {
                     let Some(cell) = cells.get(col) else { break };
@@ -649,11 +760,31 @@ impl<R: Rhi> Renderer<R> {
                         };
                         let weight = if attrs.bold { style.bold_weight } else { 400 };
                         let italic = attrs.italic || style.italic;
-                        let entry = self.glyph_with_atlas(FontRole::Terminal, text, style.px, weight, italic);
+                        let entry = self.glyph_with_atlas(
+                            FontRole::Terminal,
+                            text,
+                            style.px,
+                            weight,
+                            italic,
+                        );
                         for part in &entry.parts {
-                            let tint = if part.color { Rgba::new(1.0, 1.0, 1.0, fg.a) } else { fg };
-                            let prect = Rect::new(x + part.offset[0], baseline_y + part.offset[1], part.size[0], part.size[1]);
-                            self.push_quad(prect, part.uv, tint, if part.color { 0.0 } else { 1.0 });
+                            let tint = if part.color {
+                                Rgba::new(1.0, 1.0, 1.0, fg.a)
+                            } else {
+                                fg
+                            };
+                            let prect = Rect::new(
+                                x + part.offset[0],
+                                baseline_y + part.offset[1],
+                                part.size[0],
+                                part.size[1],
+                            );
+                            self.push_quad(
+                                prect,
+                                part.uv,
+                                tint,
+                                if part.color { 0.0 } else { 1.0 },
+                            );
                         }
                     }
                     let color = fg;
@@ -664,12 +795,20 @@ impl<R: Rhi> Renderer<R> {
                             self.fill_rect(Rect::new(x, y + cell_h - 1.0, cell_w, 1.0), color);
                         }
                         Underline::Curly | Underline::Dotted | Underline::Dashed => {
-                            self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0), color);
+                            self.fill_rect(
+                                Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0),
+                                color,
+                            );
                         }
-                        Underline::Single => self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), color),
+                        Underline::Single => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), color)
+                        }
                     }
                     if attrs.strikethrough {
-                        self.fill_rect(Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0), color);
+                        self.fill_rect(
+                            Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0),
+                            color,
+                        );
                     }
                     if attrs.overline {
                         self.fill_rect(Rect::new(x, y, cell_w, 1.0), color);
@@ -680,8 +819,8 @@ impl<R: Rhi> Renderer<R> {
                 // glyph spanning several cells is never covered by a later
                 // cell's background), then shape runs of consecutive cells
                 // with the same weight/italic and draw their glyph quads.
-                let mut infos: Vec<(usize, f32, Rgba, Rgba, hivefield_term::Attrs, bool)> = Vec::new();
-                infos.reserve(cols);
+                let mut infos: Vec<(usize, f32, Rgba, Rgba, hivefield_term::Attrs, bool)> =
+                    Vec::with_capacity(cols);
                 for col in 0..cols {
                     let Some(cell) = cells.get(col) else { break };
                     if cell.symbol.is_continuation() {
@@ -792,16 +931,27 @@ impl<R: Rhi> Renderer<R> {
                             Symbol::Char(ch) => ch.encode_utf8(&mut buf),
                             Symbol::Text(t) => t.as_ref(),
                         };
-                        let entry = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, weight, italic);
+                        let entry = self.glyph_with_atlas(
+                            FontRole::Terminal,
+                            txt,
+                            style.px,
+                            weight,
+                            italic,
+                        );
                         for part in &entry.parts {
                             self.push_part(part, x, baseline_y, fg);
                         }
                     } else if count > 1 {
-                        let entry = self.glyph_with_atlas(FontRole::Terminal, &text, style.px, weight, italic);
+                        let entry = self.glyph_with_atlas(
+                            FontRole::Terminal,
+                            &text,
+                            style.px,
+                            weight,
+                            italic,
+                        );
                         if entry.parts.is_empty() {
                             // Atlas overflow / cache miss fallback: per cell.
-                            for k in i..j {
-                                let (c, cx, kfg, _kbg, kattrs, _) = infos[k];
+                            for &(c, cx, kfg, _kbg, kattrs, _) in &infos[i..j] {
                                 let cell = &cells[c];
                                 let kw = if kattrs.bold { style.bold_weight } else { 400 };
                                 let ki = kattrs.italic || style.italic;
@@ -811,7 +961,13 @@ impl<R: Rhi> Renderer<R> {
                                     Symbol::Char(ch) => ch.encode_utf8(&mut buf),
                                     Symbol::Text(t) => t.as_ref(),
                                 };
-                                let e = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, kw, ki);
+                                let e = self.glyph_with_atlas(
+                                    FontRole::Terminal,
+                                    txt,
+                                    style.px,
+                                    kw,
+                                    ki,
+                                );
                                 for part in &e.parts {
                                     self.push_part(part, cx, baseline_y, kfg);
                                 }
@@ -838,7 +994,13 @@ impl<R: Rhi> Renderer<R> {
                                 Symbol::Char(ch) => ch.encode_utf8(&mut buf),
                                 Symbol::Text(t) => t.as_ref(),
                             };
-                            let entry = self.glyph_with_atlas(FontRole::Terminal, txt, style.px, weight, italic);
+                            let entry = self.glyph_with_atlas(
+                                FontRole::Terminal,
+                                txt,
+                                style.px,
+                                weight,
+                                italic,
+                            );
                             for part in &entry.parts {
                                 self.push_part(part, x, baseline_y, fg);
                             }
@@ -858,7 +1020,9 @@ impl<R: Rhi> Renderer<R> {
                         Underline::Curly | Underline::Dotted | Underline::Dashed => {
                             self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w * 0.6, 1.0), fg);
                         }
-                        Underline::Single => self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), fg),
+                        Underline::Single => {
+                            self.fill_rect(Rect::new(x, y + cell_h - 2.0, cell_w, 1.0), fg)
+                        }
                     }
                     if attrs.strikethrough {
                         self.fill_rect(Rect::new(x, y + (cell_h * 0.55).round(), cell_w, 1.0), fg);
@@ -874,8 +1038,16 @@ impl<R: Rhi> Renderer<R> {
         if !term.placements().is_empty() {
             let placements: Vec<_> = term.placements().to_vec();
             for p in placements {
-                let Some(img) = term.images().get(&p.image_id) else { continue };
-                let key = ImageKey { id: p.image_id, width: img.width, height: img.height, ptr: img.rgba.as_ptr() as usize, len: img.rgba.len() };
+                let Some(img) = term.images().get(&p.image_id) else {
+                    continue;
+                };
+                let key = ImageKey {
+                    id: p.image_id,
+                    width: img.width,
+                    height: img.height,
+                    ptr: img.rgba.as_ptr() as usize,
+                    len: img.rgba.len(),
+                };
                 let texture = match self.image_textures.get(&key) {
                     Some(t) => *t,
                     None => {
@@ -889,7 +1061,13 @@ impl<R: Rhi> Renderer<R> {
                             Ok(t) => {
                                 let _ = self.rhi.update_texture(
                                     t,
-                                    &TextureUpdate { x: 0, y: 0, width: img.width, height: img.height, data: &img.rgba },
+                                    &TextureUpdate {
+                                        x: 0,
+                                        y: 0,
+                                        width: img.width,
+                                        height: img.height,
+                                        data: &img.rgba,
+                                    },
                                 );
                                 self.image_textures.insert(key, t);
                                 t
@@ -902,10 +1080,23 @@ impl<R: Rhi> Renderer<R> {
                 if row >= vis_rows || p.col >= cols {
                     continue;
                 }
-                let w = if p.cols > 0 { p.cols as f32 * cell_w } else { img.width as f32 };
-                let h = if p.rows > 0 { p.rows as f32 * cell_h } else { img.height as f32 };
+                let w = if p.cols > 0 {
+                    p.cols as f32 * cell_w
+                } else {
+                    img.width as f32
+                };
+                let h = if p.rows > 0 {
+                    p.rows as f32 * cell_h
+                } else {
+                    img.height as f32
+                };
                 self.instances.push(QuadInstance {
-                    rect: [rect.x + p.col as f32 * cell_w, rect.y + row as f32 * cell_h, w, h],
+                    rect: [
+                        rect.x + p.col as f32 * cell_w,
+                        rect.y + row as f32 * cell_h,
+                        w,
+                        h,
+                    ],
                     uv_rect: [0.0, 0.0, 1.0, 1.0],
                     color: [1.0, 1.0, 1.0, 1.0],
                     params: [0.0, 0.0, 0.0, 0.0],
@@ -922,9 +1113,16 @@ impl<R: Rhi> Renderer<R> {
             let total = (term.rows() + sb) as f32;
             let thumb_h = (rect.h * term.rows() as f32 / total).max(20.0);
             let max_off = sb as f32;
-            let frac = if max_off > 0.0 { (sb - offset) as f32 / max_off } else { 1.0 };
+            let frac = if max_off > 0.0 {
+                (sb - offset) as f32 / max_off
+            } else {
+                1.0
+            };
             let thumb_y = rect.y + (rect.h - thumb_h) * frac.clamp(0.0, 1.0);
-            self.fill_rect(Rect::new(track_x + 1.0, thumb_y, 4.0, thumb_h), theme.accent.with_alpha(0.7));
+            self.fill_rect(
+                Rect::new(track_x + 1.0, thumb_y, 4.0, thumb_h),
+                theme.accent.with_alpha(0.7),
+            );
         }
         metrics
     }
@@ -952,7 +1150,13 @@ impl<R: Rhi> Renderer<R> {
                 let start = (((r.y + row) * self.atlas.width + r.x) * 4) as usize;
                 buf.extend_from_slice(&self.atlas.data[start..start + row_bytes]);
             }
-            let update = TextureUpdate { x: r.x, y: r.y, width: r.width, height: r.height, data: &buf };
+            let update = TextureUpdate {
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height,
+                data: &buf,
+            };
             self.rhi.update_texture(self.atlas_texture, &update)?;
         }
         Ok(())
@@ -989,7 +1193,8 @@ impl<R: Rhi> Renderer<R> {
         self.flush_atlas()?;
         self.ensure_instance_capacity()?;
         if !self.instances.is_empty() {
-            self.rhi.write_buffer(self.ib, 0, bytemuck::cast_slice(&self.instances))?;
+            self.rhi
+                .write_buffer(self.ib, 0, bytemuck::cast_slice(&self.instances))?;
         }
         let Some(token) = self.rhi.begin_frame(surface, clear)? else {
             return Ok(false);
@@ -1003,7 +1208,12 @@ impl<R: Rhi> Renderer<R> {
         if self.instances.is_empty() {
             return Ok(());
         }
-        let push = [self.frame_size.0 as f32, self.frame_size.1 as f32, 0.0f32, 0.0f32];
+        let push = [
+            self.frame_size.0 as f32,
+            self.frame_size.1 as f32,
+            0.0f32,
+            0.0f32,
+        ];
         let push_bytes: &[u8] = bytemuck::cast_slice(&push);
         let cmd = DrawCmd {
             pipeline: self.pipeline,
@@ -1026,8 +1236,8 @@ fn _unused(_: FilterMode, _: Scissor) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hivefield_gfx::SurfaceTarget;
     use hivefield_gfx::mock::MockBackend;
+    use hivefield_gfx::SurfaceTarget;
 
     #[test]
     fn frame_is_dropped_and_redrawn_when_atlas_resets_mid_frame() {
@@ -1035,22 +1245,39 @@ mod tests {
         assert!(r.atlas_is_initialised());
         let surface = r
             .rhi_mut()
-            .create_surface(SurfaceTarget::Offscreen { width: 64, height: 64 })
+            .create_surface(SurfaceTarget::Offscreen {
+                width: 64,
+                height: 64,
+            })
             .unwrap();
-        let clear = ClearValue { color: [0.0, 0.0, 0.0, 1.0] };
+        let clear = ClearValue {
+            color: [0.0, 0.0, 0.0, 1.0],
+        };
 
         r.begin(64, 64);
-        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
+        r.fill_rect(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            Rgba::new(1.0, 1.0, 1.0, 1.0),
+        );
         // Simulate an atlas overflow part-way through building the frame.
         r.reset_atlas();
-        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
-        assert!(!r.render(surface, clear).unwrap(), "stale frame must not be presented");
+        r.fill_rect(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            Rgba::new(1.0, 1.0, 1.0, 1.0),
+        );
+        assert!(
+            !r.render(surface, clear).unwrap(),
+            "stale frame must not be presented"
+        );
         assert!(r.take_redraw_requested());
         assert!(!r.take_redraw_requested());
 
         // The next frame builds entirely against the new atlas and presents.
         r.begin(64, 64);
-        r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Rgba::new(1.0, 1.0, 1.0, 1.0));
+        r.fill_rect(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            Rgba::new(1.0, 1.0, 1.0, 1.0),
+        );
         assert!(r.render(surface, clear).unwrap());
         assert!(!r.take_redraw_requested());
     }

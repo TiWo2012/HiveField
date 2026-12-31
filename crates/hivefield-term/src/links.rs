@@ -13,8 +13,7 @@ fn url_regex() -> &'static Regex {
 /// closing parentheses that belong to the URL.
 fn trim_url(raw: &str) -> &str {
     let mut s = raw;
-    loop {
-        let Some(last) = s.chars().last() else { break };
+    while let Some(last) = s.chars().last() {
         let strip = match last {
             '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
             ')' => s.matches('(').count() < s.matches(')').count(),
@@ -102,22 +101,44 @@ mod tests {
     fn detects_bare_urls_and_trims_trailing_punctuation() {
         let t = term_with("see https://example.com/path?q=1, and (http://a.b/c)");
         // "see " = 4 cols; URL starts at col 4.
-        assert_eq!(link_at(&t, 0, 4).as_deref(), Some("https://example.com/path?q=1"));
-        assert_eq!(link_at(&t, 0, 20).as_deref(), Some("https://example.com/path?q=1"));
+        assert_eq!(
+            link_at(&t, 0, 4).as_deref(),
+            Some("https://example.com/path?q=1")
+        );
+        assert_eq!(
+            link_at(&t, 0, 20).as_deref(),
+            Some("https://example.com/path?q=1")
+        );
         let text = "see https://example.com/path?q=1, and (http://a.b/c)";
         let paren_col = text.find("(http").unwrap();
-        assert_eq!(link_at(&t, 0, paren_col), None, "the opening paren is not part of the link");
-        assert_eq!(link_at(&t, 0, paren_col + 1).as_deref(), Some("http://a.b/c"));
-        assert_eq!(link_at(&t, 0, paren_col + 10).as_deref(), Some("http://a.b/c"));
+        assert_eq!(
+            link_at(&t, 0, paren_col),
+            None,
+            "the opening paren is not part of the link"
+        );
+        assert_eq!(
+            link_at(&t, 0, paren_col + 1).as_deref(),
+            Some("http://a.b/c")
+        );
+        assert_eq!(
+            link_at(&t, 0, paren_col + 10).as_deref(),
+            Some("http://a.b/c")
+        );
         // Balanced parentheses stay part of the URL.
         let t = term_with("https://en.wikipedia.org/wiki/Foo_(bar)");
-        assert_eq!(link_at(&t, 0, 0).as_deref(), Some("https://en.wikipedia.org/wiki/Foo_(bar)"));
+        assert_eq!(
+            link_at(&t, 0, 0).as_deref(),
+            Some("https://en.wikipedia.org/wiki/Foo_(bar)")
+        );
     }
 
     #[test]
     fn www_urls_get_a_scheme() {
         let t = term_with("visit www.example.org now");
-        assert_eq!(link_at(&t, 0, 7).as_deref(), Some("https://www.example.org"));
+        assert_eq!(
+            link_at(&t, 0, 7).as_deref(),
+            Some("https://www.example.org")
+        );
         assert_eq!(link_at(&t, 0, 0), None);
         assert_eq!(link_at(&t, 0, 22), None);
     }
@@ -126,8 +147,14 @@ mod tests {
     fn osc8_hyperlink_wins_over_text_and_applies_to_all_cells() {
         let mut t = Term::new(40, 2);
         t.feed(b"\x1b]8;;https://hivefield.example/docs\x1b\\docs\x1b]8;;\x1b\\");
-        assert_eq!(link_at(&t, 0, 0).as_deref(), Some("https://hivefield.example/docs"));
-        assert_eq!(link_at(&t, 0, 3).as_deref(), Some("https://hivefield.example/docs"));
+        assert_eq!(
+            link_at(&t, 0, 0).as_deref(),
+            Some("https://hivefield.example/docs")
+        );
+        assert_eq!(
+            link_at(&t, 0, 3).as_deref(),
+            Some("https://hivefield.example/docs")
+        );
         assert_eq!(link_at(&t, 0, 5), None);
         // The link follows lines into scrollback.
         for i in 0..10 {
@@ -135,7 +162,10 @@ mod tests {
         }
         let sb = t.scrollback_len();
         assert!(sb >= 5);
-        assert_eq!(link_at(&t, 0, 1).as_deref(), Some("https://hivefield.example/docs"));
+        assert_eq!(
+            link_at(&t, 0, 1).as_deref(),
+            Some("https://hivefield.example/docs")
+        );
     }
 
     #[test]

@@ -138,7 +138,12 @@ impl SplashLayout {
                 let ry = y + i as f32 * (row_h + gap);
                 let row = Box2::new(x, ry, inner_w, row_h);
                 let size = 24.0 * scale;
-                let fb = Box2::new(row.x + row.w - size - 10.0 * scale, row.y + (row.h - size) / 2.0, size, size);
+                let fb = Box2::new(
+                    row.x + row.w - size - 10.0 * scale,
+                    row.y + (row.h - size) / 2.0,
+                    size,
+                    size,
+                );
                 recent_rows.push(row);
                 forget.push(fb);
             }
@@ -147,12 +152,29 @@ impl SplashLayout {
         y += 16.0 * scale;
 
         // Skip link.
-        let skip = Box2::new(x, y, (skip_width + 16.0 * scale).min(inner_w), SKIP_H * scale);
+        let skip = Box2::new(
+            x,
+            y,
+            (skip_width + 16.0 * scale).min(inner_w),
+            SKIP_H * scale,
+        );
         y += SKIP_H * scale + PAD_BOTTOM * scale;
 
         let total_h = y + scroll;
         let max_scroll = (total_h - (height - PAD_BOTTOM * scale).max(0.0)).max(0.0);
-        Self { inner: Box2::new(x, 0.0, inner_w, height), logo, resume, cwd_card, quick, recent_top, recent_rows, forget, skip, total_h, max_scroll }
+        Self {
+            inner: Box2::new(x, 0.0, inner_w, height),
+            logo,
+            resume,
+            cwd_card,
+            quick,
+            recent_top,
+            recent_rows,
+            forget,
+            skip,
+            total_h,
+            max_scroll,
+        }
     }
 
     /// Hit-test a pointer position against the splash controls.
@@ -164,10 +186,20 @@ impl SplashLayout {
             return Some(SplashHit::Quick(i));
         }
         for i in 0..self.recent_rows.len() {
-            if self.forget.get(i).map(|b| b.contains(x, y)).unwrap_or(false) {
+            if self
+                .forget
+                .get(i)
+                .map(|b| b.contains(x, y))
+                .unwrap_or(false)
+            {
                 return Some(SplashHit::Forget(i));
             }
-            if self.recent_rows.get(i).map(|b| b.contains(x, y)).unwrap_or(false) {
+            if self
+                .recent_rows
+                .get(i)
+                .map(|b| b.contains(x, y))
+                .unwrap_or(false)
+            {
                 return Some(SplashHit::Recent(i));
             }
         }
@@ -180,7 +212,7 @@ impl SplashLayout {
 
 /// Last path segment for a directory label.
 pub fn short_label(cwd: &str) -> String {
-    let last = cwd.split(['/', '\\']).filter(|s| !s.is_empty()).next_back();
+    let last = cwd.split(['/', '\\']).rfind(|s| !s.is_empty());
     last.unwrap_or(cwd).to_string()
 }
 
@@ -206,7 +238,11 @@ pub fn time_ago(epoch_ms: u64, now_ms: u64) -> String {
     }
     let days = hours / 24;
     if days < 7 {
-        return if days == 1 { "yesterday".to_string() } else { format!("{days}d ago") };
+        return if days == 1 {
+            "yesterday".to_string()
+        } else {
+            format!("{days}d ago")
+        };
     }
     let weeks = days / 7;
     if weeks < 5 {
@@ -217,7 +253,9 @@ pub fn time_ago(epoch_ms: u64, now_ms: u64) -> String {
 
 /// Format epoch milliseconds as `Mon D, YYYY` without pulling in a date crate.
 fn format_date(epoch_ms: u64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let days = (epoch_ms / 86_400_000) as i64;
     // Howard Hinnant's civil_from_days: days since 1970-01-01 -> (y, m, d).
     let z = days + 719_468;
@@ -258,7 +296,10 @@ mod tests {
         assert_eq!(time_ago(now - 14 * 86_400_000, now), "2w ago");
         // Older than five weeks falls back to a calendar date.
         let old = time_ago(now - 400 * 86_400_000, now);
-        assert!(old.contains(",") && old.len() >= 11, "unexpected date {old}");
+        assert!(
+            old.contains(",") && old.len() >= 11,
+            "unexpected date {old}"
+        );
         assert_eq!(format_date(0), "Jan 1, 1970");
     }
 
@@ -279,11 +320,26 @@ mod tests {
         assert!(lay.recent_rows[0].y >= lay.recent_top);
         assert!(lay.skip.y > lay.recent_rows[1].y);
         // Hit testing each control.
-        assert_eq!(lay.hit(lay.resume.x + 5.0, lay.resume.y + 5.0), Some(SplashHit::Resume));
-        assert_eq!(lay.hit(lay.quick[1].x + 5.0, lay.quick[1].y + 5.0), Some(SplashHit::Quick(1)));
-        assert_eq!(lay.hit(lay.recent_rows[0].x + 30.0, lay.recent_rows[0].y + 5.0), Some(SplashHit::Recent(0)));
-        assert_eq!(lay.hit(lay.forget[1].x + 5.0, lay.forget[1].y + 5.0), Some(SplashHit::Forget(1)));
-        assert_eq!(lay.hit(lay.skip.x + 5.0, lay.skip.y + 5.0), Some(SplashHit::Skip));
+        assert_eq!(
+            lay.hit(lay.resume.x + 5.0, lay.resume.y + 5.0),
+            Some(SplashHit::Resume)
+        );
+        assert_eq!(
+            lay.hit(lay.quick[1].x + 5.0, lay.quick[1].y + 5.0),
+            Some(SplashHit::Quick(1))
+        );
+        assert_eq!(
+            lay.hit(lay.recent_rows[0].x + 30.0, lay.recent_rows[0].y + 5.0),
+            Some(SplashHit::Recent(0))
+        );
+        assert_eq!(
+            lay.hit(lay.forget[1].x + 5.0, lay.forget[1].y + 5.0),
+            Some(SplashHit::Forget(1))
+        );
+        assert_eq!(
+            lay.hit(lay.skip.x + 5.0, lay.skip.y + 5.0),
+            Some(SplashHit::Skip)
+        );
         assert_eq!(lay.hit(5.0, 5.0), None);
     }
 
@@ -293,7 +349,10 @@ mod tests {
         let lay = SplashLayout::compute(800.0, 500.0, 1.0, &widths, 12, 200.0, 0.0);
         // Buttons wrap at the card width instead of overflowing.
         assert!(lay.quick[0].y == lay.quick[1].y || lay.quick[1].y > lay.quick[0].y);
-        assert!(lay.quick.iter().all(|b| b.x + b.w <= lay.inner.x + lay.inner.w + 0.01));
+        assert!(lay
+            .quick
+            .iter()
+            .all(|b| b.x + b.w <= lay.inner.x + lay.inner.w + 0.01));
         assert!(lay.max_scroll > 0.0, "many recents should scroll");
         let scrolled = SplashLayout::compute(800.0, 500.0, 1.0, &widths, 12, 200.0, 100.0);
         assert_eq!(scrolled.resume.y, lay.resume.y - 100.0);

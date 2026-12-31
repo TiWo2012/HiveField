@@ -73,9 +73,9 @@ The workflow jobs are:
    test, macOS MoltenVK build/tests, Windows build + test compile, version and
    asset-contract checks).
 3. **build-linux** (ubuntu-22.04), **build-macos** (macos-15 arm64, installs
-   MoltenVK), **build-windows** (windows-latest) — each needs both `prepare`
-   and `tests`, then builds `cargo build --release -p hivefield-app` and
-   packages assets.
+   MoltenVK), **build-windows** (windows-latest) — each needs `prepare` and
+   runs in parallel with `tests`, then builds
+   `cargo build --release -p hivefield-app` and packages assets.
 4. **publish** — downloads all artifacts, generates `checksums.txt` with
    `sha256sum`, generates release notes with git-cliff, and creates the GitHub
    release with `softprops/action-gh-release`.

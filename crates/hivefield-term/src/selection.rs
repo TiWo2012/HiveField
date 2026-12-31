@@ -28,7 +28,11 @@ pub type Span = (usize, usize);
 
 impl Selection {
     pub fn new(line: usize, col: usize, mode: SelectionMode) -> Self {
-        Self { anchor: (line, col), focus: (line, col), mode }
+        Self {
+            anchor: (line, col),
+            focus: (line, col),
+            mode,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -84,8 +88,12 @@ impl Selection {
         let first = start.0;
         let last = end.0.min(term.absolute_line_count().saturating_sub(1));
         for line in first..=last {
-            let Some(cells) = term.absolute_line(line) else { continue };
-            let Some((c0, c1)) = self.span_on(line, cells.len()) else { continue };
+            let Some(cells) = term.absolute_line(line) else {
+                continue;
+            };
+            let Some((c0, c1)) = self.span_on(line, cells.len()) else {
+                continue;
+            };
             let mut text = String::new();
             for cell in &cells[c0..c1] {
                 if cell.symbol.is_continuation() {
@@ -126,12 +134,20 @@ impl Selection {
         while end + 1 < cells.len() && is_space(end + 1) == space {
             end += 1;
         }
-        Some(Selection { anchor: (line, start), focus: (line, end), mode: SelectionMode::Word })
+        Some(Selection {
+            anchor: (line, start),
+            focus: (line, end),
+            mode: SelectionMode::Word,
+        })
     }
 
     /// Whole-line selection at (line, col).
     pub fn line_at(line: usize, col: usize) -> Selection {
-        Selection { anchor: (line, col), focus: (line, usize::MAX / 2), mode: SelectionMode::Line }
+        Selection {
+            anchor: (line, col),
+            focus: (line, usize::MAX / 2),
+            mode: SelectionMode::Line,
+        }
     }
 
     /// Extend the selection to a new focus point (drag).

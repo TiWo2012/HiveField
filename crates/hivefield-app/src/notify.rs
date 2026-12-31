@@ -32,7 +32,10 @@ pub struct NtfyConfig {
 
 impl Default for NtfyConfig {
     fn default() -> Self {
-        Self { server: DEFAULT_NTFY_SERVER.to_string(), topic: String::new() }
+        Self {
+            server: DEFAULT_NTFY_SERVER.to_string(),
+            topic: String::new(),
+        }
     }
 }
 
@@ -45,7 +48,10 @@ pub struct NotificationConfig {
 
 impl Default for NotificationConfig {
     fn default() -> Self {
-        Self { desktop: true, ntfy: NtfyConfig::default() }
+        Self {
+            desktop: true,
+            ntfy: NtfyConfig::default(),
+        }
     }
 }
 
@@ -61,8 +67,14 @@ impl NotificationConfig {
         let topic = self.ntfy.topic.trim().trim_matches('/');
         let valid = !topic.is_empty()
             && topic.len() <= 64
-            && topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        self.ntfy.topic = if valid { topic.to_string() } else { String::new() };
+            && topic
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        self.ntfy.topic = if valid {
+            topic.to_string()
+        } else {
+            String::new()
+        };
         self
     }
 
@@ -91,7 +103,13 @@ pub fn save_notifications(config_dir: &Path, config: &NotificationConfig) -> std
         server: &'a str,
         topic: &'a str,
     }
-    let wire = Wire { desktop: config.desktop, ntfy: WireNtfy { server: &config.ntfy.server, topic: &config.ntfy.topic } };
+    let wire = Wire {
+        desktop: config.desktop,
+        ntfy: WireNtfy {
+            server: &config.ntfy.server,
+            topic: &config.ntfy.topic,
+        },
+    };
     let json = serde_json::to_string_pretty(&wire).map_err(std::io::Error::other)?;
     let path = notifications_path(config_dir);
     let tmp = path.with_extension("json.tmp");
@@ -113,13 +131,19 @@ pub fn load_notifications(config_dir: &Path) -> NotificationConfig {
         Ok(text) => match serde_json::from_str::<NotificationConfig>(&text) {
             Ok(c) => c.sanitized(),
             Err(e) => {
-                log::warn!("ignoring unreadable notification config at {}: {e}", path.display());
+                log::warn!(
+                    "ignoring unreadable notification config at {}: {e}",
+                    path.display()
+                );
                 NotificationConfig::default()
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => NotificationConfig::default(),
         Err(e) => {
-            log::warn!("could not read notification config at {}: {e}", path.display());
+            log::warn!(
+                "could not read notification config at {}: {e}",
+                path.display()
+            );
             NotificationConfig::default()
         }
     }
@@ -146,10 +170,22 @@ pub fn should_notify(prev: AgentState, next: AgentState, pane_is_active_and_focu
 /// Title/body pair for a notification about `label` reaching `next`.
 pub fn notification_text(label: &str, next: AgentState, reason: &str) -> (String, String) {
     match next {
-        AgentState::Waiting => (format!("{label} needs input"), format!("{label} is waiting for you: {reason}.")),
-        AgentState::Idle => (format!("{label} finished"), format!("{label} has settled: {reason}.")),
-        AgentState::Exited => (format!("{label} exited"), format!("{label} is no longer running.")),
-        other => (format!("{label}: {}", other.label()), format!("{label} is {}.", other.label())),
+        AgentState::Waiting => (
+            format!("{label} needs input"),
+            format!("{label} is waiting for you: {reason}."),
+        ),
+        AgentState::Idle => (
+            format!("{label} finished"),
+            format!("{label} has settled: {reason}."),
+        ),
+        AgentState::Exited => (
+            format!("{label} exited"),
+            format!("{label} is no longer running."),
+        ),
+        other => (
+            format!("{label}: {}", other.label()),
+            format!("{label} is {}.", other.label()),
+        ),
     }
 }
 
@@ -182,7 +218,11 @@ pub fn desktop_command(title: &str, body: &str) -> (String, Vec<String>) {
     #[cfg(target_os = "macos")]
     {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("display notification \"{}\" with title \"{}\"", esc(body), esc(title));
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            esc(body),
+            esc(title)
+        );
         ("osascript".to_string(), vec!["-e".to_string(), script])
     }
     #[cfg(target_os = "windows")]
@@ -202,14 +242,23 @@ pub fn desktop_command(title: &str, body: &str) -> (String, Vec<String>) {
         );
         (
             "powershell".to_string(),
-            vec!["-NoProfile".to_string(), "-NonInteractive".to_string(), "-Command".to_string(), script],
+            vec![
+                "-NoProfile".to_string(),
+                "-NonInteractive".to_string(),
+                "-Command".to_string(),
+                script,
+            ],
         )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         (
             "notify-send".to_string(),
-            vec!["--app-name=hiveField".to_string(), title.to_string(), body.to_string()],
+            vec![
+                "--app-name=hiveField".to_string(),
+                title.to_string(),
+                body.to_string(),
+            ],
         )
     }
 }
@@ -230,11 +279,22 @@ fn notify_desktop(title: &str, body: &str) {
 }
 
 fn ascii_header_value(text: &str) -> String {
-    text.chars().map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }).take(120).collect()
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .take(120)
+        .collect()
 }
 
 fn send_ntfy(url: &str, title: &str, body: &str) {
-    let config = ureq::Agent::config_builder().timeout_global(Some(NTFY_TIMEOUT)).build();
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(NTFY_TIMEOUT))
+        .build();
     let agent: ureq::Agent = config.into();
     let header = ascii_header_value(title);
     match agent
@@ -278,7 +338,13 @@ mod tests {
 
     #[test]
     fn config_defaults_and_sanitization() {
-        assert_eq!(NotificationConfig::default(), NotificationConfig { desktop: true, ntfy: NtfyConfig::default() });
+        assert_eq!(
+            NotificationConfig::default(),
+            NotificationConfig {
+                desktop: true,
+                ntfy: NtfyConfig::default()
+            }
+        );
         assert_eq!(NotificationConfig::default().ntfy.server, "https://ntfy.sh");
         assert!(!NotificationConfig::default().ntfy_enabled());
 
@@ -291,19 +357,28 @@ mod tests {
         assert!(parsed.desktop);
         assert_eq!(parsed.ntfy.server, DEFAULT_NTFY_SERVER);
         assert_eq!(parsed.ntfy.topic, "my-topic");
-        assert_eq!(ntfy_endpoint(&parsed).as_deref(), Some("https://ntfy.sh/my-topic"));
+        assert_eq!(
+            ntfy_endpoint(&parsed).as_deref(),
+            Some("https://ntfy.sh/my-topic")
+        );
 
         // Bad server/topic get sanitized.
-        let parsed = parse_notifications(r#"{ "ntfy": { "server": "ftp://x", "topic": "bad topic" } }"#);
+        let parsed =
+            parse_notifications(r#"{ "ntfy": { "server": "ftp://x", "topic": "bad topic" } }"#);
         assert_eq!(parsed.ntfy.server, DEFAULT_NTFY_SERVER);
         assert_eq!(parsed.ntfy.topic, "");
         assert_eq!(ntfy_endpoint(&parsed), None);
-        let parsed = parse_notifications(r#"{ "ntfy": { "server": "http://localhost:8080/", "topic": "a/b" } }"#);
+        let parsed = parse_notifications(
+            r#"{ "ntfy": { "server": "http://localhost:8080/", "topic": "a/b" } }"#,
+        );
         assert_eq!(parsed.ntfy.server, "http://localhost:8080");
         assert_eq!(parsed.ntfy.topic, "");
 
         // Corrupt JSON falls back to defaults.
-        assert_eq!(parse_notifications("{ not json"), NotificationConfig::default());
+        assert_eq!(
+            parse_notifications("{ not json"),
+            NotificationConfig::default()
+        );
         assert_eq!(parse_notifications("42"), NotificationConfig::default());
     }
 
@@ -322,13 +397,17 @@ mod tests {
         .unwrap();
         let cfg = load_notifications(&dir);
         assert!(cfg.desktop);
-        assert_eq!(ntfy_endpoint(&cfg).as_deref(), Some("https://example.test/hf-test"));
+        assert_eq!(
+            ntfy_endpoint(&cfg).as_deref(),
+            Some("https://example.test/hf-test")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn notification_text_and_desktop_command_shape() {
-        let (title, body) = notification_text("Claude Code", AgentState::Waiting, "prompt is ready");
+        let (title, body) =
+            notification_text("Claude Code", AgentState::Waiting, "prompt is ready");
         assert_eq!(title, "Claude Code needs input");
         assert!(body.contains("waiting for you"));
         let (title, _) = notification_text("Codex", AgentState::Idle, "output settled");
@@ -346,7 +425,10 @@ mod tests {
 
     #[test]
     fn ascii_header_value_strips_control_and_non_ascii() {
-        assert_eq!(ascii_header_value("Claude\nneeds café"), "Claude?needs caf?");
+        assert_eq!(
+            ascii_header_value("Claude\nneeds café"),
+            "Claude?needs caf?"
+        );
         assert!(ascii_header_value(&"x".repeat(300)).len() <= 120);
     }
 }

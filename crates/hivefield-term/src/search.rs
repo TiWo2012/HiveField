@@ -49,7 +49,11 @@ impl Search {
             .case_insensitive(!case_sensitive)
             .size_limit(16 * 1024 * 1024)
             .build()?;
-        Ok(Self { regex, matches: Vec::new(), current: None })
+        Ok(Self {
+            regex,
+            matches: Vec::new(),
+            current: None,
+        })
     }
 
     /// Re-run the search over the full buffer, returning the match count.
@@ -59,7 +63,9 @@ impl Search {
         self.matches.clear();
         let total = term.absolute_line_count();
         for line in 0..total {
-            let Some(cells) = term.absolute_line(line) else { continue };
+            let Some(cells) = term.absolute_line(line) else {
+                continue;
+            };
             let mut text = String::with_capacity(cells.len());
             // Map from byte index to column index for non-continuation cells.
             let mut col_of_byte: Vec<(usize, usize)> = Vec::with_capacity(cells.len());
@@ -80,20 +86,30 @@ impl Search {
                     continue;
                 }
                 let start_col = col_for_byte(&col_of_byte, m.start(), cells.len());
-                let end_col = col_for_byte(&col_of_byte, m.end().saturating_sub(1), cells.len()) + 1;
+                let end_col =
+                    col_for_byte(&col_of_byte, m.end().saturating_sub(1), cells.len()) + 1;
                 let end_col = end_col.min(cells.len());
-                self.matches.push(Match { line, start: start_col, end: end_col });
+                self.matches.push(Match {
+                    line,
+                    start: start_col,
+                    end: end_col,
+                });
             }
         }
         self.current = if self.matches.is_empty() {
             None
         } else {
-            let idx = self.matches.iter().position(|m| m.line >= preferred_line).unwrap_or(0);
+            let idx = self
+                .matches
+                .iter()
+                .position(|m| m.line >= preferred_line)
+                .unwrap_or(0);
             Some(idx)
         };
         self.matches.len()
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&Match> {
         let len = self.matches.len();
         if len == 0 {
@@ -107,6 +123,7 @@ impl Search {
         self.matches.get(next)
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn prev(&mut self) -> Option<&Match> {
         let len = self.matches.len();
         if len == 0 {

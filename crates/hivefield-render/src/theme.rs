@@ -19,20 +19,38 @@ impl Rgba {
     }
 
     pub const fn from_rgb8(r: u8, g: u8, b: u8) -> Self {
-        Self { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+        Self {
+            r: r as f32 / 255.0,
+            g: g as f32 / 255.0,
+            b: b as f32 / 255.0,
+            a: 1.0,
+        }
     }
 
     pub fn from_hex(hex: &str) -> Self {
         let h = hex.trim_start_matches('#');
         let parse = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
-        let (r, g, b) = if h.len() >= 6 { (parse(0), parse(2), parse(4)) } else { (0, 0, 0) };
-        let a = if h.len() >= 8 { parse(6) as f32 / 255.0 } else { 1.0 };
+        let (r, g, b) = if h.len() >= 6 {
+            (parse(0), parse(2), parse(4))
+        } else {
+            (0, 0, 0)
+        };
+        let a = if h.len() >= 8 {
+            parse(6) as f32 / 255.0
+        } else {
+            1.0
+        };
         Self::from_srgb8(r, g, b, a)
     }
 
     /// sRGB 8-bit channels converted to linear light.
     pub fn from_srgb8(r: u8, g: u8, b: u8, a: f32) -> Self {
-        Self { r: srgb_to_linear(r as f32 / 255.0), g: srgb_to_linear(g as f32 / 255.0), b: srgb_to_linear(b as f32 / 255.0), a }
+        Self {
+            r: srgb_to_linear(r as f32 / 255.0),
+            g: srgb_to_linear(g as f32 / 255.0),
+            b: srgb_to_linear(b as f32 / 255.0),
+            a,
+        }
     }
 
     pub fn with_alpha(self, a: f32) -> Self {
@@ -40,7 +58,12 @@ impl Rgba {
     }
 
     pub fn scale_rgb(self, k: f32) -> Self {
-        Self { r: self.r * k, g: self.g * k, b: self.b * k, a: self.a }
+        Self {
+            r: self.r * k,
+            g: self.g * k,
+            b: self.b * k,
+            a: self.a,
+        }
     }
 
     pub fn to_array(self) -> [f32; 4] {
@@ -63,7 +86,12 @@ impl Rgba {
             return Rgba::new(0.0, 0.0, 0.0, 0.0);
         }
         let mix = |s: f32, d: f32| (s * self.a + d * dst.a * (1.0 - self.a)) / a;
-        Rgba::new(mix(self.r, dst.r), mix(self.g, dst.g), mix(self.b, dst.b), a)
+        Rgba::new(
+            mix(self.r, dst.r),
+            mix(self.g, dst.g),
+            mix(self.b, dst.b),
+            a,
+        )
     }
 }
 
@@ -101,7 +129,19 @@ pub struct Theme {
 }
 
 impl Theme {
-    fn build(name: &str, bg: &str, fg: &str, cursor: &str, selection: &str, palette: [&str; 16], chrome_bg: &str, chrome_fg: &str, accent: &str, border: &str) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        name: &str,
+        bg: &str,
+        fg: &str,
+        cursor: &str,
+        selection: &str,
+        palette: [&str; 16],
+        chrome_bg: &str,
+        chrome_fg: &str,
+        accent: &str,
+        border: &str,
+    ) -> Self {
         Self {
             name: name.to_string(),
             fg: Rgba::from_hex(fg),
@@ -150,8 +190,9 @@ impl Theme {
             "#f5e0dc",
             "#585b70b3",
             [
-                "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
-                "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+                "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5",
+                "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7",
+                "#94e2d5", "#a6adc8",
             ],
             "#181825",
             "#bac2de",
@@ -168,8 +209,9 @@ impl Theme {
             "#dc8a78",
             "#acb0be99",
             [
-                "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#acb0be",
-                "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
+                "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299",
+                "#acb0be", "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb",
+                "#179299", "#bcc0cc",
             ],
             "#e6e9ef",
             "#4c4f69",
@@ -186,8 +228,9 @@ impl Theme {
             "#d8dee9",
             "#434c5ecc",
             [
-                "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
-                "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4",
+                "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0",
+                "#e5e9f0", "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead",
+                "#8fbcbb", "#eceff4",
             ],
             "#272c36",
             "#d8dee9",
@@ -204,8 +247,9 @@ impl Theme {
             "#fe8019",
             "#665c54cc",
             [
-                "#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984",
-                "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2",
+                "#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a",
+                "#a89984", "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b",
+                "#8ec07c", "#ebdbb2",
             ],
             "#1d2021",
             "#ebdbb2",
@@ -222,8 +266,9 @@ impl Theme {
             "#f8f8f2",
             "#44475acc",
             [
-                "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
-                "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d0a9f5", "#ff92df", "#a4ffff", "#ffffff",
+                "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd",
+                "#f8f8f2", "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d0a9f5", "#ff92df",
+                "#a4ffff", "#ffffff",
             ],
             "#21222c",
             "#f8f8f2",
@@ -240,8 +285,9 @@ impl Theme {
             "#f8f8f0",
             "#49483ecc",
             [
-                "#272822", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f8f8f2",
-                "#75715e", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f9f8f5",
+                "#272822", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4",
+                "#f8f8f2", "#75715e", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff",
+                "#a1efe4", "#f9f8f5",
             ],
             "#1e1f1c",
             "#f8f8f2",
@@ -258,8 +304,9 @@ impl Theme {
             "#528bff",
             "#3e4451cc",
             [
-                "#282c34", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#abb2bf",
-                "#5c6370", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#ffffff",
+                "#282c34", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2",
+                "#abb2bf", "#5c6370", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd",
+                "#56b6c2", "#ffffff",
             ],
             "#21252b",
             "#abb2bf",
@@ -276,8 +323,9 @@ impl Theme {
             "#c0caf5",
             "#33467ccc",
             [
-                "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
-                "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+                "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff",
+                "#a9b1d6", "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7",
+                "#7dcfff", "#c0caf5",
             ],
             "#16161e",
             "#c0caf5",
@@ -294,8 +342,9 @@ impl Theme {
             "#ffffff",
             "#ffff0080",
             [
-                "#000000", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
-                "#808080", "#ff8080", "#80ff80", "#ffff80", "#8080ff", "#ff80ff", "#80ffff", "#ffffff",
+                "#000000", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff",
+                "#ffffff", "#808080", "#ff8080", "#80ff80", "#ffff80", "#8080ff", "#ff80ff",
+                "#80ffff", "#ffffff",
             ],
             "#000000",
             "#ffffff",
@@ -312,8 +361,9 @@ impl Theme {
             "#000000",
             "#0000ff66",
             [
-                "#000000", "#c00000", "#008000", "#808000", "#0000c0", "#800080", "#008080", "#000000",
-                "#404040", "#ff0000", "#00a000", "#a0a000", "#0000ff", "#a000a0", "#00a0a0", "#000000",
+                "#000000", "#c00000", "#008000", "#808000", "#0000c0", "#800080", "#008080",
+                "#000000", "#404040", "#ff0000", "#00a000", "#a0a000", "#0000ff", "#a000a0",
+                "#00a0a0", "#000000",
             ],
             "#ffffff",
             "#000000",
@@ -339,7 +389,9 @@ impl Theme {
     }
 
     pub fn by_name(name: &str) -> Option<Theme> {
-        Self::all().into_iter().find(|t| t.name.eq_ignore_ascii_case(name))
+        Self::all()
+            .into_iter()
+            .find(|t| t.name.eq_ignore_ascii_case(name))
     }
 
     pub fn next(&self) -> Theme {
@@ -407,9 +459,31 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for t in &all {
             assert!(names.insert(t.name.clone()), "duplicate theme {}", t.name);
-            for c in [t.fg, t.bg, t.cursor, t.selection, t.chrome_bg, t.chrome_fg, t.accent, t.border].into_iter().chain(t.palette.iter().copied()) {
-                assert!(c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite(), "{} has non-finite colour", t.name);
-                assert!((0.0..=1.0).contains(&c.r) && (0.0..=1.0).contains(&c.g) && (0.0..=1.0).contains(&c.b), "{} colour out of range", t.name);
+            for c in [
+                t.fg,
+                t.bg,
+                t.cursor,
+                t.selection,
+                t.chrome_bg,
+                t.chrome_fg,
+                t.accent,
+                t.border,
+            ]
+            .into_iter()
+            .chain(t.palette.iter().copied())
+            {
+                assert!(
+                    c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite(),
+                    "{} has non-finite colour",
+                    t.name
+                );
+                assert!(
+                    (0.0..=1.0).contains(&c.r)
+                        && (0.0..=1.0).contains(&c.g)
+                        && (0.0..=1.0).contains(&c.b),
+                    "{} colour out of range",
+                    t.name
+                );
             }
         }
         // High contrast themes really are black/white extremes.
@@ -429,7 +503,10 @@ mod tests {
         assert_eq!(last.next().name, first.name);
         assert_eq!(Theme::by_name("Nord").unwrap().name, "Nord");
         assert_eq!(Theme::by_name("dracula").unwrap().name, "Dracula");
-        assert_eq!(Theme::by_name("High Contrast Light").unwrap().name, "High Contrast Light");
+        assert_eq!(
+            Theme::by_name("High Contrast Light").unwrap().name,
+            "High Contrast Light"
+        );
         assert!(Theme::by_name("nope").is_none());
     }
 

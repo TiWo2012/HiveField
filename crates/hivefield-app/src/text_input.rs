@@ -14,7 +14,12 @@ pub struct TextInput {
 
 impl TextInput {
     pub fn new(multiline: bool) -> Self {
-        Self { text: String::new(), cursor: 0, anchor: None, multiline }
+        Self {
+            text: String::new(),
+            cursor: 0,
+            anchor: None,
+            multiline,
+        }
     }
 
     pub fn with_text(text: &str, multiline: bool) -> Self {
@@ -27,6 +32,7 @@ impl TextInput {
         &self.text
     }
 
+    #[allow(dead_code)]
     pub fn is_multiline(&self) -> bool {
         self.multiline
     }
@@ -46,6 +52,7 @@ impl TextInput {
         self.set_text(text);
     }
 
+    #[allow(dead_code)]
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
@@ -58,9 +65,14 @@ impl TextInput {
         if anchor == self.cursor {
             return None;
         }
-        Some(if anchor < self.cursor { (anchor, self.cursor) } else { (self.cursor, anchor) })
+        Some(if anchor < self.cursor {
+            (anchor, self.cursor)
+        } else {
+            (self.cursor, anchor)
+        })
     }
 
+    #[allow(dead_code)]
     pub fn selected_text(&self) -> &str {
         match self.selection() {
             Some((start, end)) => &self.text[start..end],
@@ -236,11 +248,20 @@ impl TextInput {
         };
         let target_end = line_end(&self.text, target_start);
         let mut target = target_start;
-        for (i, (idx, _)) in self.text[target_start..target_end].char_indices().enumerate() {
+        for (i, (idx, _)) in self.text[target_start..target_end]
+            .char_indices()
+            .enumerate()
+        {
             if i == col {
                 break;
             }
-            target = target_start + idx + self.text[target_start + idx..].chars().next().map(|c| c.len_utf8()).unwrap_or(0);
+            target = target_start
+                + idx
+                + self.text[target_start + idx..]
+                    .chars()
+                    .next()
+                    .map(|c| c.len_utf8())
+                    .unwrap_or(0);
         }
         if col == 0 {
             target = target_start;
@@ -300,7 +321,10 @@ fn sanitize(text: &str, multiline: bool) -> String {
     if multiline {
         normalized
     } else {
-        normalized.chars().map(|c| if c == '\n' { ' ' } else { c }).collect()
+        normalized
+            .chars()
+            .map(|c| if c == '\n' { ' ' } else { c })
+            .collect()
     }
 }
 
@@ -335,7 +359,10 @@ fn line_start(text: &str, index: usize) -> usize {
 
 fn line_end(text: &str, index: usize) -> usize {
     let index = index.min(text.len());
-    text[index..].find('\n').map(|i| index + i).unwrap_or(text.len())
+    text[index..]
+        .find('\n')
+        .map(|i| index + i)
+        .unwrap_or(text.len())
 }
 
 fn is_word_char(c: char) -> bool {

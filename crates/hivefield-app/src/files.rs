@@ -24,7 +24,12 @@ pub fn list_dir(dir: &Path) -> std::io::Result<Vec<FileEntry>> {
         let meta = std::fs::metadata(&path);
         let is_symlink = item.file_type().map(|t| t.is_symlink()).unwrap_or(false);
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-        entries.push(FileEntry { name, path, is_dir, is_symlink });
+        entries.push(FileEntry {
+            name,
+            path,
+            is_dir,
+            is_symlink,
+        });
     }
     entries.sort_by(|a, b| {
         b.is_dir
@@ -43,7 +48,10 @@ pub fn parent_dir(dir: &Path) -> Option<PathBuf> {
 /// Subdirectories of `dir`, using the same directories-first alphabetical
 /// ordering as [`list_dir`]. Used by the Open Directory picker.
 pub fn list_dirs(dir: &Path) -> std::io::Result<Vec<FileEntry>> {
-    Ok(list_dir(dir)?.into_iter().filter(|entry| entry.is_dir).collect())
+    Ok(list_dir(dir)?
+        .into_iter()
+        .filter(|entry| entry.is_dir)
+        .collect())
 }
 
 /// Resolve the text typed into the Open Directory picker: expands `~` /
@@ -64,7 +72,11 @@ pub fn resolve_dir_input(input: &str, cwd: &Path, home: Option<&Path>) -> Option
         Some(PathBuf::from(path))
     };
     let path = expand_home(trimmed)?;
-    let path = if path.is_absolute() { path } else { cwd.join(path) };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
     if !path.is_dir() {
         return None;
     }
@@ -75,7 +87,13 @@ pub fn resolve_dir_input(input: &str, cwd: &Path, home: Option<&Path>) -> Option
 /// characters the shell would split or interpret; leave plain paths alone.
 pub fn shell_quote(path: &str) -> String {
     let safe = !path.is_empty()
-        && path.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@' | '%' | ':' | ',' | '=' | '~'));
+        && path.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '/' | '.' | '_' | '-' | '+' | '@' | '%' | ':' | ',' | '=' | '~'
+                )
+        });
     if safe {
         path.to_string()
     } else {
@@ -101,7 +119,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hivefield-files-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-files-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -161,7 +180,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("beta")).unwrap();
         std::fs::create_dir_all(dir.join("Alpha")).unwrap();
         std::fs::write(dir.join("z.txt"), "z").unwrap();
-        let names: Vec<String> = list_dirs(&dir).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<String> = list_dirs(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
         assert_eq!(names, vec!["Alpha", "beta"]);
         assert!(list_dirs(&dir.join("missing")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -177,12 +200,30 @@ mod tests {
         std::fs::write(project.join("file.txt"), "x").unwrap();
         let canonical = |p: &Path| p.canonicalize().unwrap();
 
-        assert_eq!(resolve_dir_input("~", project.as_path(), Some(&home)), Some(canonical(&home)));
-        assert_eq!(resolve_dir_input(" ~/docs ", project.as_path(), Some(&home)), Some(canonical(&home.join("docs"))));
-        assert_eq!(resolve_dir_input("nested", project.as_path(), Some(&home)), Some(canonical(&project.join("nested"))));
-        assert_eq!(resolve_dir_input("file.txt", project.as_path(), Some(&home)), None);
-        assert_eq!(resolve_dir_input("missing", project.as_path(), Some(&home)), None);
-        assert_eq!(resolve_dir_input("   ", project.as_path(), Some(&home)), None);
+        assert_eq!(
+            resolve_dir_input("~", project.as_path(), Some(&home)),
+            Some(canonical(&home))
+        );
+        assert_eq!(
+            resolve_dir_input(" ~/docs ", project.as_path(), Some(&home)),
+            Some(canonical(&home.join("docs")))
+        );
+        assert_eq!(
+            resolve_dir_input("nested", project.as_path(), Some(&home)),
+            Some(canonical(&project.join("nested")))
+        );
+        assert_eq!(
+            resolve_dir_input("file.txt", project.as_path(), Some(&home)),
+            None
+        );
+        assert_eq!(
+            resolve_dir_input("missing", project.as_path(), Some(&home)),
+            None
+        );
+        assert_eq!(
+            resolve_dir_input("   ", project.as_path(), Some(&home)),
+            None
+        );
         assert_eq!(resolve_dir_input("~", project.as_path(), None), None);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -190,7 +231,10 @@ mod tests {
     #[test]
     fn shell_quote_leaves_plain_paths_and_quotes_special_ones() {
         assert_eq!(shell_quote("src/main.rs"), "src/main.rs");
-        assert_eq!(shell_quote("/tmp/a-b_c+d@e%f:g,h=i~j"), "/tmp/a-b_c+d@e%f:g,h=i~j");
+        assert_eq!(
+            shell_quote("/tmp/a-b_c+d@e%f:g,h=i~j"),
+            "/tmp/a-b_c+d@e%f:g,h=i~j"
+        );
         assert_eq!(shell_quote("my file.txt"), "'my file.txt'");
         assert_eq!(shell_quote("it's.txt"), "'it'\\''s.txt'");
         assert_eq!(shell_quote("a$b;c"), "'a$b;c'");
@@ -201,9 +245,15 @@ mod tests {
     #[test]
     fn display_path_shortens_home() {
         let home = Path::new("/home/alice");
-        assert_eq!(display_path(Path::new("/home/alice/projects/x"), Some(home)), "~/projects/x");
+        assert_eq!(
+            display_path(Path::new("/home/alice/projects/x"), Some(home)),
+            "~/projects/x"
+        );
         assert_eq!(display_path(Path::new("/home/alice"), Some(home)), "~");
-        assert_eq!(display_path(Path::new("/home/alice2/x"), Some(home)), "/home/alice2/x");
+        assert_eq!(
+            display_path(Path::new("/home/alice2/x"), Some(home)),
+            "/home/alice2/x"
+        );
         assert_eq!(display_path(Path::new("/opt/x"), None), "/opt/x");
     }
 }

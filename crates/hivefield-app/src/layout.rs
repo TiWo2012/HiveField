@@ -32,7 +32,12 @@ pub const DIVIDER: f32 = 4.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Layout {
     Leaf(PaneId),
-    Split { axis: Axis, ratio: f32, first: Box<Layout>, second: Box<Layout> },
+    Split {
+        axis: Axis,
+        ratio: f32,
+        first: Box<Layout>,
+        second: Box<Layout>,
+    },
 }
 
 impl Layout {
@@ -76,11 +81,18 @@ impl Layout {
         match self {
             Layout::Leaf(p) if *p == target => {
                 let old = Layout::Leaf(*p);
-                *self = Layout::Split { axis, ratio: 0.5, first: Box::new(old), second: Box::new(Layout::Leaf(new)) };
+                *self = Layout::Split {
+                    axis,
+                    ratio: 0.5,
+                    first: Box::new(old),
+                    second: Box::new(Layout::Leaf(new)),
+                };
                 true
             }
             Layout::Leaf(_) => false,
-            Layout::Split { first, second, .. } => first.split(target, new, axis) || second.split(target, new, axis),
+            Layout::Split { first, second, .. } => {
+                first.split(target, new, axis) || second.split(target, new, axis)
+            }
         }
     }
 
@@ -95,11 +107,19 @@ impl Layout {
                 } else {
                     (Box::new(old), Box::new(Layout::Leaf(new)))
                 };
-                *self = Layout::Split { axis, ratio: 0.5, first, second };
+                *self = Layout::Split {
+                    axis,
+                    ratio: 0.5,
+                    first,
+                    second,
+                };
                 true
             }
             Layout::Leaf(_) => false,
-            Layout::Split { first, second, .. } => first.split_side(target, new, axis, before) || second.split_side(target, new, axis, before),
+            Layout::Split { first, second, .. } => {
+                first.split_side(target, new, axis, before)
+                    || second.split_side(target, new, axis, before)
+            }
         }
     }
 
@@ -119,7 +139,10 @@ impl Layout {
                 true
             }
             Layout::Leaf(_) => false,
-            Layout::Split { first, second, .. } => first.merge_split(target, other.clone(), axis, ratio) || second.merge_split(target, other, axis, ratio),
+            Layout::Split { first, second, .. } => {
+                first.merge_split(target, other.clone(), axis, ratio)
+                    || second.merge_split(target, other, axis, ratio)
+            }
         }
     }
 
@@ -138,7 +161,7 @@ impl Layout {
                     let taken = std::mem::replace(first.as_mut(), Layout::Leaf(0));
                     match taken.remove(target) {
                         Some(rest) => {
-                            *first = Box::new(rest);
+                            **first = rest;
                             Some(self)
                         }
                         None => Some(*second.clone()),
@@ -147,7 +170,7 @@ impl Layout {
                     let taken = std::mem::replace(second.as_mut(), Layout::Leaf(0));
                     match taken.remove(target) {
                         Some(rest) => {
-                            *second = Box::new(rest);
+                            **second = rest;
                             Some(self)
                         }
                         None => Some(*first.clone()),
@@ -167,10 +190,19 @@ impl Layout {
     fn axis_span(&self, axis: Axis) -> usize {
         match self {
             Layout::Leaf(_) => 1,
-            Layout::Split { axis: split_axis, first, second, .. } => {
+            Layout::Split {
+                axis: split_axis,
+                first,
+                second,
+                ..
+            } => {
                 let a = first.axis_span(axis);
                 let b = second.axis_span(axis);
-                if *split_axis == axis { a + b } else { a.max(b) }
+                if *split_axis == axis {
+                    a + b
+                } else {
+                    a.max(b)
+                }
             }
         }
     }
@@ -182,7 +214,12 @@ impl Layout {
     pub fn balance(&mut self) {
         match self {
             Layout::Leaf(_) => {}
-            Layout::Split { axis, ratio, first, second } => {
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let a = first.axis_span(*axis).max(1) as f32;
                 let b = second.axis_span(*axis).max(1) as f32;
                 *ratio = (a / (a + b)).clamp(0.05, 0.95);
@@ -202,20 +239,31 @@ impl Layout {
     fn rects_into(&self, area: Rect, out: &mut Vec<(PaneId, Rect)>) {
         match self {
             Layout::Leaf(p) => out.push((*p, area)),
-            Layout::Split { axis, ratio, first, second } => {
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let ratio = ratio.clamp(0.05, 0.95);
                 match axis {
                     Axis::Horizontal => {
                         let avail = (area.w - DIVIDER).max(0.0);
                         let fw = (avail * ratio).round();
                         first.rects_into(Rect::new(area.x, area.y, fw, area.h), out);
-                        second.rects_into(Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h), out);
+                        second.rects_into(
+                            Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h),
+                            out,
+                        );
                     }
                     Axis::Vertical => {
                         let avail = (area.h - DIVIDER).max(0.0);
                         let fh = (avail * ratio).round();
                         first.rects_into(Rect::new(area.x, area.y, area.w, fh), out);
-                        second.rects_into(Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh), out);
+                        second.rects_into(
+                            Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh),
+                            out,
+                        );
                     }
                 }
             }
@@ -228,18 +276,28 @@ impl Layout {
     pub fn divider_at(&self, area: Rect, x: f32, y: f32) -> Option<(Vec<bool>, Axis)> {
         match self {
             Layout::Leaf(_) => None,
-            Layout::Split { axis, ratio, first, second } => {
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let ratio = ratio.clamp(0.05, 0.95);
                 match axis {
                     Axis::Horizontal => {
                         let avail = (area.w - DIVIDER).max(0.0);
                         let fw = (avail * ratio).round();
                         let dx = area.x + fw;
-                        if x >= dx - 1.0 && x <= dx + DIVIDER + 1.0 && y >= area.y && y <= area.y + area.h {
+                        if x >= dx - 1.0
+                            && x <= dx + DIVIDER + 1.0
+                            && y >= area.y
+                            && y <= area.y + area.h
+                        {
                             return Some((Vec::new(), *axis));
                         }
                         let first_area = Rect::new(area.x, area.y, fw, area.h);
-                        let second_area = Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h);
+                        let second_area =
+                            Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h);
                         if let Some((mut path, a)) = first.divider_at(first_area, x, y) {
                             path.insert(0, false);
                             return Some((path, a));
@@ -253,11 +311,16 @@ impl Layout {
                         let avail = (area.h - DIVIDER).max(0.0);
                         let fh = (avail * ratio).round();
                         let dy = area.y + fh;
-                        if y >= dy - 1.0 && y <= dy + DIVIDER + 1.0 && x >= area.x && x <= area.x + area.w {
+                        if y >= dy - 1.0
+                            && y <= dy + DIVIDER + 1.0
+                            && x >= area.x
+                            && x <= area.x + area.w
+                        {
                             return Some((Vec::new(), *axis));
                         }
                         let first_area = Rect::new(area.x, area.y, area.w, fh);
-                        let second_area = Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh);
+                        let second_area =
+                            Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh);
                         if let Some((mut path, a)) = first.divider_at(first_area, x, y) {
                             path.insert(0, false);
                             return Some((path, a));
@@ -283,7 +346,12 @@ impl Layout {
     fn dividers_into(&self, area: Rect, out: &mut Vec<(Rect, Axis)>) {
         match self {
             Layout::Leaf(_) => {}
-            Layout::Split { axis, ratio, first, second } => {
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 let ratio = ratio.clamp(0.05, 0.95);
                 match axis {
                     Axis::Horizontal => {
@@ -291,14 +359,20 @@ impl Layout {
                         let fw = (avail * ratio).round();
                         out.push((Rect::new(area.x + fw, area.y, DIVIDER, area.h), *axis));
                         first.dividers_into(Rect::new(area.x, area.y, fw, area.h), out);
-                        second.dividers_into(Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h), out);
+                        second.dividers_into(
+                            Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h),
+                            out,
+                        );
                     }
                     Axis::Vertical => {
                         let avail = (area.h - DIVIDER).max(0.0);
                         let fh = (avail * ratio).round();
                         out.push((Rect::new(area.x, area.y + fh, area.w, DIVIDER), *axis));
                         first.dividers_into(Rect::new(area.x, area.y, area.w, fh), out);
-                        second.dividers_into(Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh), out);
+                        second.dividers_into(
+                            Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh),
+                            out,
+                        );
                     }
                 }
             }
@@ -307,10 +381,21 @@ impl Layout {
 
     /// Update the ratio of the split at `path` so its divider sits at the
     /// pointer position along the split's axis, within `area`.
-    pub fn drag_divider(&mut self, area: Rect, path: &[bool], pointer_x: f32, pointer_y: f32) -> bool {
+    pub fn drag_divider(
+        &mut self,
+        area: Rect,
+        path: &[bool],
+        pointer_x: f32,
+        pointer_y: f32,
+    ) -> bool {
         match self {
             Layout::Leaf(_) => false,
-            Layout::Split { axis, ratio, first, second } => {
+            Layout::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
                 if path.is_empty() {
                     match axis {
                         Axis::Horizontal => {
@@ -340,7 +425,10 @@ impl Layout {
                     (Axis::Horizontal, true) => {
                         let avail = (area.w - DIVIDER).max(0.0);
                         let fw = (avail * r).round();
-                        (Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h), second.as_mut())
+                        (
+                            Rect::new(area.x + fw + DIVIDER, area.y, avail - fw, area.h),
+                            second.as_mut(),
+                        )
                     }
                     (Axis::Vertical, false) => {
                         let avail = (area.h - DIVIDER).max(0.0);
@@ -350,7 +438,10 @@ impl Layout {
                     (Axis::Vertical, true) => {
                         let avail = (area.h - DIVIDER).max(0.0);
                         let fh = (avail * r).round();
-                        (Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh), second.as_mut())
+                        (
+                            Rect::new(area.x, area.y + fh + DIVIDER, area.w, avail - fh),
+                            second.as_mut(),
+                        )
                     }
                 };
                 child.drag_divider(child_area, &path[1..], pointer_x, pointer_y)
@@ -373,7 +464,12 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(id: PaneId) -> Self {
-        Self { layout: Layout::leaf(id), active: id, name: None, maximized: None }
+        Self {
+            layout: Layout::leaf(id),
+            active: id,
+            name: None,
+            maximized: None,
+        }
     }
 
     /// True when some pane in this tab is currently maximized.
@@ -393,7 +489,11 @@ impl Tab {
             return false;
         }
         self.active = pane;
-        self.maximized = if self.is_maximized(pane) { None } else { Some(pane) };
+        self.maximized = if self.is_maximized(pane) {
+            None
+        } else {
+            Some(pane)
+        };
         true
     }
 
@@ -456,7 +556,10 @@ impl Tab {
         if self.active == pane {
             let remaining = self.layout.panes();
             let idx = panes.iter().position(|p| *p == pane).unwrap_or(0);
-            let next = remaining.get(idx.saturating_sub(1)).or_else(|| remaining.first()).copied();
+            let next = remaining
+                .get(idx.saturating_sub(1))
+                .or_else(|| remaining.first())
+                .copied();
             if let Some(p) = next {
                 self.active = p;
             }
@@ -488,7 +591,10 @@ mod tests {
         // avail = 96, half = 48.
         assert_eq!(rects[0], (1, Rect::new(0.0, 0.0, 48.0, 80.0)));
         assert_eq!(rects[1], (2, Rect::new(52.0, 0.0, 48.0, 80.0)));
-        assert_eq!(l.dividers(AREA), vec![(Rect::new(48.0, 0.0, 4.0, 80.0), Axis::Horizontal)]);
+        assert_eq!(
+            l.dividers(AREA),
+            vec![(Rect::new(48.0, 0.0, 4.0, 80.0), Axis::Horizontal)]
+        );
     }
 
     #[test]
@@ -536,9 +642,15 @@ mod tests {
         l.split(1, 2, Axis::Horizontal);
         l.split(2, 3, Axis::Vertical);
         // Outer vertical divider at x = 48..52.
-        assert_eq!(l.divider_at(AREA, 50.0, 10.0), Some((vec![], Axis::Horizontal)));
+        assert_eq!(
+            l.divider_at(AREA, 50.0, 10.0),
+            Some((vec![], Axis::Horizontal))
+        );
         // Inner horizontal divider in the right half at y = 38..42.
-        assert_eq!(l.divider_at(AREA, 70.0, 40.0), Some((vec![true], Axis::Vertical)));
+        assert_eq!(
+            l.divider_at(AREA, 70.0, 40.0),
+            Some((vec![true], Axis::Vertical))
+        );
         assert_eq!(l.divider_at(AREA, 10.0, 40.0), None);
         assert_eq!(Layout::leaf(1).divider_at(AREA, 10.0, 10.0), None);
     }
@@ -570,7 +682,10 @@ mod tests {
         let h2 = rects[2].1.h;
         // Right half spans y 0..80: avail 76, ratio = (60 - 0 - 2)/76 = 0.763.
         assert!((h1 / (h1 + h2) - 0.763).abs() < 0.02, "{rects:?}");
-        assert!((rects[2].1.y - (rects[1].1.y + h1 + DIVIDER)).abs() < 0.01, "{rects:?}");
+        assert!(
+            (rects[2].1.y - (rects[1].1.y + h1 + DIVIDER)).abs() < 0.01,
+            "{rects:?}"
+        );
         assert_eq!(h1 + h2, 76.0);
         // Bad path is ignored.
         assert!(!l.drag_divider(AREA, &[false, true, true], 10.0, 10.0));
@@ -652,7 +767,12 @@ mod tests {
         assert!(tab.split_active(3, Axis::Horizontal, true));
         let rects = tab.layout.rects(AREA);
         let widths: Vec<f32> = rects.iter().map(|(_, r)| r.w).collect();
-        assert!(widths.iter().cloned().fold(f32::MIN, f32::max) - widths.iter().cloned().fold(f32::MAX, f32::min) <= 2.0, "{rects:?}");
+        assert!(
+            widths.iter().cloned().fold(f32::MIN, f32::max)
+                - widths.iter().cloned().fold(f32::MAX, f32::min)
+                <= 2.0,
+            "{rects:?}"
+        );
         // Removing a pane rebalances the remaining split.
         assert!(tab.remove_pane(3, true));
         let rects = tab.layout.rects(AREA);
@@ -677,7 +797,10 @@ mod tests {
         }
         assert!(tab.split_active(3, Axis::Horizontal, false));
         let rects = tab.layout.rects(AREA);
-        assert!(rects[0].1.w < 30.0, "outer ratio must not be balanced: {rects:?}");
+        assert!(
+            rects[0].1.w < 30.0,
+            "outer ratio must not be balanced: {rects:?}"
+        );
         assert!((rects[1].1.w - rects[2].1.w).abs() <= 1.0, "{rects:?}");
         // Removing a pane leaves the outer split ratio alone too.
         assert!(tab.remove_pane(3, false));
@@ -691,7 +814,12 @@ mod tests {
             *ratio = 0.25;
         }
         assert!(balanced.split_active(3, Axis::Horizontal, true));
-        let widths: Vec<f32> = balanced.layout.rects(AREA).iter().map(|(_, r)| r.w).collect();
+        let widths: Vec<f32> = balanced
+            .layout
+            .rects(AREA)
+            .iter()
+            .map(|(_, r)| r.w)
+            .collect();
         let max = widths.iter().cloned().fold(f32::MIN, f32::max);
         let min = widths.iter().cloned().fold(f32::MAX, f32::min);
         assert!(max - min <= 2.0, "{widths:?}");
@@ -737,7 +865,9 @@ mod tests {
         assert_eq!(rects[3].1.x, right_x);
         assert!((rects[2].1.w - rects[1].1.w).abs() < 0.01);
         // Unknown targets leave the tree untouched, ratio is clamped.
-        assert!(!target.clone().merge_split(99, Layout::leaf(9), Axis::Horizontal, 0.5));
+        assert!(!target
+            .clone()
+            .merge_split(99, Layout::leaf(9), Axis::Horizontal, 0.5));
         let mut single = Layout::leaf(1);
         assert!(single.merge_split(1, Layout::leaf(2), Axis::Horizontal, 5.0));
         match &single {

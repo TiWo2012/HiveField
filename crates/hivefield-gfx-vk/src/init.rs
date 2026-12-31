@@ -1,16 +1,16 @@
 //! Instance, window-surface and device creation.
 
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{c_char, c_void, CStr, CString};
 
 use ash::vk;
 use hivefield_gfx::{
-    DeviceCandidate, DeviceInfo, DeviceKind, GfxError, GfxResult, WindowTarget, select_device,
+    select_device, DeviceCandidate, DeviceInfo, DeviceKind, GfxError, GfxResult, WindowTarget,
 };
-use raw_window_handle::RawWindowHandle;
 #[cfg(target_os = "linux")]
 use raw_window_handle::RawDisplayHandle;
+use raw_window_handle::RawWindowHandle;
 
-use crate::{VkBackend, VkOptions, vk_err};
+use crate::{vk_err, VkBackend, VkOptions};
 
 fn cstring(s: &str) -> CString {
     CString::new(s).expect("static string contains no NUL")
@@ -36,12 +36,18 @@ fn instance_extension_available(entry: &ash::Entry, name: &CStr) -> bool {
 /// half-initialised layer with no instance extensions enabled.
 static CREATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub(crate) fn create_backend(options: &VkOptions, window: Option<WindowTarget>) -> GfxResult<VkBackend> {
+pub(crate) fn create_backend(
+    options: &VkOptions,
+    window: Option<WindowTarget>,
+) -> GfxResult<VkBackend> {
     let _guard = CREATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     unsafe { create_backend_inner(options, window) }
 }
 
-unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>) -> GfxResult<VkBackend> {
+unsafe fn create_backend_inner(
+    options: &VkOptions,
+    window: Option<WindowTarget>,
+) -> GfxResult<VkBackend> {
     let entry = ash::Entry::load().map_err(|e| {
         GfxError::Backend(format!(
             "could not load the Vulkan loader (libvulkan): {e}. Install a Vulkan runtime/driver."
@@ -85,7 +91,9 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         }
     }
     if !enabled_names.iter().any(|n| n == "VK_KHR_surface") {
-        return Err(GfxError::Backend("Vulkan loader exposes no VK_KHR_surface".into()));
+        return Err(GfxError::Backend(
+            "Vulkan loader exposes no VK_KHR_surface".into(),
+        ));
     }
 
     let validation_layer = cstring("VK_LAYER_KHRONOS_validation");
@@ -94,7 +102,8 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         let available = entry
             .enumerate_instance_layer_properties()
             .map(|ls| {
-                ls.iter().any(|l| CStr::from_ptr(l.layer_name.as_ptr()) == validation_layer.as_c_str())
+                ls.iter()
+                    .any(|l| CStr::from_ptr(l.layer_name.as_ptr()) == validation_layer.as_c_str())
             })
             .unwrap_or(false);
         if available {
@@ -107,7 +116,10 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut create_flags = vk::InstanceCreateFlags::empty();
     #[cfg(target_os = "macos")]
-    if enabled_names.iter().any(|n| n == "VK_KHR_portability_enumeration") {
+    if enabled_names
+        .iter()
+        .any(|n| n == "VK_KHR_portability_enumeration")
+    {
         create_flags |= vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR;
     }
 
@@ -122,10 +134,7 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
     let surface_loader = ash::khr::surface::Instance::new(&entry, &instance);
 
     let debug_utils = if !layers.is_empty() {
-        match create_debug_messenger(&entry, &instance) {
-            Some(d) => Some(d),
-            None => None,
-        }
+        create_debug_messenger(&entry, &instance)
     } else {
         None
     };
@@ -133,8 +142,17 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
     let mut xcb_conns: Vec<*mut c_void> = Vec::new();
     let pending_window_surface = match window {
         Some(target) => {
-            let extent = vk::Extent2D { width: target.width.max(1), height: target.height.max(1) };
-            Some(create_window_surface(&entry, &instance, &target, extent, &mut xcb_conns)?)
+            let extent = vk::Extent2D {
+                width: target.width.max(1),
+                height: target.height.max(1),
+            };
+            Some(create_window_surface(
+                &entry,
+                &instance,
+                &target,
+                extent,
+                &mut xcb_conns,
+            )?)
         }
         None => None,
     };
@@ -169,7 +187,10 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         };
         let has_swapchain = instance
             .enumerate_device_extension_properties(*pd)
-            .map(|exts| exts.iter().any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_swapchain"))
+            .map(|exts| {
+                exts.iter()
+                    .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_swapchain")
+            })
             .unwrap_or(false);
         let api = (
             vk::api_version_major(props.api_version),
@@ -194,7 +215,12 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
             msg.push_str(
                 &candidates
                     .iter()
-                    .map(|c| format!("{} [{:?}, {}.{}.{}]", c.name, c.kind, c.api_version.0, c.api_version.1, c.api_version.2))
+                    .map(|c| {
+                        format!(
+                            "{} [{:?}, {}.{}.{}]",
+                            c.name, c.kind, c.api_version.0, c.api_version.1, c.api_version.2
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("; "),
             );
@@ -224,22 +250,25 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         .map(|(i, _)| i as u32)
         .ok_or_else(|| GfxError::Backend("no graphics+present queue family".into()))?;
 
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut device_exts = vec![cstring("VK_KHR_swapchain")];
+    #[cfg(not(target_os = "macos"))]
+    let device_exts = [cstring("VK_KHR_swapchain")];
     #[cfg(target_os = "macos")]
-    {
+    let device_exts = {
+        let mut exts = vec![cstring("VK_KHR_swapchain")];
         // MoltenVK advertises the portability subset and requires it enabled.
         let has_subset = instance
             .enumerate_device_extension_properties(physical_device)
             .map(|exts| {
-                exts.iter()
-                    .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_portability_subset")
+                exts.iter().any(|e| {
+                    CStr::from_ptr(e.extension_name.as_ptr()) == c"VK_KHR_portability_subset"
+                })
             })
             .unwrap_or(false);
         if has_subset {
-            device_exts.push(cstring("VK_KHR_portability_subset"));
+            exts.push(cstring("VK_KHR_portability_subset"));
         }
-    }
+        exts
+    };
     let device_ext_ptrs: Vec<*const c_char> = device_exts.iter().map(|e| e.as_ptr()).collect();
     let priorities = [1.0f32];
     let queue_info = [vk::DeviceQueueCreateInfo::default()
@@ -285,8 +314,14 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
         .map_err(|e| vk_err("vkCreateDescriptorSetLayout", e))?;
 
     let pool_sizes = [
-        vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 4096 },
-        vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: 4096 },
+        vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::SAMPLED_IMAGE,
+            descriptor_count: 4096,
+        },
+        vk::DescriptorPoolSize {
+            ty: vk::DescriptorType::SAMPLER,
+            descriptor_count: 4096,
+        },
     ];
     let descriptor_pool = device
         .create_descriptor_pool(
@@ -309,7 +344,12 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
     if let Ok(exts) = instance.enumerate_device_extension_properties(physical_device) {
         let names: Vec<String> = exts
             .iter()
-            .filter_map(|e| CStr::from_ptr(e.extension_name.as_ptr()).to_str().ok().map(String::from))
+            .filter_map(|e| {
+                CStr::from_ptr(e.extension_name.as_ptr())
+                    .to_str()
+                    .ok()
+                    .map(String::from)
+            })
             .collect();
         if names.iter().any(|n| n == "VK_KHR_portability_subset") {
             extra_diag.push(("portability_subset".into(), "true".into()));
@@ -335,7 +375,10 @@ unsafe fn create_backend_inner(options: &VkOptions, window: Option<WindowTarget>
             name: candidate.name.clone(),
             kind: candidate.kind,
             api_version: candidate.api_version,
-            driver: format!("vendor 0x{:04x} device 0x{:04x}", props.vendor_id, props.device_id),
+            driver: format!(
+                "vendor 0x{:04x} device 0x{:04x}",
+                props.vendor_id, props.device_id
+            ),
             software,
             software_allowed: options.allow_software,
         },
@@ -364,7 +407,10 @@ unsafe fn create_debug_messenger(
 ) -> Option<(ash::ext::debug_utils::Instance, vk::DebugUtilsMessengerEXT)> {
     let loader = ash::ext::debug_utils::Instance::new(entry, instance);
     let info = vk::DebugUtilsMessengerCreateInfoEXT::default()
-        .message_severity(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING)
+        .message_severity(
+            vk::DebugUtilsMessageSeverityFlagsEXT::ERROR
+                | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING,
+        )
         .message_type(
             vk::DebugUtilsMessageTypeFlagsEXT::GENERAL
                 | vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION
@@ -408,9 +454,7 @@ pub(crate) mod xcb {
 
     pub(crate) fn connect_default() -> Option<*mut c_void> {
         unsafe {
-            if std::env::var_os("DISPLAY").is_none() {
-                return None;
-            }
+            std::env::var_os("DISPLAY")?;
             let conn = xcb_connect(std::ptr::null(), std::ptr::null_mut());
             if conn.is_null() || xcb_connection_has_error(conn) != 0 {
                 if !conn.is_null() {
@@ -428,7 +472,11 @@ pub(crate) mod xcb {
 }
 
 fn has_instance_proc(entry: &ash::Entry, instance: &ash::Instance, name: &std::ffi::CStr) -> bool {
-    unsafe { entry.get_instance_proc_addr(instance.handle(), name.as_ptr()).is_some() }
+    unsafe {
+        entry
+            .get_instance_proc_addr(instance.handle(), name.as_ptr())
+            .is_some()
+    }
 }
 
 /// Create a VkSurfaceKHR for a native window described by raw handles.
@@ -440,14 +488,21 @@ pub(crate) unsafe fn create_window_surface(
     xcb_conns: &mut Vec<*mut c_void>,
 ) -> GfxResult<vk::SurfaceKHR> {
     unsafe {
-    match (target.display, target.window) {
+        match (target.display, target.window) {
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xlib(d), RawWindowHandle::Xlib(w)) => {
                 if has_instance_proc(entry, instance, c"vkCreateXlibSurfaceKHR") {
-                    let dpy = d.display.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xlib display handle is null".into()))?;
+                    let dpy = d
+                        .display
+                        .map(|p| p.as_ptr())
+                        .ok_or_else(|| GfxError::Backend("Xlib display handle is null".into()))?;
                     let loader = ash::khr::xlib_surface::Instance::new(entry, instance);
-                    let info = vk::XlibSurfaceCreateInfoKHR::default().dpy(dpy).window(w.window);
-                    return loader.create_xlib_surface(&info, None).map_err(|e| vk_err("vkCreateXlibSurfaceKHR", e));
+                    let info = vk::XlibSurfaceCreateInfoKHR::default()
+                        .dpy(dpy)
+                        .window(w.window);
+                    return loader
+                        .create_xlib_surface(&info, None)
+                        .map_err(|e| vk_err("vkCreateXlibSurfaceKHR", e));
                 }
                 // No Xlib WSI (e.g. SwiftShader): the XID is valid on any
                 // connection to the same display, so open an XCB connection
@@ -458,8 +513,12 @@ pub(crate) unsafe fn create_window_surface(
                     })?;
                     xcb_conns.push(conn);
                     let loader = ash::khr::xcb_surface::Instance::new(entry, instance);
-                    let info = vk::XcbSurfaceCreateInfoKHR::default().connection(conn).window(w.window as u32);
-                    return loader.create_xcb_surface(&info, None).map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
+                    let info = vk::XcbSurfaceCreateInfoKHR::default()
+                        .connection(conn)
+                        .window(w.window as u32);
+                    return loader
+                        .create_xcb_surface(&info, None)
+                        .map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
                 }
                 Err(GfxError::Backend(
                     "the Vulkan instance exposes neither VK_KHR_xlib_surface nor VK_KHR_xcb_surface".into(),
@@ -468,12 +527,21 @@ pub(crate) unsafe fn create_window_surface(
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Xcb(d), RawWindowHandle::Xcb(w)) => {
                 if has_instance_proc(entry, instance, c"vkCreateXcbSurfaceKHR") {
-                    let conn = d.connection.map(|p| p.as_ptr()).ok_or_else(|| GfxError::Backend("Xcb connection handle is null".into()))?;
+                    let conn = d
+                        .connection
+                        .map(|p| p.as_ptr())
+                        .ok_or_else(|| GfxError::Backend("Xcb connection handle is null".into()))?;
                     let loader = ash::khr::xcb_surface::Instance::new(entry, instance);
-                    let info = vk::XcbSurfaceCreateInfoKHR::default().connection(conn).window(w.window.get());
-                    return loader.create_xcb_surface(&info, None).map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
+                    let info = vk::XcbSurfaceCreateInfoKHR::default()
+                        .connection(conn)
+                        .window(w.window.get());
+                    return loader
+                        .create_xcb_surface(&info, None)
+                        .map_err(|e| vk_err("vkCreateXcbSurfaceKHR", e));
                 }
-                Err(GfxError::Backend("the Vulkan instance does not expose VK_KHR_xcb_surface".into()))
+                Err(GfxError::Backend(
+                    "the Vulkan instance does not expose VK_KHR_xcb_surface".into(),
+                ))
             }
             #[cfg(target_os = "linux")]
             (RawDisplayHandle::Wayland(d), RawWindowHandle::Wayland(w)) => {
@@ -481,7 +549,9 @@ pub(crate) unsafe fn create_window_surface(
                 let info = vk::WaylandSurfaceCreateInfoKHR::default()
                     .display(d.display.as_ptr())
                     .surface(w.surface.as_ptr());
-                loader.create_wayland_surface(&info, None).map_err(|e| vk_err("vkCreateWaylandSurfaceKHR", e))
+                loader
+                    .create_wayland_surface(&info, None)
+                    .map_err(|e| vk_err("vkCreateWaylandSurfaceKHR", e))
             }
             #[cfg(target_os = "windows")]
             (_, RawWindowHandle::Win32(w)) => {
@@ -494,13 +564,17 @@ pub(crate) unsafe fn create_window_surface(
                 let info = vk::Win32SurfaceCreateInfoKHR::default()
                     .hinstance(hinstance as isize)
                     .hwnd(w.hwnd.get() as isize);
-                loader.create_win32_surface(&info, None).map_err(|e| vk_err("vkCreateWin32SurfaceKHR", e))
+                loader
+                    .create_win32_surface(&info, None)
+                    .map_err(|e| vk_err("vkCreateWin32SurfaceKHR", e))
             }
             #[cfg(target_os = "macos")]
             (_, RawWindowHandle::AppKit(w)) => {
                 let loader = ash::mvk::macos_surface::Instance::new(entry, instance);
                 let info = vk::MacOSSurfaceCreateInfoMVK::default().view(w.ns_view.as_ptr());
-                loader.create_mac_os_surface(&info, None).map_err(|e| vk_err("vkCreateMacOSSurfaceMVK", e))
+                loader
+                    .create_mac_os_surface(&info, None)
+                    .map_err(|e| vk_err("vkCreateMacOSSurfaceMVK", e))
             }
             _ => {
                 let _ = extent;

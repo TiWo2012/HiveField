@@ -59,7 +59,10 @@ pub fn builtin_agents() -> Vec<Agent> {
         a("crush", "Crush", "crush"),
         a("cody", "Cody", "cody"),
         a("openhands", "OpenHands", "openhands"),
-        Agent { worktree: false, ..a("editor", "Editor", "$EDITOR") },
+        Agent {
+            worktree: false,
+            ..a("editor", "Editor", "$EDITOR")
+        },
     ]
 }
 
@@ -71,7 +74,10 @@ pub fn parse_custom_agents(json: &str) -> Vec<Agent> {
     list.into_iter()
         .filter(|c| !c.id.trim().is_empty() && !c.command.trim().is_empty())
         .map(|c| Agent {
-            label: c.label.filter(|l| !l.trim().is_empty()).unwrap_or_else(|| c.id.clone()),
+            label: c
+                .label
+                .filter(|l| !l.trim().is_empty())
+                .unwrap_or_else(|| c.id.clone()),
             id: c.id.trim().to_string(),
             program: c.command.trim().to_string(),
             args: c.args,
@@ -120,6 +126,7 @@ pub fn save_custom_agents(config_dir: &Path, agents: &[CustomAgent]) -> std::io:
 
 /// Build the custom definition used when editing an existing (built-in or
 /// custom) agent. `None` label keeps the built-in label when overridden.
+#[allow(dead_code)]
 pub fn custom_from_agent(agent: &Agent) -> CustomAgent {
     CustomAgent {
         id: agent.id.clone(),
@@ -134,7 +141,11 @@ pub fn custom_from_agent(agent: &Agent) -> CustomAgent {
 pub fn agent_from_custom(c: &CustomAgent) -> Agent {
     Agent {
         id: c.id.trim().to_string(),
-        label: c.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| c.id.trim().to_string()),
+        label: c
+            .label
+            .clone()
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| c.id.trim().to_string()),
         program: c.command.trim().to_string(),
         args: c.args.clone(),
         worktree: c.worktree,
@@ -143,7 +154,11 @@ pub fn agent_from_custom(c: &CustomAgent) -> Agent {
 
 /// Merge built-ins with a list of raw custom definitions.
 pub fn merge_custom(base: Vec<Agent>, custom: &[CustomAgent]) -> Vec<Agent> {
-    let custom: Vec<Agent> = custom.iter().filter(|c| !c.id.trim().is_empty() && !c.command.trim().is_empty()).map(agent_from_custom).collect();
+    let custom: Vec<Agent> = custom
+        .iter()
+        .filter(|c| !c.id.trim().is_empty() && !c.command.trim().is_empty())
+        .map(agent_from_custom)
+        .collect();
     merge_agents(base, custom)
 }
 
@@ -166,7 +181,7 @@ pub fn agents_path(config_dir: &Path) -> std::path::PathBuf {
 
 pub fn load_agents(config_dir: Option<&Path>) -> Vec<Agent> {
     let custom = config_dir
-        .map(|d| agents_path(d))
+        .map(agents_path)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|text| parse_custom_agents(&text))
         .unwrap_or_default();
@@ -193,7 +208,10 @@ pub fn resolve_program(agent: &Agent, editor: &str) -> (String, Vec<String>) {
 /// Path used for a display title: the agent label unless the program is a
 /// multi-word editor command (label still wins).
 pub fn palette_labels(agent: &Agent) -> (String, String) {
-    (format!("New tab: {}", agent.label), format!("Split right: {}", agent.label))
+    (
+        format!("New tab: {}", agent.label),
+        format!("Split right: {}", agent.label),
+    )
 }
 
 #[cfg(test)]
@@ -204,7 +222,23 @@ mod tests {
     fn builtin_agents_cover_expected_ids_with_unique_ids_and_labels() {
         let agents = builtin_agents();
         let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
-        for want in ["opencode", "pi", "codex", "copilot", "claude", "gemini", "aider", "cursor", "amp", "qwen", "goose", "crush", "cody", "openhands", "editor"] {
+        for want in [
+            "opencode",
+            "pi",
+            "codex",
+            "copilot",
+            "claude",
+            "gemini",
+            "aider",
+            "cursor",
+            "amp",
+            "qwen",
+            "goose",
+            "crush",
+            "cody",
+            "openhands",
+            "editor",
+        ] {
             assert!(ids.contains(&want), "missing agent {want}");
         }
         let mut set = std::collections::HashSet::new();
@@ -245,13 +279,37 @@ mod tests {
 
     #[test]
     fn editor_command_is_resolved_with_arguments() {
-        let editor = builtin_agents().into_iter().find(|a| a.id == "editor").unwrap();
+        let editor = builtin_agents()
+            .into_iter()
+            .find(|a| a.id == "editor")
+            .unwrap();
         assert_eq!(resolve_program(&editor, "vim"), ("vim".to_string(), vec![]));
-        assert_eq!(resolve_program(&editor, "code --wait"), ("code".to_string(), vec!["--wait".to_string()]));
-        let custom = Agent { id: "x".into(), label: "X".into(), program: "$EDITOR".into(), args: vec!["file.txt".into()], worktree: false };
-        assert_eq!(resolve_program(&custom, "nano -w"), ("nano".to_string(), vec!["-w".to_string(), "file.txt".to_string()]));
-        let opencode = builtin_agents().into_iter().find(|a| a.id == "opencode").unwrap();
-        assert_eq!(resolve_program(&opencode, "vim"), ("opencode".to_string(), vec![]));
+        assert_eq!(
+            resolve_program(&editor, "code --wait"),
+            ("code".to_string(), vec!["--wait".to_string()])
+        );
+        let custom = Agent {
+            id: "x".into(),
+            label: "X".into(),
+            program: "$EDITOR".into(),
+            args: vec!["file.txt".into()],
+            worktree: false,
+        };
+        assert_eq!(
+            resolve_program(&custom, "nano -w"),
+            (
+                "nano".to_string(),
+                vec!["-w".to_string(), "file.txt".to_string()]
+            )
+        );
+        let opencode = builtin_agents()
+            .into_iter()
+            .find(|a| a.id == "opencode")
+            .unwrap();
+        assert_eq!(
+            resolve_program(&opencode, "vim"),
+            ("opencode".to_string(), vec![])
+        );
     }
 
     #[test]
@@ -260,34 +318,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(load_agents(Some(&dir)).len(), builtin_agents().len());
-        std::fs::write(agents_path(&dir), r#"[{"id": "local", "command": "local-agent"}]"#).unwrap();
+        std::fs::write(
+            agents_path(&dir),
+            r#"[{"id": "local", "command": "local-agent"}]"#,
+        )
+        .unwrap();
         let agents = load_agents(Some(&dir));
-        assert!(agents.iter().any(|a| a.id == "local" && a.label == "local" && a.program == "local-agent"));
+        assert!(agents
+            .iter()
+            .any(|a| a.id == "local" && a.label == "local" && a.program == "local-agent"));
         assert_eq!(load_agents(None).len(), builtin_agents().len());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn palette_labels_are_descriptive() {
-        let a = Agent { id: "x".into(), label: "My Agent".into(), program: "x".into(), args: vec![], worktree: true };
-        assert_eq!(palette_labels(&a), ("New tab: My Agent".to_string(), "Split right: My Agent".to_string()));
+        let a = Agent {
+            id: "x".into(),
+            label: "My Agent".into(),
+            program: "x".into(),
+            args: vec![],
+            worktree: true,
+        };
+        assert_eq!(
+            palette_labels(&a),
+            (
+                "New tab: My Agent".to_string(),
+                "Split right: My Agent".to_string()
+            )
+        );
     }
 
     #[test]
     fn custom_agent_entries_roundtrip_and_save() {
-        let dir = std::env::temp_dir().join(format!("hivefield-agents-save-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-agents-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let entries = vec![
-            CustomAgent { id: "mybot".into(), label: Some("My Bot".into()), command: "mybot".into(), args: vec!["--fast".into(), "two words".into()], worktree: false },
-            CustomAgent { id: "codex".into(), label: None, command: "codex --yolo".into(), args: vec![], worktree: true },
+            CustomAgent {
+                id: "mybot".into(),
+                label: Some("My Bot".into()),
+                command: "mybot".into(),
+                args: vec!["--fast".into(), "two words".into()],
+                worktree: false,
+            },
+            CustomAgent {
+                id: "codex".into(),
+                label: None,
+                command: "codex --yolo".into(),
+                args: vec![],
+                worktree: true,
+            },
         ];
         save_custom_agents(&dir, &entries).unwrap();
         assert_eq!(load_custom_agents(Some(&dir)), entries);
         assert_eq!(load_custom_agents(None), Vec::new());
         // Custom entries replace built-ins when merged.
         let agents = load_agents(Some(&dir));
-        assert_eq!(agents.iter().find(|a| a.id == "mybot").unwrap().args, vec!["--fast", "two words"]);
-        assert_eq!(agents.iter().find(|a| a.id == "codex").unwrap().program, "codex --yolo");
+        assert_eq!(
+            agents.iter().find(|a| a.id == "mybot").unwrap().args,
+            vec!["--fast", "two words"]
+        );
+        assert_eq!(
+            agents.iter().find(|a| a.id == "codex").unwrap().program,
+            "codex --yolo"
+        );
         let from = custom_from_agent(&agents.iter().find(|a| a.id == "claude").unwrap().clone());
         assert_eq!(from.id, "claude");
         assert_eq!(from.command, "claude");

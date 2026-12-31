@@ -64,8 +64,14 @@ impl PluginCommand {
     /// Palette filter: every whitespace-separated query term must appear
     /// (case-insensitively) in `plugin <id> <name> <title>`.
     pub fn matches(&self, query: &str) -> bool {
-        let hay = format!("plugin {} {} {}", self.plugin_id, self.plugin_name, self.title).to_lowercase();
-        query.split_whitespace().all(|term| hay.contains(&term.to_lowercase()))
+        let hay = format!(
+            "plugin {} {} {}",
+            self.plugin_id, self.plugin_name, self.title
+        )
+        .to_lowercase();
+        query
+            .split_whitespace()
+            .all(|term| hay.contains(&term.to_lowercase()))
     }
 }
 
@@ -88,7 +94,11 @@ pub fn parse_manifest(dir_name: &str, json: &str) -> Option<Vec<PluginCommand>> 
     if object.get("enabled").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let name = object.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
     let id = object
         .get("id")
         .and_then(Value::as_str)
@@ -111,22 +121,43 @@ pub fn parse_manifest(dir_name: &str, json: &str) -> Option<Vec<PluginCommand>> 
         return Some(commands);
     };
     for entry in list {
-        let Some(cmd) = entry.as_object() else { continue };
-        let Some(cmd_id) = cmd.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(cmd) = entry.as_object() else {
             continue;
         };
-        let Some(title) = cmd.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(cmd_id) = cmd
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(title) = cmd
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
         // A command template must be a non-empty string; an empty template
         // would just send a bare newline to the shell.
-        let Some(command) = cmd.get("command").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
+        let Some(command) = cmd
+            .get("command")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        else {
             continue;
         };
         if !seen_ids.insert(cmd_id.to_string()) {
             continue;
         }
-        let description = cmd.get("description").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
+        let description = cmd
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
         commands.push(PluginCommand {
             plugin_id: id.to_string(),
             plugin_name: name.to_string(),
@@ -154,10 +185,20 @@ pub fn discover_plugins(plugins_root: &Path) -> Vec<PluginCommand> {
         if !path.is_dir() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
         dirs.push((name, path));
     }
-    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    dirs.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
 
     let mut seen_plugins = HashSet::new();
     let mut out = Vec::new();
@@ -167,24 +208,37 @@ pub fn discover_plugins(plugins_root: &Path) -> Vec<PluginCommand> {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
-                log::warn!("skipping plugin at {}: cannot read {MANIFEST_FILE}: {e}", dir.display());
+                log::warn!(
+                    "skipping plugin at {}: cannot read {MANIFEST_FILE}: {e}",
+                    dir.display()
+                );
                 continue;
             }
         };
         let Some(commands) = parse_manifest(&dir_name, &text) else {
-            log::warn!("skipping plugin at {}: invalid or disabled manifest", dir.display());
+            log::warn!(
+                "skipping plugin at {}: invalid or disabled manifest",
+                dir.display()
+            );
             continue;
         };
-        let plugin_id = commands.first().map(|c| c.plugin_id.clone()).unwrap_or_else(|| dir_name.clone());
+        let plugin_id = commands
+            .first()
+            .map(|c| c.plugin_id.clone())
+            .unwrap_or_else(|| dir_name.clone());
         // `parse_manifest` defaults the id to the directory name; recover the
         // manifest id for plugins with zero commands to dedupe consistently.
         let effective_id = commands
             .first()
             .map(|c| c.plugin_id.clone())
             .or_else(|| {
-                serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|v| v.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+                serde_json::from_str::<Value>(&text).ok().and_then(|v| {
+                    v.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
             })
             .unwrap_or(plugin_id);
         if !seen_plugins.insert(effective_id) {
@@ -206,7 +260,9 @@ pub fn discover_plugins(plugins_root: &Path) -> Vec<PluginCommand> {
 
 /// Load plugin commands from a config directory (None -> empty list).
 pub fn load_plugins(config_dir: Option<&Path>) -> Vec<PluginCommand> {
-    let Some(dir) = config_dir else { return Vec::new() };
+    let Some(dir) = config_dir else {
+        return Vec::new();
+    };
     discover_plugins(&dir.join(PLUGINS_DIR))
 }
 
@@ -217,13 +273,18 @@ pub fn load_plugins(config_dir: Option<&Path>) -> Vec<PluginCommand> {
 /// empty string (the template should quote it itself if an empty argument is
 /// needed). The result is a command line ready to send to the shell.
 pub fn substitute(template: &str, cwd: Option<&Path>, selection: Option<&str>) -> String {
-    let cwd_text = cwd.map(|p| p.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| ".".to_string());
+    let cwd_text = cwd
+        .map(|p| p.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| ".".to_string());
     let cwd_sub = files::shell_quote(&cwd_text);
     let selection_sub = match selection {
         Some(text) if !text.is_empty() => files::shell_quote(text),
         _ => String::new(),
     };
-    template.replace("{cwd}", &cwd_sub).replace("{selection}", &selection_sub)
+    template
+        .replace("{cwd}", &cwd_sub)
+        .replace("{selection}", &selection_sub)
 }
 
 /// Expand a plugin command for execution: placeholders substituted and a
@@ -270,7 +331,11 @@ pub fn validate_manifest_json(json: &str) -> Result<(), String> {
     let Some(object) = value.as_object() else {
         return Err("manifest must be a JSON object".into());
     };
-    let name = object.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let name = object
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
     if name.is_empty() {
         return Err("plugin needs a non-empty \"name\"".into());
     }
@@ -291,11 +356,25 @@ pub fn validate_manifest_json(json: &str) -> Result<(), String> {
             let Some(cmd) = entry.as_object() else {
                 return Err(format!("command {} must be an object", i + 1));
             };
-            let ok_id = cmd.get("id").and_then(Value::as_str).map(str::trim).is_some_and(|s| !s.is_empty());
-            let ok_title = cmd.get("title").and_then(Value::as_str).map(str::trim).is_some_and(|s| !s.is_empty());
-            let ok_command = cmd.get("command").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+            let ok_id = cmd
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            let ok_title = cmd
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            let ok_command = cmd
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
             if !ok_id || !ok_title || !ok_command {
-                return Err(format!("command {} needs non-empty \"id\", \"title\" and \"command\"", i + 1));
+                return Err(format!(
+                    "command {} needs non-empty \"id\", \"title\" and \"command\"",
+                    i + 1
+                ));
             }
         }
     }
@@ -314,10 +393,20 @@ pub fn list_plugin_manifests(plugins_root: &Path) -> Vec<PluginManifestSummary> 
         if !path.is_dir() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
+            continue;
+        };
         dirs.push((name, path));
     }
-    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    dirs.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
     let mut out = Vec::new();
     for (dir, path) in dirs {
         let manifest_path = path.join(MANIFEST_FILE);
@@ -354,7 +443,10 @@ pub fn list_plugin_manifests(plugins_root: &Path) -> Vec<PluginManifestSummary> 
         let name = string("name").unwrap_or_else(|| dir.clone());
         let version = string("version").unwrap_or_else(|| "0.0.0".into());
         let description = string("description").unwrap_or_default();
-        let enabled = object.and_then(|o| o.get("enabled")).and_then(Value::as_bool).unwrap_or(true);
+        let enabled = object
+            .and_then(|o| o.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         let command_count = object
             .and_then(|o| o.get("commands"))
             .and_then(Value::as_array)
@@ -388,10 +480,12 @@ pub fn write_plugin_manifest(plugins_root: &Path, dir: &str, json: &str) -> Resu
     let value: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
     let pretty = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     let plugin_dir = plugins_root.join(dir);
-    std::fs::create_dir_all(&plugin_dir).map_err(|e| format!("could not create {}: {e}", plugin_dir.display()))?;
+    std::fs::create_dir_all(&plugin_dir)
+        .map_err(|e| format!("could not create {}: {e}", plugin_dir.display()))?;
     let path = plugin_dir.join(MANIFEST_FILE);
     let tmp = plugin_dir.join("plugin.json.tmp");
-    std::fs::write(&tmp, format!("{pretty}\n")).map_err(|e| format!("could not write manifest: {e}"))?;
+    std::fs::write(&tmp, format!("{pretty}\n"))
+        .map_err(|e| format!("could not write manifest: {e}"))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not save manifest: {e}"))?;
     Ok(())
 }
@@ -416,7 +510,10 @@ mod tests {
     fn temp_dir(tag: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("hivefield-nplugins-{tag}-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "hivefield-nplugins-{tag}-{}-{n}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -459,11 +556,18 @@ mod tests {
         assert_eq!(cmds[1].id, "ok");
         assert_eq!(cmds[1].description, "");
         // Missing optional fields: id defaults to the folder, version to 0.0.0.
-        let cmds = parse_manifest("my-plugin", r#"{"name":"Mine","commands":[{"id":"a","title":"A","command":"true"}]}"#).unwrap();
+        let cmds = parse_manifest(
+            "my-plugin",
+            r#"{"name":"Mine","commands":[{"id":"a","title":"A","command":"true"}]}"#,
+        )
+        .unwrap();
         assert_eq!(cmds[0].plugin_id, "my-plugin");
         assert_eq!(cmds[0].plugin_version, "0.0.0");
         // No commands key is valid, just empty.
-        assert_eq!(parse_manifest("empty", r#"{"name":"Empty"}"#).unwrap(), vec![]);
+        assert_eq!(
+            parse_manifest("empty", r#"{"name":"Empty"}"#).unwrap(),
+            vec![]
+        );
         // Invalid manifests are skipped rather than panicking.
         assert!(parse_manifest("x", "not json").is_none());
         assert!(parse_manifest("x", "[]").is_none());
@@ -478,29 +582,75 @@ mod tests {
     fn discovery_skips_invalid_disabled_nested_and_duplicate_plugins() {
         let config = temp_dir("discover");
         let root = config.join(PLUGINS_DIR);
-        write_plugin(&root, "zeta", r#"{"id":"zeta","name":"Zeta","commands":[{"id":"b","title":"B","command":"echo b"}]}"#);
-        write_plugin(&root, "alpha", r#"{"id":"alpha","name":"Alpha","commands":[{"id":"z","title":"Z","command":"echo z"},{"id":"a","title":"A","command":"echo a"}]}"#);
-        write_plugin(&root, "beta", r#"{"id":"alpha","name":"Duplicate id","commands":[{"id":"x","title":"X","command":"echo dup"}]}"#);
+        write_plugin(
+            &root,
+            "zeta",
+            r#"{"id":"zeta","name":"Zeta","commands":[{"id":"b","title":"B","command":"echo b"}]}"#,
+        );
+        write_plugin(
+            &root,
+            "alpha",
+            r#"{"id":"alpha","name":"Alpha","commands":[{"id":"z","title":"Z","command":"echo z"},{"id":"a","title":"A","command":"echo a"}]}"#,
+        );
+        write_plugin(
+            &root,
+            "beta",
+            r#"{"id":"alpha","name":"Duplicate id","commands":[{"id":"x","title":"X","command":"echo dup"}]}"#,
+        );
         write_plugin(&root, "broken", "{ not json");
-        write_plugin(&root, "disabled", r#"{"id":"off","name":"Off","enabled":false,"commands":[{"id":"x","title":"X","command":"echo x"}]}"#);
+        write_plugin(
+            &root,
+            "disabled",
+            r#"{"id":"off","name":"Off","enabled":false,"commands":[{"id":"x","title":"X","command":"echo x"}]}"#,
+        );
         std::fs::create_dir_all(root.join("missing-manifest")).unwrap();
-        write_plugin(&root.join("nested"), "inner", r#"{"id":"inner","name":"Inner","commands":[{"id":"x","title":"X","command":"echo inner"}]}"#);
+        write_plugin(
+            &root.join("nested"),
+            "inner",
+            r#"{"id":"inner","name":"Inner","commands":[{"id":"x","title":"X","command":"echo inner"}]}"#,
+        );
         std::fs::write(root.join("stray.txt"), "not a dir").unwrap();
         // A plugin with no commands still reserves its id for dedupe.
-        write_plugin(&root, "empty", r#"{"id":"gamma","name":"Gamma","commands":[]}"#);
-        write_plugin(&root, "gamma2", r#"{"id":"gamma","name":"Gamma dup","commands":[{"id":"x","title":"X","command":"echo gamma"}]}"#);
+        write_plugin(
+            &root,
+            "empty",
+            r#"{"id":"gamma","name":"Gamma","commands":[]}"#,
+        );
+        write_plugin(
+            &root,
+            "gamma2",
+            r#"{"id":"gamma","name":"Gamma dup","commands":[{"id":"x","title":"X","command":"echo gamma"}]}"#,
+        );
 
         let found = load_plugins(Some(&config));
-        let keys: Vec<(&str, &str)> = found.iter().map(|c| (c.plugin_id.as_str(), c.id.as_str())).collect();
+        let keys: Vec<(&str, &str)> = found
+            .iter()
+            .map(|c| (c.plugin_id.as_str(), c.id.as_str()))
+            .collect();
         assert_eq!(keys, vec![("alpha", "a"), ("alpha", "z"), ("zeta", "b")]);
         // Deterministic regardless of creation order: repeat after rewriting in
         // a different order and compare.
         let dir = temp_dir("order");
         let root2 = dir.join(PLUGINS_DIR);
-        write_plugin(&root2, "c", r#"{"id":"c","name":"C","commands":[{"id":"b","title":"B","command":"echo b"},{"id":"a","title":"A","command":"echo a"}]}"#);
-        write_plugin(&root2, "a", r#"{"id":"a","name":"A","commands":[{"id":"z","title":"Z","command":"echo z"}]}"#);
-        write_plugin(&root2, "b", r#"{"id":"b","name":"B","commands":[{"id":"a","title":"A","command":"echo a"}]}"#);
-        let f1: Vec<_> = load_plugins(Some(&dir)).iter().map(|c| format!("{}:{}", c.plugin_id, c.id)).collect();
+        write_plugin(
+            &root2,
+            "c",
+            r#"{"id":"c","name":"C","commands":[{"id":"b","title":"B","command":"echo b"},{"id":"a","title":"A","command":"echo a"}]}"#,
+        );
+        write_plugin(
+            &root2,
+            "a",
+            r#"{"id":"a","name":"A","commands":[{"id":"z","title":"Z","command":"echo z"}]}"#,
+        );
+        write_plugin(
+            &root2,
+            "b",
+            r#"{"id":"b","name":"B","commands":[{"id":"a","title":"A","command":"echo a"}]}"#,
+        );
+        let f1: Vec<_> = load_plugins(Some(&dir))
+            .iter()
+            .map(|c| format!("{}:{}", c.plugin_id, c.id))
+            .collect();
         assert_eq!(f1, vec!["a:z", "b:a", "c:a", "c:b"]);
         let _ = std::fs::remove_dir_all(&config);
         let _ = std::fs::remove_dir_all(&dir);
@@ -519,16 +669,32 @@ mod tests {
     #[test]
     fn substitution_quotes_cwd_and_selection() {
         let cwd = Path::new("/tmp/my project");
-        assert_eq!(substitute("cd {cwd}", Some(cwd), None), "cd '/tmp/my project'");
-        assert_eq!(substitute("echo {cwd}", Some(Path::new("/tmp/plain")), None), "echo /tmp/plain");
-        assert_eq!(substitute("echo {selection}", None, Some("it's a test")), "echo 'it'\\''s a test'");
-        assert_eq!(substitute("echo {selection}", None, Some("plain")), "echo plain");
+        assert_eq!(
+            substitute("cd {cwd}", Some(cwd), None),
+            "cd '/tmp/my project'"
+        );
+        assert_eq!(
+            substitute("echo {cwd}", Some(Path::new("/tmp/plain")), None),
+            "echo /tmp/plain"
+        );
+        assert_eq!(
+            substitute("echo {selection}", None, Some("it's a test")),
+            "echo 'it'\\''s a test'"
+        );
+        assert_eq!(
+            substitute("echo {selection}", None, Some("plain")),
+            "echo plain"
+        );
         assert_eq!(substitute("echo [{selection}]", None, None), "echo []");
         assert_eq!(substitute("echo [{selection}]", None, Some("")), "echo []");
         assert_eq!(substitute("echo {cwd}", None, None), "echo .");
         // Multiple placeholders and literal braces survive.
         assert_eq!(
-            substitute("grep {selection} {cwd}/{selection} $$", Some(Path::new("/a b")), Some("x y")),
+            substitute(
+                "grep {selection} {cwd}/{selection} $$",
+                Some(Path::new("/a b")),
+                Some("x y")
+            ),
             "grep 'x y' '/a b'/'x y' $$"
         );
     }
@@ -597,7 +763,10 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut opts = SpawnOptions::default_shell(120, 24, Some(cwd.clone()));
         opts.program = "/bin/sh".into();
-        opts.args = vec!["-c".into(), "read line; eval \"$line\"; printf 'PLUGIN-DONE\\n'".into()];
+        opts.args = vec![
+            "-c".into(),
+            "read line; eval \"$line\"; printf 'PLUGIN-DONE\\n'".into(),
+        ];
         let mut session = spawn_session(42, &opts, tx).expect("spawn");
         session.write(expanded.as_bytes());
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -620,7 +789,10 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&out);
         let expected = format!("PLUGIN:{}|a b", cwd.display());
-        assert!(text.contains(&expected), "output: {text:?} (expanded: {expanded:?})");
+        assert!(
+            text.contains(&expected),
+            "output: {text:?} (expanded: {expanded:?})"
+        );
         session.kill();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -636,11 +808,17 @@ mod tests {
             "commands": [{"id": "greet", "title": "Greet", "command": "echo hi"}]
         }"#;
         write_plugin_manifest(&root, "hello", json).unwrap();
-        assert!(load_plugins(Some(&config)).is_empty(), "disabled plugin not loaded");
+        assert!(
+            load_plugins(Some(&config)).is_empty(),
+            "disabled plugin not loaded"
+        );
         let listed = list_plugin_manifests(&root);
         assert_eq!(listed.len(), 1);
         let entry = &listed[0];
-        assert_eq!((entry.dir.as_str(), entry.id.as_str(), entry.name.as_str()), ("hello", "hello", "Hello"));
+        assert_eq!(
+            (entry.dir.as_str(), entry.id.as_str(), entry.name.as_str()),
+            ("hello", "hello", "Hello")
+        );
         assert_eq!(entry.version, "1.0.0");
         assert_eq!(entry.description, "Greeting");
         assert!(!entry.enabled);
@@ -652,7 +830,9 @@ mod tests {
         std::fs::write(broken_dir.join(MANIFEST_FILE), "{ not json").unwrap();
         let listed = list_plugin_manifests(&root);
         assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|e| e.dir == "broken" && e.error.is_some()));
+        assert!(listed
+            .iter()
+            .any(|e| e.dir == "broken" && e.error.is_some()));
         // Validation catches common mistakes; folder names are checked too.
         assert!(validate_manifest_json(json).is_ok());
         assert!(validate_manifest_json("not json").is_err());

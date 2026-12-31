@@ -1,6 +1,7 @@
 //! Commands shared by keyboard shortcuts and the command palette.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(clippy::enum_variant_names)]
 pub enum Command {
     NewTab,
     NewWindow,
@@ -288,7 +289,19 @@ impl Command {
             Command::NextPrompt => "Ctrl+Shift+Down",
             Command::Sidebar => "Ctrl+Shift+L",
             Command::SpecialKeys => "Ctrl+Shift+S",
-            Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::CopyTranscript | Command::SaveTranscript | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv => "",
+            Command::Diagnostics
+            | Command::PersistentSessions
+            | Command::CheckUpdates
+            | Command::CopyLastOutput
+            | Command::CopyLastCommand
+            | Command::RerunLastCommand
+            | Command::CopyTranscript
+            | Command::SaveTranscript
+            | Command::SetNtfyTopic
+            | Command::SetNtfyServer
+            | Command::ReloadConfig
+            | Command::AddDockerEnv
+            | Command::AddSshEnv => "",
             Command::Workspace(n) => match n {
                 1 => "Ctrl+1",
                 2 => "Ctrl+2",
@@ -308,15 +321,23 @@ impl Command {
 
     /// Palette filter: every whitespace-separated term must appear
     /// (case-insensitively) in the label or the shortcut.
+    #[allow(dead_code)]
     pub fn matches(self, query: &str) -> bool {
         let hay = format!("{} {}", self.label(), self.shortcut()).to_lowercase();
-        query.split_whitespace().all(|term| hay.contains(&term.to_lowercase()))
+        query
+            .split_whitespace()
+            .all(|term| hay.contains(&term.to_lowercase()))
     }
 }
 
 /// Commands shown in the palette, in order, filtered by `query`.
+#[allow(dead_code)]
 pub fn palette_items(query: &str) -> Vec<Command> {
-    Command::ALL.iter().copied().filter(|c| c.matches(query)).collect()
+    Command::ALL
+        .iter()
+        .copied()
+        .filter(|c| c.matches(query))
+        .collect()
 }
 
 /// Move a palette selection up/down with wrapping.
@@ -337,7 +358,25 @@ mod tests {
         let mut labels = std::collections::HashSet::new();
         for c in Command::ALL {
             assert!(!c.label().is_empty());
-            if !matches!(c, Command::Diagnostics | Command::PersistentSessions | Command::CheckUpdates | Command::SetNtfyTopic | Command::SetNtfyServer | Command::ReloadConfig | Command::AddDockerEnv | Command::AddSshEnv | Command::GitStageAll | Command::GitCommit | Command::GitDiscard | Command::CopyLastOutput | Command::CopyLastCommand | Command::RerunLastCommand | Command::CopyTranscript | Command::SaveTranscript) {
+            if !matches!(
+                c,
+                Command::Diagnostics
+                    | Command::PersistentSessions
+                    | Command::CheckUpdates
+                    | Command::SetNtfyTopic
+                    | Command::SetNtfyServer
+                    | Command::ReloadConfig
+                    | Command::AddDockerEnv
+                    | Command::AddSshEnv
+                    | Command::GitStageAll
+                    | Command::GitCommit
+                    | Command::GitDiscard
+                    | Command::CopyLastOutput
+                    | Command::CopyLastCommand
+                    | Command::RerunLastCommand
+                    | Command::CopyTranscript
+                    | Command::SaveTranscript
+            ) {
                 assert!(!c.shortcut().is_empty());
             }
             assert!(labels.insert(c.label()), "duplicate label for {c:?}");
@@ -353,38 +392,80 @@ mod tests {
 
     #[test]
     fn filter_is_case_insensitive_and_multi_term() {
-        assert_eq!(palette_items("SPLIT"), vec![Command::SplitRight, Command::SplitDown]);
+        assert_eq!(
+            palette_items("SPLIT"),
+            vec![Command::SplitRight, Command::SplitDown]
+        );
         assert_eq!(palette_items("balance"), vec![Command::BalancePanes]);
         assert_eq!(palette_items("ctrl+shift+a"), vec![Command::BalancePanes]);
         assert_eq!(palette_items("split right"), vec![Command::SplitRight]);
-        assert_eq!(palette_items("zoom"), vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]);
-        assert_eq!(palette_items("git"), vec![Command::Git, Command::GitStageAll, Command::GitCommit, Command::GitDiscard]);
+        assert_eq!(
+            palette_items("zoom"),
+            vec![Command::ZoomIn, Command::ZoomOut, Command::ZoomReset]
+        );
+        assert_eq!(
+            palette_items("git"),
+            vec![
+                Command::Git,
+                Command::GitStageAll,
+                Command::GitCommit,
+                Command::GitDiscard
+            ]
+        );
         assert_eq!(palette_items("settings"), vec![Command::Settings]);
-        assert_eq!(palette_items("file"), vec![Command::Files, Command::ReloadConfig]);
+        assert_eq!(
+            palette_items("file"),
+            vec![Command::Files, Command::ReloadConfig]
+        );
         assert_eq!(palette_items("broadcast"), vec![Command::Broadcast]);
         assert_eq!(palette_items("todo"), vec![Command::Todo]);
         assert_eq!(palette_items("special"), vec![Command::SpecialKeys]);
         assert_eq!(palette_items("diagnostics"), vec![Command::Diagnostics]);
-        assert_eq!(palette_items("check for updates"), vec![Command::CheckUpdates]);
+        assert_eq!(
+            palette_items("check for updates"),
+            vec![Command::CheckUpdates]
+        );
         assert_eq!(palette_items("updates"), vec![Command::CheckUpdates]);
         assert_eq!(palette_items("rename"), vec![Command::RenameTab]);
         assert_eq!(palette_items("workspace 10"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("ctrl+0"), vec![Command::Workspace(10)]);
         assert_eq!(palette_items("workspace").len(), 10);
-        assert_eq!(palette_items("prompt"), vec![Command::PrevPrompt, Command::NextPrompt]);
+        assert_eq!(
+            palette_items("prompt"),
+            vec![Command::PrevPrompt, Command::NextPrompt]
+        );
         assert_eq!(palette_items("sidebar"), vec![Command::Sidebar]);
-        assert_eq!(palette_items("ntfy"), vec![Command::SetNtfyTopic, Command::SetNtfyServer]);
+        assert_eq!(
+            palette_items("ntfy"),
+            vec![Command::SetNtfyTopic, Command::SetNtfyServer]
+        );
         assert_eq!(palette_items("reload"), vec![Command::ReloadConfig]);
         assert_eq!(palette_items("docker"), vec![Command::AddDockerEnv]);
         assert_eq!(palette_items("ssh"), vec![Command::AddSshEnv]);
         assert_eq!(palette_items("new tab"), vec![Command::NewTab]);
-        assert_eq!(palette_items("open directory"), vec![Command::OpenDirectory]);
+        assert_eq!(
+            palette_items("open directory"),
+            vec![Command::OpenDirectory]
+        );
         assert_eq!(palette_items("ctrl+shift+o"), vec![Command::OpenDirectory]);
         assert_eq!(palette_items("ctrl+shift+tab"), vec![Command::PrevTab]);
         assert_eq!(palette_items("rerun"), vec![Command::RerunLastCommand]);
-        assert_eq!(palette_items("last command"), vec![Command::CopyLastOutput, Command::CopyLastCommand, Command::RerunLastCommand]);
-        assert_eq!(palette_items("last command output"), vec![Command::CopyLastOutput]);
-        assert_eq!(palette_items("transcript"), vec![Command::CopyTranscript, Command::SaveTranscript]);
+        assert_eq!(
+            palette_items("last command"),
+            vec![
+                Command::CopyLastOutput,
+                Command::CopyLastCommand,
+                Command::RerunLastCommand
+            ]
+        );
+        assert_eq!(
+            palette_items("last command output"),
+            vec![Command::CopyLastOutput]
+        );
+        assert_eq!(
+            palette_items("transcript"),
+            vec![Command::CopyTranscript, Command::SaveTranscript]
+        );
         assert_eq!(palette_items("scrollback"), Vec::<Command>::new());
         assert!(palette_items("no-such-command").is_empty());
     }

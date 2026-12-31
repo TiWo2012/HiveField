@@ -60,7 +60,12 @@ impl Atlas {
         if self.cursor_y + height + Self::PADDING > self.height {
             return None;
         }
-        let region = AtlasRegion { x: self.cursor_x, y: self.cursor_y, width, height };
+        let region = AtlasRegion {
+            x: self.cursor_x,
+            y: self.cursor_y,
+            width,
+            height,
+        };
         self.cursor_x += need_w;
         self.row_height = self.row_height.max(height + Self::PADDING);
         Some(region)
@@ -73,27 +78,46 @@ impl Atlas {
         for row in 0..region.height {
             let src = (row * region.width * 4) as usize;
             let dst = (((region.y + row) * self.width + region.x) * 4) as usize;
-            self.data[dst..dst + (region.width * 4) as usize].copy_from_slice(&pixels[src..src + (region.width * 4) as usize]);
+            self.data[dst..dst + (region.width * 4) as usize]
+                .copy_from_slice(&pixels[src..src + (region.width * 4) as usize]);
         }
-        self.dirty.push(DirtyRect { x: region.x, y: region.y, width: region.width, height: region.height });
+        self.dirty.push(DirtyRect {
+            x: region.x,
+            y: region.y,
+            width: region.width,
+            height: region.height,
+        });
     }
 
     pub fn take_dirty(&mut self) -> (bool, Vec<DirtyRect>) {
-        (std::mem::take(&mut self.full_dirty), std::mem::take(&mut self.dirty))
+        (
+            std::mem::take(&mut self.full_dirty),
+            std::mem::take(&mut self.dirty),
+        )
     }
 
     /// Merge dirty rects into a bounding box (used by tests/diagnostics).
     pub fn dirty_bounds(&self) -> Option<DirtyRect> {
         let mut iter = self.dirty.iter();
         let first = *iter.next()?;
-        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x + first.width, first.y + first.height);
+        let (mut x0, mut y0, mut x1, mut y1) = (
+            first.x,
+            first.y,
+            first.x + first.width,
+            first.y + first.height,
+        );
         for r in iter {
             x0 = x0.min(r.x);
             y0 = y0.min(r.y);
             x1 = x1.max(r.x + r.width);
             y1 = y1.max(r.y + r.height);
         }
-        Some(DirtyRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+        Some(DirtyRect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        })
     }
 }
 
@@ -142,7 +166,15 @@ mod tests {
         assert_eq!(&a.data[40..48], &[0; 8]);
         let (full, dirty) = a.take_dirty();
         assert!(full);
-        assert_eq!(dirty, vec![DirtyRect { x: 0, y: 0, width: 2, height: 2 }]);
+        assert_eq!(
+            dirty,
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2
+            }]
+        );
         let (full, dirty) = a.take_dirty();
         assert!(!full);
         assert!(dirty.is_empty());
@@ -156,6 +188,14 @@ mod tests {
         let r2 = a.alloc(8, 4).unwrap();
         a.write(r2, &[0; 128]);
         let b = a.dirty_bounds().unwrap();
-        assert_eq!(b, DirtyRect { x: 0, y: 0, width: 13, height: 4 });
+        assert_eq!(
+            b,
+            DirtyRect {
+                x: 0,
+                y: 0,
+                width: 13,
+                height: 4
+            }
+        );
     }
 }

@@ -9,7 +9,7 @@ use hivefield_gfx::{
     TextureUpdate, VertexFormat, VertexStep,
 };
 
-use crate::{GpuBuffer, GpuPipeline, GpuTexture, VkBackend, vk_err};
+use crate::{vk_err, GpuBuffer, GpuPipeline, GpuTexture, VkBackend};
 
 /// Index into [`RenderPasses`]; also the index into a pipeline's variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +90,9 @@ impl RenderPasses {
     }
 
     pub(crate) fn empty() -> Self {
-        Self { passes: [vk::RenderPass::null(); FormatClass::COUNT] }
+        Self {
+            passes: [vk::RenderPass::null(); FormatClass::COUNT],
+        }
     }
 
     pub(crate) unsafe fn destroy(&self, device: &ash::Device) {
@@ -100,7 +102,6 @@ impl RenderPasses {
             }
         }
     }
-
 }
 
 pub(crate) fn push_at<T>(vec: &mut Vec<Option<T>>, id: usize, value: T) {
@@ -110,9 +111,14 @@ pub(crate) fn push_at<T>(vec: &mut Vec<Option<T>>, id: usize, value: T) {
     vec[id] = Some(value);
 }
 
-pub(crate) fn find_memory_type(props: &vk::PhysicalDeviceMemoryProperties, type_bits: u32, wanted: vk::MemoryPropertyFlags) -> Option<u32> {
+pub(crate) fn find_memory_type(
+    props: &vk::PhysicalDeviceMemoryProperties,
+    type_bits: u32,
+    wanted: vk::MemoryPropertyFlags,
+) -> Option<u32> {
     (0..props.memory_type_count).find(|&i| {
-        (type_bits & (1 << i)) != 0 && (props.memory_types[i as usize].property_flags & wanted) == wanted
+        (type_bits & (1 << i)) != 0
+            && (props.memory_types[i as usize].property_flags & wanted) == wanted
     })
 }
 
@@ -131,7 +137,8 @@ pub(crate) unsafe fn begin_one_time(backend: &VkBackend) -> GfxResult<vk::Comman
         .device
         .begin_command_buffer(
             cmd,
-            &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            &vk::CommandBufferBeginInfo::default()
+                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
         )
         .map_err(|e| vk_err("vkBeginCommandBuffer", e))?;
     Ok(cmd)
@@ -152,7 +159,9 @@ pub(crate) unsafe fn end_one_time(backend: &VkBackend, cmd: vk::CommandBuffer) -
         .device
         .queue_wait_idle(backend.queue)
         .map_err(|e| vk_err("vkQueueWaitIdle", e))?;
-    backend.device.free_command_buffers(backend.command_pool, &cmds);
+    backend
+        .device
+        .free_command_buffers(backend.command_pool, &cmds);
     Ok(())
 }
 
@@ -166,7 +175,9 @@ fn buffer_usage(kind: BufferKind) -> vk::BufferUsageFlags {
 
 pub(crate) fn create_buffer(backend: &mut VkBackend, desc: BufferDesc) -> GfxResult<BufferId> {
     if desc.size == 0 {
-        return Err(GfxError::InvalidArgument("buffer size must be non-zero".into()));
+        return Err(GfxError::InvalidArgument(
+            "buffer size must be non-zero".into(),
+        ));
     }
     unsafe {
         let buffer = backend
@@ -185,11 +196,15 @@ pub(crate) fn create_buffer(backend: &mut VkBackend, desc: BufferDesc) -> GfxRes
             req.memory_type_bits,
             vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
         )
-        .ok_or_else(|| GfxError::Backend("no host-visible coherent memory type for buffer".into()))?;
+        .ok_or_else(|| {
+            GfxError::Backend("no host-visible coherent memory type for buffer".into())
+        })?;
         let memory = backend
             .device
             .allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(mem_type),
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(req.size)
+                    .memory_type_index(mem_type),
                 None,
             )
             .map_err(|e| vk_err("vkAllocateMemory", e))?;
@@ -203,18 +218,34 @@ pub(crate) fn create_buffer(backend: &mut VkBackend, desc: BufferDesc) -> GfxRes
             .map_err(|e| vk_err("vkMapMemory", e))? as *mut u8;
         let id = backend.next_id as usize;
         backend.next_id += 1;
-        push_at(&mut backend.buffers, id, GpuBuffer { buffer, memory, mapped, size: desc.size });
+        push_at(
+            &mut backend.buffers,
+            id,
+            GpuBuffer {
+                buffer,
+                memory,
+                mapped,
+                size: desc.size,
+            },
+        );
         Ok(BufferId(id as u32))
     }
 }
 
-pub(crate) fn write_buffer(backend: &mut VkBackend, id: BufferId, offset: u64, data: &[u8]) -> GfxResult<()> {
+pub(crate) fn write_buffer(
+    backend: &mut VkBackend,
+    id: BufferId,
+    offset: u64,
+    data: &[u8],
+) -> GfxResult<()> {
     let buf = backend
         .buffers
         .get(id.0 as usize)
         .and_then(|b| b.as_ref())
         .ok_or_else(|| GfxError::InvalidArgument(format!("unknown buffer {}", id.0)))?;
-    let end = offset.checked_add(data.len() as u64).ok_or_else(|| GfxError::InvalidArgument("buffer write overflow".into()))?;
+    let end = offset
+        .checked_add(data.len() as u64)
+        .ok_or_else(|| GfxError::InvalidArgument("buffer write overflow".into()))?;
     if end > buf.size {
         return Err(GfxError::InvalidArgument(format!(
             "write of {} bytes at offset {offset} exceeds buffer size {}",
@@ -237,7 +268,9 @@ fn vk_format(format: TextureFormat) -> vk::Format {
 
 pub(crate) fn create_texture(backend: &mut VkBackend, desc: TextureDesc) -> GfxResult<TextureId> {
     if desc.width == 0 || desc.height == 0 {
-        return Err(GfxError::InvalidArgument("texture dimensions must be non-zero".into()));
+        return Err(GfxError::InvalidArgument(
+            "texture dimensions must be non-zero".into(),
+        ));
     }
     unsafe {
         let image = backend
@@ -246,7 +279,11 @@ pub(crate) fn create_texture(backend: &mut VkBackend, desc: TextureDesc) -> GfxR
                 &vk::ImageCreateInfo::default()
                     .image_type(vk::ImageType::TYPE_2D)
                     .format(vk_format(desc.format))
-                    .extent(vk::Extent3D { width: desc.width, height: desc.height, depth: 1 })
+                    .extent(vk::Extent3D {
+                        width: desc.width,
+                        height: desc.height,
+                        depth: 1,
+                    })
                     .mip_levels(1)
                     .array_layers(1)
                     .samples(vk::SampleCountFlags::TYPE_1)
@@ -258,13 +295,25 @@ pub(crate) fn create_texture(backend: &mut VkBackend, desc: TextureDesc) -> GfxR
             )
             .map_err(|e| vk_err("vkCreateImage", e))?;
         let req = backend.device.get_image_memory_requirements(image);
-        let mem_type = find_memory_type(&backend.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            .or_else(|| find_memory_type(&backend.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::empty()))
-            .ok_or_else(|| GfxError::Backend("no memory type for texture".into()))?;
+        let mem_type = find_memory_type(
+            &backend.mem_props,
+            req.memory_type_bits,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        )
+        .or_else(|| {
+            find_memory_type(
+                &backend.mem_props,
+                req.memory_type_bits,
+                vk::MemoryPropertyFlags::empty(),
+            )
+        })
+        .ok_or_else(|| GfxError::Backend("no memory type for texture".into()))?;
         let memory = backend
             .device
             .allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(mem_type),
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(req.size)
+                    .memory_type_index(mem_type),
                 None,
             )
             .map_err(|e| vk_err("vkAllocateMemory", e))?;
@@ -321,7 +370,9 @@ pub(crate) fn create_texture(backend: &mut VkBackend, desc: TextureDesc) -> GfxR
                     .set_layouts(&[backend.descriptor_set_layout]),
             )
             .map_err(|e| vk_err("vkAllocateDescriptorSets", e))?[0];
-        let image_info = [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+        let image_info = [vk::DescriptorImageInfo::default()
+            .image_view(view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let sampler_info_desc = [vk::DescriptorImageInfo::default().sampler(sampler)];
         let writes = [
             vk::WriteDescriptorSet::default()
@@ -369,20 +420,28 @@ pub(crate) fn create_texture(backend: &mut VkBackend, desc: TextureDesc) -> GfxR
 
         let id = backend.next_id as usize;
         backend.next_id += 1;
-        push_at(&mut backend.textures, id, GpuTexture {
-            image,
-            memory,
-            view,
-            sampler,
-            set,
-            desc,
-            layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        });
+        push_at(
+            &mut backend.textures,
+            id,
+            GpuTexture {
+                image,
+                memory,
+                view,
+                sampler,
+                set,
+                desc,
+                layout: vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            },
+        );
         Ok(TextureId(id as u32))
     }
 }
 
-pub(crate) fn update_texture(backend: &mut VkBackend, id: TextureId, update: &TextureUpdate<'_>) -> GfxResult<()> {
+pub(crate) fn update_texture(
+    backend: &mut VkBackend,
+    id: TextureId,
+    update: &TextureUpdate<'_>,
+) -> GfxResult<()> {
     let tex = backend
         .textures
         .get_mut(id.0 as usize)
@@ -396,7 +455,8 @@ pub(crate) fn update_texture(backend: &mut VkBackend, id: TextureId, update: &Te
         || update.y + update.height > tex.desc.height
     {
         return Err(GfxError::InvalidArgument(
-            "texture update is out of bounds or the data length does not match width*height*4".into(),
+            "texture update is out of bounds or the data length does not match width*height*4"
+                .into(),
         ));
     }
     let old_layout = tex.layout;
@@ -423,11 +483,16 @@ pub(crate) fn update_texture(backend: &mut VkBackend, id: TextureId, update: &Te
         let mem = backend
             .device
             .allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(mem_type),
+                &vk::MemoryAllocateInfo::default()
+                    .allocation_size(req.size)
+                    .memory_type_index(mem_type),
                 None,
             )
             .map_err(|e| vk_err("vkAllocateMemory", e))?;
-        backend.device.bind_buffer_memory(staging, mem, 0).map_err(|e| vk_err("vkBindBufferMemory", e))?;
+        backend
+            .device
+            .bind_buffer_memory(staging, mem, 0)
+            .map_err(|e| vk_err("vkBindBufferMemory", e))?;
         let mapped = backend
             .device
             .map_memory(mem, 0, req.size, vk::MemoryMapFlags::empty())
@@ -471,8 +536,16 @@ pub(crate) fn update_texture(backend: &mut VkBackend, id: TextureId, update: &Te
                     .base_array_layer(0)
                     .layer_count(1),
             )
-            .image_offset(vk::Offset3D { x: update.x as i32, y: update.y as i32, z: 0 })
-            .image_extent(vk::Extent3D { width: update.width, height: update.height, depth: 1 });
+            .image_offset(vk::Offset3D {
+                x: update.x as i32,
+                y: update.y as i32,
+                z: 0,
+            })
+            .image_extent(vk::Extent3D {
+                width: update.width,
+                height: update.height,
+                depth: 1,
+            });
         backend.device.cmd_copy_buffer_to_image(
             cmd,
             staging,
@@ -521,42 +594,68 @@ fn vk_vertex_format(format: VertexFormat) -> vk::Format {
 
 /// Compile WGSL source to SPIR-V words using naga.
 pub(crate) fn compile_wgsl(source: &str, label: &str) -> GfxResult<(Vec<u32>, String, String)> {
-    let module = naga::front::wgsl::parse_str(source)
-        .map_err(|e| GfxError::Backend(format!("WGSL parse error in pipeline '{label}': {}", e.emit_to_string(source))))?;
-    let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-    let info = validator
-        .validate(&module)
-        .map_err(|e| GfxError::Backend(format!("WGSL validation error in pipeline '{label}': {e:?}")))?;
+    let module = naga::front::wgsl::parse_str(source).map_err(|e| {
+        GfxError::Backend(format!(
+            "WGSL parse error in pipeline '{label}': {}",
+            e.emit_to_string(source)
+        ))
+    })?;
+    let mut validator = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    );
+    let info = validator.validate(&module).map_err(|e| {
+        GfxError::Backend(format!(
+            "WGSL validation error in pipeline '{label}': {e:?}"
+        ))
+    })?;
     let options = naga::back::spv::Options::default();
-    let words = naga::back::spv::write_vec(&module, &info, &options, None)
-        .map_err(|e| GfxError::Backend(format!("SPIR-V generation failed for pipeline '{label}': {e:?}")))?;
+    let words = naga::back::spv::write_vec(&module, &info, &options, None).map_err(|e| {
+        GfxError::Backend(format!(
+            "SPIR-V generation failed for pipeline '{label}': {e:?}"
+        ))
+    })?;
     let vs = module
         .entry_points
         .iter()
         .find(|e| e.stage == naga::ShaderStage::Vertex)
-        .ok_or_else(|| GfxError::InvalidArgument(format!("pipeline '{label}' has no vertex entry point")))?
+        .ok_or_else(|| {
+            GfxError::InvalidArgument(format!("pipeline '{label}' has no vertex entry point"))
+        })?
         .name
         .clone();
     let fs = module
         .entry_points
         .iter()
         .find(|e| e.stage == naga::ShaderStage::Fragment)
-        .ok_or_else(|| GfxError::InvalidArgument(format!("pipeline '{label}' has no fragment entry point")))?
+        .ok_or_else(|| {
+            GfxError::InvalidArgument(format!("pipeline '{label}' has no fragment entry point"))
+        })?
         .name
         .clone();
     Ok((words, vs, fs))
 }
 
-pub(crate) fn create_pipeline(backend: &mut VkBackend, desc: &PipelineDesc<'_>, passes: &RenderPasses) -> GfxResult<PipelineId> {
+pub(crate) fn create_pipeline(
+    backend: &mut VkBackend,
+    desc: &PipelineDesc<'_>,
+    passes: &RenderPasses,
+) -> GfxResult<PipelineId> {
     if desc.sample_count != 1 {
-        return Err(GfxError::Unsupported("only sample_count = 1 is supported".into()));
+        return Err(GfxError::Unsupported(
+            "only sample_count = 1 is supported".into(),
+        ));
     }
     if desc.push_constant_size > 128 {
-        return Err(GfxError::InvalidArgument("push constants are limited to 128 bytes".into()));
+        return Err(GfxError::InvalidArgument(
+            "push constants are limited to 128 bytes".into(),
+        ));
     }
     let (words, vs_name, fs_name) = compile_wgsl(desc.shader_wgsl, desc.label)?;
-    let vs_c = CString::new(vs_name).map_err(|_| GfxError::InvalidArgument("bad entry point name".into()))?;
-    let fs_c = CString::new(fs_name).map_err(|_| GfxError::InvalidArgument("bad entry point name".into()))?;
+    let vs_c = CString::new(vs_name)
+        .map_err(|_| GfxError::InvalidArgument("bad entry point name".into()))?;
+    let fs_c = CString::new(fs_name)
+        .map_err(|_| GfxError::InvalidArgument("bad entry point name".into()))?;
 
     unsafe {
         let module_info = vk::ShaderModuleCreateInfo::default().code(&words);
@@ -644,7 +743,8 @@ pub(crate) fn create_pipeline(backend: &mut VkBackend, desc: &PipelineDesc<'_>, 
                 .color_write_mask(vk::ColorComponentFlags::RGBA),
         };
         let blend_attachments = [blend_attachment];
-        let color_blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
+        let color_blend =
+            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
         let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
         let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
 
@@ -680,7 +780,10 @@ pub(crate) fn create_pipeline(backend: &mut VkBackend, desc: &PipelineDesc<'_>, 
                 .layout(layout)
                 .render_pass(*pass)
                 .subpass(0);
-            match backend.device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) {
+            match backend
+                .device
+                .create_graphics_pipelines(vk::PipelineCache::null(), &[info], None)
+            {
                 Ok(created) => pipelines[i] = created[0],
                 Err((created, e)) => {
                     for p in created {
@@ -705,8 +808,20 @@ pub(crate) fn create_pipeline(backend: &mut VkBackend, desc: &PipelineDesc<'_>, 
         let id = backend.next_id as usize;
         backend.next_id += 1;
         let push_size = desc.push_constant_size;
-        let has_instance = desc.vertex_buffers.iter().any(|b| b.step == VertexStep::PerInstance);
-        push_at(&mut backend.pipelines, id, GpuPipeline { layout, pipelines, push_size, has_instance });
+        let has_instance = desc
+            .vertex_buffers
+            .iter()
+            .any(|b| b.step == VertexStep::PerInstance);
+        push_at(
+            &mut backend.pipelines,
+            id,
+            GpuPipeline {
+                layout,
+                pipelines,
+                push_size,
+                has_instance,
+            },
+        );
         Ok(PipelineId(id as u32))
     }
 }

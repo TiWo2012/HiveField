@@ -70,11 +70,13 @@ fn query_shell_path(shell: &str) -> Option<String> {
 
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new().name("shell-path".into()).spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
-    });
+    let _ = std::thread::Builder::new()
+        .name("shell-path".into())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        });
 
     let deadline = Instant::now() + TIMEOUT;
     loop {
@@ -97,13 +99,16 @@ fn query_shell_path(shell: &str) -> Option<String> {
 /// `PATH` first (so user-installed tools win), followed by the inherited one.
 /// Returns `None` when the shell query fails, leaving the inherited `PATH`.
 pub fn resolved_path() -> Option<String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        if cfg!(target_os = "macos") && std::path::Path::new("/bin/zsh").is_file() {
-            "/bin/zsh".to_string()
-        } else {
-            "/bin/sh".to_string()
-        }
-    });
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") && std::path::Path::new("/bin/zsh").is_file() {
+                "/bin/zsh".to_string()
+            } else {
+                "/bin/sh".to_string()
+            }
+        });
     let shell_path = query_shell_path(&shell)?;
     let current = std::env::var("PATH").unwrap_or_default();
     let merged = merge_paths(&shell_path, &current);
@@ -121,8 +126,14 @@ mod tests {
     #[test]
     fn parse_path_ignores_noise_around_sentinels() {
         let out = format!("welcome banner\n{START}/home/me/.opencode/bin:/usr/bin{END}\nbye\n");
-        assert_eq!(parse_path(&out).as_deref(), Some("/home/me/.opencode/bin:/usr/bin"));
-        assert_eq!(parse_path(&format!("{START}  /bin  {END}")).as_deref(), Some("/bin"));
+        assert_eq!(
+            parse_path(&out).as_deref(),
+            Some("/home/me/.opencode/bin:/usr/bin")
+        );
+        assert_eq!(
+            parse_path(&format!("{START}  /bin  {END}")).as_deref(),
+            Some("/bin")
+        );
         assert_eq!(parse_path("no markers here"), None);
         assert_eq!(parse_path(&format!("{START}{END}")), None);
         assert_eq!(parse_path(&format!("{START}/bin\n/usr/bin{END}")), None);
@@ -132,7 +143,10 @@ mod tests {
     #[test]
     fn merge_paths_puts_shell_entries_first_and_dedupes() {
         assert_eq!(
-            merge_paths("/home/me/.opencode/bin:/usr/bin:/bin", "/usr/local/bin:/usr/bin:/bin"),
+            merge_paths(
+                "/home/me/.opencode/bin:/usr/bin:/bin",
+                "/usr/local/bin:/usr/bin:/bin"
+            ),
             "/home/me/.opencode/bin:/usr/bin:/bin:/usr/local/bin"
         );
         assert_eq!(merge_paths("/a:/b", "/b:/c"), "/a:/b:/c");

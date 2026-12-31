@@ -121,17 +121,17 @@ xvfb-run -a -s "-screen 0 1100x700x24" bash -c '
     xdotool key ctrl+shift+comma; sleep 0.5
     # Click the third theme row (Nord), the font-family next button, then the
     # ligature and desktop-notification checkboxes.
-    # Coordinates assume 10 themes on an 1100x700 window at scale 1:
-    # panel height = 60 + 10*24 + 16 + 10*30 + 30 = 646, top = 27,
-    # theme rows start at top+60 with a 24px step (row 3 centre = 146),
-    # font-family row = top + 60 + 240 + 16 + 30 = 373 (button centre 385),
-    # option checkboxes sit below the font rows: ligatures centre = 565,
-    # notifications centre = 595; plus-x = panel.x(320) + 460 - 46 + 15 = 749.
+    # Coordinates assume 10 themes on an 1100x700 window at scale 1, matching
+    # ui::settings_layout: panel x=320 w=460, y=2 h=696; theme rows start at
+    # panel.y+56 with a 24px step (row 3 centre = 117); font rows start at
+    # panel.y + 56 + 240 + 10 = 308 with a 30px step, so the font-family row
+    # centre is 350, ligatures centre = 530, notifications centre = 560;
+    # plus-x = 320 + 460 - 46 + 15 = 749.
     click() { xdotool mousemove "$1" "$2"; sleep 0.15; xdotool click 1; sleep 0.35; }
-    click 550 146
-    click 749 385
-    click 749 565
-    click 749 595
+    click 550 117
+    click 749 350
+    click 749 530
+    click 749 560
     snap settings.png
     xdotool key Escape; sleep 0.2
     xdotool key ctrl+shift+x; sleep 0.6

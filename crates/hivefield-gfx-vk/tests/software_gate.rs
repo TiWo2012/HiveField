@@ -13,8 +13,11 @@ fn cpu_icd() -> Option<String> {
             return Some(p);
         }
     }
-    let fallback = "/home/xenex/.cache/ms-playwright/chromium-1255/chrome-linux64/vk_swiftshader_icd.json";
-    std::path::Path::new(fallback).exists().then(|| fallback.to_string())
+    let fallback =
+        "/home/xenex/.cache/ms-playwright/chromium-1255/chrome-linux64/vk_swiftshader_icd.json";
+    std::path::Path::new(fallback)
+        .exists()
+        .then(|| fallback.to_string())
 }
 
 #[test]
@@ -27,20 +30,34 @@ fn cpu_device_is_refused_without_the_explicit_flag() {
     std::env::set_var("VK_DRIVER_FILES", &icd);
 
     let refused = VkBackend::new(
-        &VkOptions { allow_software: false, app_name: "hivefield-test".into(), validation: false },
+        &VkOptions {
+            allow_software: false,
+            app_name: "hivefield-test".into(),
+            validation: false,
+        },
         None,
     );
     match refused {
         Ok(_) => panic!("software Vulkan device was accepted without --software-vulkan"),
         Err(e) => {
             let msg = e.to_string();
-            assert!(msg.contains("--software-vulkan"), "error must name the flag: {msg}");
-            assert!(msg.contains("SwiftShader") || msg.contains("llvmpipe") || msg.contains("CPU"), "error should name the device: {msg}");
+            assert!(
+                msg.contains("--software-vulkan"),
+                "error must name the flag: {msg}"
+            );
+            assert!(
+                msg.contains("SwiftShader") || msg.contains("llvmpipe") || msg.contains("CPU"),
+                "error should name the device: {msg}"
+            );
         }
     }
 
     let allowed = VkBackend::new(
-        &VkOptions { allow_software: true, app_name: "hivefield-test".into(), validation: false },
+        &VkOptions {
+            allow_software: true,
+            app_name: "hivefield-test".into(),
+            validation: false,
+        },
         None,
     )
     .expect("explicit software flag must allow the CPU device");
@@ -48,6 +65,13 @@ fn cpu_device_is_refused_without_the_explicit_flag() {
     assert!(info.software, "{info:?}");
     assert!(info.software_allowed, "{info:?}");
     let diag = allowed.diagnostics();
-    assert!(diag.iter().any(|(k, v)| k == "software" && v == "true"), "{diag:?}");
-    assert!(diag.iter().any(|(k, v)| k == "software_allowed" && v == "true"), "{diag:?}");
+    assert!(
+        diag.iter().any(|(k, v)| k == "software" && v == "true"),
+        "{diag:?}"
+    );
+    assert!(
+        diag.iter()
+            .any(|(k, v)| k == "software_allowed" && v == "true"),
+        "{diag:?}"
+    );
 }

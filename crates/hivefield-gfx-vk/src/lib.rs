@@ -9,13 +9,13 @@ mod init;
 mod resources;
 mod surface;
 
-use std::ffi::{CStr, c_void};
+use std::ffi::{c_void, CStr};
 
 use ash::vk;
 use hivefield_gfx::{
     BufferDesc, BufferId, ClearValue, DeviceInfo, DrawCmd, FrameToken, GfxError, GfxResult,
-    PipelineDesc, PipelineId, Rhi, SurfaceId, SurfaceTarget, TextureDesc, TextureId,
-    TextureUpdate, WindowTarget,
+    PipelineDesc, PipelineId, Rhi, SurfaceId, SurfaceTarget, TextureDesc, TextureId, TextureUpdate,
+    WindowTarget,
 };
 
 pub(crate) struct GpuBuffer {
@@ -177,7 +177,11 @@ impl Rhi for VkBackend {
         result
     }
 
-    fn begin_frame(&mut self, surface: SurfaceId, clear: ClearValue) -> GfxResult<Option<FrameToken>> {
+    fn begin_frame(
+        &mut self,
+        surface: SurfaceId,
+        clear: ClearValue,
+    ) -> GfxResult<Option<FrameToken>> {
         surface::begin_frame(self, surface, clear)
     }
 
@@ -207,11 +211,17 @@ impl Rhi for VkBackend {
             ("device".into(), self.info.name.clone()),
             (
                 "api".into(),
-                format!("{}.{}.{}", self.info.api_version.0, self.info.api_version.1, self.info.api_version.2),
+                format!(
+                    "{}.{}.{}",
+                    self.info.api_version.0, self.info.api_version.1, self.info.api_version.2
+                ),
             ),
             ("driver".into(), self.info.driver.clone()),
             ("software".into(), self.info.software.to_string()),
-            ("software_allowed".into(), self.info.software_allowed.to_string()),
+            (
+                "software_allowed".into(),
+                self.info.software_allowed.to_string(),
+            ),
         ];
         out.extend(self.extra_diag.iter().cloned());
         out
@@ -249,8 +259,10 @@ impl Drop for VkBackend {
                 self.device.destroy_pipeline_layout(p.layout, None);
             }
             self.render_passes.destroy(&self.device);
-            self.device.destroy_descriptor_pool(self.descriptor_pool, None);
-            self.device.destroy_descriptor_set_layout(self.descriptor_set_layout, None);
+            self.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
+            self.device
+                .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
             self.device.destroy_command_pool(self.command_pool, None);
             self.device.destroy_device(None);
             if let Some((loader, messenger)) = self.debug_utils.take() {
@@ -271,7 +283,9 @@ pub(crate) fn vk_err(what: &str, e: impl std::fmt::Debug) -> GfxError {
 }
 
 pub(crate) fn cstr_to_string(ptr: &[std::ffi::c_char]) -> String {
-    unsafe { CStr::from_ptr(ptr.as_ptr()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(ptr.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[allow(dead_code)]

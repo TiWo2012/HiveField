@@ -16,16 +16,34 @@ use crate::layout::PaneId;
 pub enum UserEvent {
     /// Wake-up: the pane's [`Session::take_output`] buffer has new bytes.
     /// Coalesced per pane so a flooding PTY can never swamp the event queue.
-    Output { pane: PaneId },
-    Exit { pane: PaneId, code: Option<i32> },
+    Output {
+        pane: PaneId,
+    },
+    Exit {
+        pane: PaneId,
+        code: Option<i32>,
+    },
     /// Result of a background `git status` query for a pane's directory.
-    Git { pane: PaneId, dir: std::path::PathBuf, summary: Option<GitSummary> },
+    Git {
+        pane: PaneId,
+        dir: std::path::PathBuf,
+        summary: Option<GitSummary>,
+    },
     /// Result of a background worktree review/status refresh.
-    Worktree { pane: PaneId, status: crate::worktree::WorktreeStatus },
+    Worktree {
+        pane: PaneId,
+        status: crate::worktree::WorktreeStatus,
+    },
     /// Result of a background commit-log/branch query for the git panel.
-    GitDetails { dir: std::path::PathBuf, details: GitDetails },
+    GitDetails {
+        dir: std::path::PathBuf,
+        details: GitDetails,
+    },
     /// Result of a background network git action (fetch/pull/push).
-    GitAction { action: RemoteAction, result: Result<String, String> },
+    GitAction {
+        action: RemoteAction,
+        result: Result<String, String>,
+    },
     /// A control-API request forwarded from an HTTP connection thread; the UI
     /// thread answers on `reply`.
     ApiRequest {
@@ -36,7 +54,10 @@ pub enum UserEvent {
     },
     /// Result of a background GitHub release check. `manual` is true for the
     /// palette command (always report) and false for the silent startup check.
-    UpdateCheck { result: Result<Option<crate::updater::UpdateInfo>, String>, manual: bool },
+    UpdateCheck {
+        result: Result<Option<crate::updater::UpdateInfo>, String>,
+        manual: bool,
+    },
     /// AccessKit asks for the initial tree, forwards a screen-reader action,
     /// or reports that accessibility was deactivated. Delivered through the
     /// winit proxy by `accesskit_winit::Adapter`.
@@ -110,7 +131,12 @@ struct OutputPipe {
 impl OutputPipe {
     fn new(pane: PaneId, sink: Box<dyn EventSink>) -> Self {
         Self {
-            state: Mutex::new(OutputState { data: Vec::new(), head: 0, wake_pending: false, closed: false }),
+            state: Mutex::new(OutputState {
+                data: Vec::new(),
+                head: 0,
+                wake_pending: false,
+                closed: false,
+            }),
             ready: Condvar::new(),
             sink: Mutex::new(sink),
             pane,
@@ -192,7 +218,10 @@ impl OutputPipe {
     }
 
     fn send(&self, event: UserEvent) {
-        self.sink.lock().unwrap_or_else(|e| e.into_inner()).send(event);
+        self.sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(event);
     }
 }
 
@@ -226,7 +255,10 @@ impl SpawnOptions {
         #[cfg(windows)]
         let program = std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into());
         #[cfg(not(windows))]
-        let program = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        let program = std::env::var("SHELL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "/bin/sh".into());
         Self {
             cols,
             rows,
@@ -242,10 +274,19 @@ impl SpawnOptions {
     }
 }
 
-pub fn spawn_session<S: EventSink>(pane: PaneId, options: &SpawnOptions, sink: S) -> Result<Session, String> {
+pub fn spawn_session<S: EventSink>(
+    pane: PaneId,
+    options: &SpawnOptions,
+    sink: S,
+) -> Result<Session, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
-        .openpty(PtySize { rows: options.rows.max(1), cols: options.cols.max(1), pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize {
+            rows: options.rows.max(1),
+            cols: options.cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
         .map_err(|e| format!("openpty failed: {e}"))?;
 
     let mut cmd = CommandBuilder::new(&options.program);
@@ -258,12 +299,21 @@ pub fn spawn_session<S: EventSink>(pane: PaneId, options: &SpawnOptions, sink: S
     if let Some(cwd) = &options.cwd {
         cmd.cwd(cwd);
     }
-    let child = pair.slave.spawn_command(cmd).map_err(|e| format!("failed to spawn {}: {e}", options.program))?;
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("failed to spawn {}: {e}", options.program))?;
     // Drop the slave side so the PTY reports EOF when the child exits.
     drop(pair.slave);
 
-    let mut reader = pair.master.try_clone_reader().map_err(|e| format!("clone reader failed: {e}"))?;
-    let writer = pair.master.take_writer().map_err(|e| format!("take writer failed: {e}"))?;
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("clone reader failed: {e}"))?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|e| format!("take writer failed: {e}"))?;
 
     let output = Arc::new(OutputPipe::new(pane, Box::new(sink)));
     let reader_output = Arc::clone(&output);
@@ -291,7 +341,13 @@ pub fn spawn_session<S: EventSink>(pane: PaneId, options: &SpawnOptions, sink: S
         })
         .map_err(|e| format!("failed to start reader thread: {e}"))?;
 
-    Ok(Session { master: pair.master, writer, child, exited: false, output })
+    Ok(Session {
+        master: pair.master,
+        writer,
+        child,
+        exited: false,
+        output,
+    })
 }
 
 impl Session {
@@ -318,7 +374,11 @@ impl Session {
         if data.is_empty() {
             return;
         }
-        if let Err(e) = self.writer.write_all(data).and_then(|_| self.writer.flush()) {
+        if let Err(e) = self
+            .writer
+            .write_all(data)
+            .and_then(|_| self.writer.flush())
+        {
             log::warn!("pty write failed: {e}");
         }
     }
@@ -375,7 +435,11 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    fn collect_until_exit(rx: &mpsc::Receiver<UserEvent>, session: &Session, want_pane: PaneId) -> (String, bool) {
+    fn collect_until_exit(
+        rx: &mpsc::Receiver<UserEvent>,
+        session: &Session,
+        want_pane: PaneId,
+    ) -> (String, bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut out = Vec::new();
         let mut exited = false;
@@ -414,7 +478,10 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut opts = SpawnOptions::default_shell(80, 24, None);
         opts.program = "/bin/sh".into();
-        opts.args = vec!["-c".into(), "read line; printf 'got:%s\\n' \"$line\"".into()];
+        opts.args = vec![
+            "-c".into(),
+            "read line; printf 'got:%s\\n' \"$line\"".into(),
+        ];
         let mut session = spawn_session(8, &opts, tx).expect("spawn");
         session.write(b"ping-42\r");
         let (out, _) = collect_until_exit(&rx, &session, 8);
@@ -439,7 +506,9 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let mut opts = SpawnOptions::default_shell(80, 24, None);
         opts.program = "/definitely/not/a/real/program".into();
-        let err = spawn_session(10, &opts, tx).err().expect("spawn should fail");
+        let err = spawn_session(10, &opts, tx)
+            .err()
+            .expect("spawn should fail");
         assert!(err.contains("failed to spawn"), "{err}");
     }
 

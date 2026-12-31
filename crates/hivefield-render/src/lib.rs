@@ -7,5 +7,7 @@ pub mod renderer;
 pub mod theme;
 
 pub use fonts::{CellMetrics, FontRole, Fonts, GlyphEntry, GlyphPart};
-pub use renderer::{Renderer, Rect, TerminalCache, TerminalStyle, TerminalView, ATLAS_SIZE, QUAD_WGSL};
+pub use renderer::{
+    Rect, Renderer, TerminalCache, TerminalStyle, TerminalView, ATLAS_SIZE, QUAD_WGSL,
+};
 pub use theme::{Rgba, Theme};

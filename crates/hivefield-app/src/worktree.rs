@@ -25,16 +25,16 @@ use crate::gitinfo::{self, FileState};
 const LEGACY_DIRS: [&str; 2] = ["hivefield-worktrees", "worktrees"];
 
 const ADJECTIVES: [&str; 32] = [
-    "amber", "brave", "calm", "clever", "crisp", "eager", "fancy", "gentle",
-    "glad", "golden", "happy", "humble", "jolly", "keen", "lively", "lucky",
-    "mellow", "merry", "misty", "nimble", "noble", "plucky", "proud", "quick",
-    "quiet", "rapid", "shiny", "silent", "smooth", "sunny", "swift", "witty",
+    "amber", "brave", "calm", "clever", "crisp", "eager", "fancy", "gentle", "glad", "golden",
+    "happy", "humble", "jolly", "keen", "lively", "lucky", "mellow", "merry", "misty", "nimble",
+    "noble", "plucky", "proud", "quick", "quiet", "rapid", "shiny", "silent", "smooth", "sunny",
+    "swift", "witty",
 ];
 const ANIMALS: [&str; 32] = [
-    "badger", "beaver", "crane", "deer", "dingo", "dolphin", "eagle", "falcon",
-    "ferret", "fox", "gecko", "heron", "ibex", "koala", "lemur", "lynx",
-    "marten", "moose", "otter", "owl", "panda", "puffin", "quail", "rabbit",
-    "raven", "seal", "shark", "sloth", "sparrow", "tiger", "walrus", "wombat",
+    "badger", "beaver", "crane", "deer", "dingo", "dolphin", "eagle", "falcon", "ferret", "fox",
+    "gecko", "heron", "ibex", "koala", "lemur", "lynx", "marten", "moose", "otter", "owl", "panda",
+    "puffin", "quail", "rabbit", "raven", "seal", "shark", "sloth", "sparrow", "tiger", "walrus",
+    "wombat",
 ];
 
 /// Sanitized directory name for a repository path, shared by worktree names
@@ -105,15 +105,25 @@ static NAME_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Current local time as `HHMM-DD`, falling back to UTC if `date` is missing.
 pub fn now_timestamp() -> String {
-    if let Ok(output) = Command::new("date").arg("+%H%M-%d").stdin(Stdio::null()).output() {
+    if let Ok(output) = Command::new("date")
+        .arg("+%H%M-%d")
+        .stdin(Stdio::null())
+        .output()
+    {
         if output.status.success() {
             let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if s.len() == 7 && s.as_bytes()[4] == b'-' && s.bytes().filter(|b| *b != b'-').all(|b| b.is_ascii_digit()) {
+            if s.len() == 7
+                && s.as_bytes()[4] == b'-'
+                && s.bytes().filter(|b| *b != b'-').all(|b| b.is_ascii_digit())
+            {
                 return s;
             }
         }
     }
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let days = secs / 86_400;
     let rem = secs % 86_400;
     let (hh, mm) = (rem / 3600, (rem % 3600) / 60);
@@ -123,8 +133,17 @@ pub fn now_timestamp() -> String {
 }
 
 /// Pure candidate path for a worktree, given timestamp and adjective/animal.
-pub fn worktree_path(base_dir: &Path, repo: &Path, timestamp: &str, adjective: &str, animal: &str) -> PathBuf {
-    base_dir.join(format!("{}-{timestamp}-{adjective}-{animal}", repo_dir_name(repo)))
+pub fn worktree_path(
+    base_dir: &Path,
+    repo: &Path,
+    timestamp: &str,
+    adjective: &str,
+    animal: &str,
+) -> PathBuf {
+    base_dir.join(format!(
+        "{}-{timestamp}-{adjective}-{animal}",
+        repo_dir_name(repo)
+    ))
 }
 
 /// Pick a fresh worktree path under `base_dir`, checking the filesystem and
@@ -141,7 +160,9 @@ pub fn allocate_worktree_path(base_dir: &Path, repo: &Path, timestamp: &str) -> 
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(1);
         seed ^= (std::process::id() as u64).rotate_left(17)
-            ^ NAME_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            ^ NAME_COUNTER
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let adjective = ADJECTIVES[(seed as usize) % ADJECTIVES.len()];
         let animal = ANIMALS[((seed >> 32) as usize) % ANIMALS.len()];
         let path = worktree_path(base_dir, repo, timestamp, adjective, animal);
@@ -158,7 +179,8 @@ pub fn create_worktree(repo: &Path, path: &Path) -> Result<(), String> {
         return Err(format!("worktree path already exists: {}", path.display()));
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
     let output = Command::new("git")
         .arg("-C")
@@ -172,7 +194,11 @@ pub fn create_worktree(repo: &Path, path: &Path) -> Result<(), String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let msg = stderr.trim();
-        let msg = if msg.is_empty() { "git worktree add failed".to_string() } else { msg.lines().last().unwrap_or(msg).to_string() };
+        let msg = if msg.is_empty() {
+            "git worktree add failed".to_string()
+        } else {
+            msg.lines().last().unwrap_or(msg).to_string()
+        };
         cleanup_empty_parent(path);
         return Err(msg);
     }
@@ -204,7 +230,11 @@ fn main_repo_for(from: &Path) -> Option<PathBuf> {
         return None;
     }
     let raw = PathBuf::from(raw);
-    let common = if raw.is_absolute() { raw } else { from.join(raw) };
+    let common = if raw.is_absolute() {
+        raw
+    } else {
+        from.join(raw)
+    };
     let common = common.canonicalize().unwrap_or(common);
     if common.file_name().and_then(|s| s.to_str()) != Some(".git") {
         return None;
@@ -231,14 +261,20 @@ fn resolve_repo(repo: &Path, path: &Path) -> PathBuf {
 /// force-deleted, and never if they are really a main repository or contain
 /// the process's current directory.
 fn safe_to_force_delete(path: &Path, repo: &Path) -> bool {
-    let Some(parent) = path.parent() else { return false };
-    let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
     let parent_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let legacy = LEGACY_DIRS.contains(&parent_name);
     if !legacy && !is_managed_name(name) {
         return false;
     }
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return false;
     }
@@ -307,7 +343,8 @@ pub fn remove_worktree(repo: &Path, path: &Path) -> Result<bool, String> {
         }
         // Stale worktree directory (e.g. git bookkeeping was already pruned):
         // force-delete it, then let git prune its bookkeeping.
-        std::fs::remove_dir_all(path).map_err(|e| format!("could not remove {}: {e}", path.display()))?;
+        std::fs::remove_dir_all(path)
+            .map_err(|e| format!("could not remove {}: {e}", path.display()))?;
         let _ = Command::new("git")
             .arg("-C")
             .arg(&repo)
@@ -389,13 +426,20 @@ impl WorktreeStatus {
             if !out.is_empty() {
                 out.push_str(" · ");
             }
-            out.push_str(&format!("{files} file{}", if files == 1 { "" } else { "s" }));
+            out.push_str(&format!(
+                "{files} file{}",
+                if files == 1 { "" } else { "s" }
+            ));
         }
         if out.is_empty() {
             if self.stale {
                 "stale".to_string()
             } else if self.commits > 0 {
-                format!("{} commit{}", self.commits, if self.commits == 1 { "" } else { "s" })
+                format!(
+                    "{} commit{}",
+                    self.commits,
+                    if self.commits == 1 { "" } else { "s" }
+                )
             } else {
                 "clean".to_string()
             }
@@ -422,6 +466,7 @@ impl WorktreeStatus {
     }
 
     /// Plain-text summary used by reviews, prompts and API responses.
+    #[allow(dead_code)]
     pub fn review_summary(&self) -> String {
         let mut lines = Vec::new();
         lines.push(format!("Worktree: {}", self.name));
@@ -440,7 +485,10 @@ impl WorktreeStatus {
             lines.push("Kept: pane close will keep this worktree".to_string());
         }
         for f in &self.files {
-            lines.push(format!("  {} {} (+{} -{})", f.status, f.path, f.insertions, f.deletions));
+            lines.push(format!(
+                "  {} {} (+{} -{})",
+                f.status, f.path, f.insertions, f.deletions
+            ));
         }
         lines.join("\n")
     }
@@ -498,12 +546,18 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
         let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(if err.is_empty() { format!("git {} failed", args.join(" ")) } else { err })
+        Err(if err.is_empty() {
+            format!("git {} failed", args.join(" "))
+        } else {
+            err
+        })
     }
 }
 
 fn count_untracked_lines(path: &Path) -> u32 {
-    let Ok(bytes) = std::fs::read(path) else { return 0 };
+    let Ok(bytes) = std::fs::read(path) else {
+        return 0;
+    };
     if bytes.is_empty() {
         return 0;
     }
@@ -593,9 +647,15 @@ pub fn inspect_worktree(repo: &Path, path: &Path) -> WorktreeStatus {
         status.dirty = false;
     }
     status.head = git_stdout(path, &["rev-parse", "HEAD"]).ok();
-    if let (Some(head), Ok(main_head)) = (&status.head, git_stdout(&status.repo, &["rev-parse", "HEAD"])) {
+    if let (Some(head), Ok(main_head)) = (
+        &status.head,
+        git_stdout(&status.repo, &["rev-parse", "HEAD"]),
+    ) {
         if *head != main_head {
-            if let Ok(count) = git_stdout(path, &["rev-list", "--count", &format!("{main_head}..{head}")]) {
+            if let Ok(count) = git_stdout(
+                path,
+                &["rev-list", "--count", &format!("{main_head}..{head}")],
+            ) {
                 status.commits = count.parse().unwrap_or(0);
             }
         }
@@ -616,14 +676,19 @@ pub fn commit_worktree(repo: &Path, path: &Path, message: &str) -> Result<String
 /// changes and cherry-picking every commit the worktree has ahead of main,
 /// then removing the clean worktree. On cherry-pick failure the main checkout
 /// is left untouched (`cherry-pick --abort`).
-pub fn land_worktree(repo: &Path, path: &Path, message: Option<&str>) -> Result<LandResult, String> {
+pub fn land_worktree(
+    repo: &Path,
+    path: &Path,
+    message: Option<&str>,
+) -> Result<LandResult, String> {
     if !path.is_dir() {
         return Err(format!("worktree no longer exists: {}", path.display()));
     }
     let main = main_repo_for(path)
         .or_else(|| main_repo_for(repo))
         .unwrap_or_else(|| repo.to_path_buf());
-    if main.canonicalize().ok() == Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf())) {
+    if main.canonicalize().ok() == Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+    {
         return Err("refusing to land a worktree into itself".into());
     }
     let dirty = worktree_is_dirty(path);
@@ -631,9 +696,14 @@ pub fn land_worktree(repo: &Path, path: &Path, message: Option<&str>) -> Result<
     if dirty {
         let default_msg = format!(
             "Land changes from {}",
-            path.file_name().and_then(|s| s.to_str()).unwrap_or("worktree")
+            path.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("worktree")
         );
-        let msg = message.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&default_msg);
+        let msg = message
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&default_msg);
         commit_worktree(&main, path, msg)?;
         committed_dirty = true;
     }
@@ -678,7 +748,10 @@ pub fn land_worktree(repo: &Path, path: &Path, message: Option<&str>) -> Result<
         commits: n,
         committed_dirty,
         removed,
-        summary: format!("Landed {n} commit{} into main checkout", if n == 1 { "" } else { "s" }),
+        summary: format!(
+            "Landed {n} commit{} into main checkout",
+            if n == 1 { "" } else { "s" }
+        ),
     })
 }
 
@@ -707,7 +780,12 @@ pub fn remove_worktree_outcome(repo: &Path, path: &Path, kept: bool) -> CloseOut
             dirty: status.dirty,
             stale: status.stale,
             discarded_changes: discarded,
-            reason: if discarded { "discarded uncommitted changes" } else { "removed" }.to_string(),
+            reason: if discarded {
+                "discarded uncommitted changes"
+            } else {
+                "removed"
+            }
+            .to_string(),
         },
         Err(e) => CloseOutcome {
             path: path.to_path_buf(),
@@ -724,6 +802,7 @@ pub fn remove_worktree_outcome(repo: &Path, path: &Path, kept: bool) -> CloseOut
 
 /// Find managed worktree directories under `base_dir` whose git link is
 /// missing/broken (stale leftovers from crashes or deleted repos).
+#[allow(dead_code)]
 pub fn find_stale_worktrees(base_dir: &Path) -> Vec<WorktreeStatus> {
     let mut roots = vec![base_dir.to_path_buf()];
     for legacy in LEGACY_DIRS {
@@ -734,7 +813,9 @@ pub fn find_stale_worktrees(base_dir: &Path) -> Vec<WorktreeStatus> {
     }
     let mut out = Vec::new();
     for root in roots {
-        let Ok(entries) = std::fs::read_dir(&root) else { continue };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -742,7 +823,9 @@ pub fn find_stale_worktrees(base_dir: &Path) -> Vec<WorktreeStatus> {
             if !managed {
                 continue;
             }
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
             if !meta.is_dir() || meta.file_type().is_symlink() {
                 continue;
             }
@@ -774,7 +857,8 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("hivefield-wt-{tag}-{}-{n}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-wt-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -782,8 +866,17 @@ mod tests {
 
     #[test]
     fn worktree_path_is_repo_timestamp_adjective_animal_under_base() {
-        let path = worktree_path(Path::new("/tmp"), Path::new("/work/my project"), "1430-20", "brave", "otter");
-        assert_eq!(path, Path::new("/tmp").join("my-project-1430-20-brave-otter"));
+        let path = worktree_path(
+            Path::new("/tmp"),
+            Path::new("/work/my project"),
+            "1430-20",
+            "brave",
+            "otter",
+        );
+        assert_eq!(
+            path,
+            Path::new("/tmp").join("my-project-1430-20-brave-otter")
+        );
         assert!(is_managed_name("my-project-1430-20-brave-otter"));
         assert!(!is_managed_name("my-project"));
         assert!(!is_managed_name("notes-1234-56-notadj-otter"));
@@ -792,16 +885,28 @@ mod tests {
 
     #[test]
     fn resolve_base_dir_defaults_to_tmp_and_expands_home() {
-        assert_eq!(resolve_base_dir(""), PathBuf::from(DEFAULT_WORKTREE_BASE_DIR));
-        assert_eq!(resolve_base_dir("  "), PathBuf::from(DEFAULT_WORKTREE_BASE_DIR));
+        assert_eq!(
+            resolve_base_dir(""),
+            PathBuf::from(DEFAULT_WORKTREE_BASE_DIR)
+        );
+        assert_eq!(
+            resolve_base_dir("  "),
+            PathBuf::from(DEFAULT_WORKTREE_BASE_DIR)
+        );
         assert_eq!(resolve_base_dir("/var/tmp"), PathBuf::from("/var/tmp"));
         assert_eq!(resolve_base_dir("~"), dirs::home_dir().unwrap());
-        assert_eq!(resolve_base_dir("~/wt"), dirs::home_dir().unwrap().join("wt"));
+        assert_eq!(
+            resolve_base_dir("~/wt"),
+            dirs::home_dir().unwrap().join("wt")
+        );
     }
 
     #[test]
     fn repo_dir_name_sanitizes_and_falls_back() {
-        assert_eq!(repo_dir_name(Path::new("/srv/hive-field_2.0")), "hive-field_2.0");
+        assert_eq!(
+            repo_dir_name(Path::new("/srv/hive-field_2.0")),
+            "hive-field_2.0"
+        );
         assert_eq!(repo_dir_name(Path::new("/srv/a b&c")), "a-b-c");
         assert_eq!(repo_dir_name(Path::new("/")), "repo");
         assert_eq!(repo_dir_name(Path::new("")), "repo");
@@ -830,12 +935,21 @@ mod tests {
         let ts = now_timestamp();
         assert_eq!(ts.len(), 7, "{ts}");
         assert_eq!(ts.as_bytes()[4], b'-');
-        assert!(ts.bytes().filter(|b| *b != b'-').all(|b| b.is_ascii_digit()));
+        assert!(ts
+            .bytes()
+            .filter(|b| *b != b'-')
+            .all(|b| b.is_ascii_digit()));
     }
 
     #[test]
     fn create_and_remove_worktree_in_real_repo_when_git_available() {
-        let Some(_) = Command::new("git").arg("--version").stdin(Stdio::null()).output().ok().filter(|o| o.status.success()) else {
+        let Some(_) = Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+        else {
             return;
         };
         let root = temp_dir("real");
@@ -872,7 +986,9 @@ mod tests {
         assert!(wt.is_dir());
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
         // Existing paths are never overwritten.
-        assert!(create_worktree(&repo, &wt).unwrap_err().contains("already exists"));
+        assert!(create_worktree(&repo, &wt)
+            .unwrap_err()
+            .contains("already exists"));
         // The worktree shares history but is detached and isolated from the repo.
         std::fs::write(wt.join("agent.txt"), "changes\n").unwrap();
         assert!(!repo.join("agent.txt").exists());
@@ -882,7 +998,12 @@ mod tests {
         assert!(dirty, "uncommitted changes should be reported as discarded");
         assert!(!wt.exists());
         // Git's worktree list no longer mentions it.
-        let list = Command::new("git").arg("-C").arg(&repo).args(["worktree", "list", "--porcelain"]).output().unwrap();
+        let list = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["worktree", "list", "--porcelain"])
+            .output()
+            .unwrap();
         let list = String::from_utf8_lossy(&list.stdout);
         assert!(!list.contains(&wt.to_string_lossy().to_string()));
 
@@ -907,7 +1028,12 @@ mod tests {
     }
 
     fn git_available() -> bool {
-        Command::new("git").arg("--version").stdin(Stdio::null()).output().map(|o| o.status.success()).unwrap_or(false)
+        Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
     }
 
     fn init_repo(repo: &Path) -> bool {
@@ -1024,7 +1150,9 @@ mod tests {
 
     #[test]
     fn inspect_worktree_reports_clean_dirty_stats_and_files() {
-        let Some((root, repo, base)) = fixture_repo("inspect") else { return };
+        let Some((root, repo, base)) = fixture_repo("inspect") else {
+            return;
+        };
         let wt = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &wt).expect("worktree created");
         let clean = inspect_worktree(&repo, &wt);
@@ -1057,7 +1185,9 @@ mod tests {
 
     #[test]
     fn commit_and_land_cherry_pick_into_main_checkout() {
-        let Some((root, repo, base)) = fixture_repo("land") else { return };
+        let Some((root, repo, base)) = fixture_repo("land") else {
+            return;
+        };
         let wt = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &wt).expect("worktree created");
         // Committed work in the detached worktree.
@@ -1071,8 +1201,14 @@ mod tests {
         assert!(result.committed_dirty);
         assert!(result.removed);
         assert!(!wt.exists());
-        assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "two\n");
-        assert_eq!(std::fs::read_to_string(repo.join("b.txt")).unwrap(), "new file\n");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "two\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("b.txt")).unwrap(),
+            "new file\n"
+        );
         // Two new commits on main plus the original initial commit.
         let count = git_stdout(&repo, &["rev-list", "--count", "HEAD"]).unwrap();
         assert_eq!(count, "3");
@@ -1083,7 +1219,9 @@ mod tests {
 
     #[test]
     fn land_worktree_with_no_changes_is_a_noop() {
-        let Some((root, repo, base)) = fixture_repo("land-noop") else { return };
+        let Some((root, repo, base)) = fixture_repo("land-noop") else {
+            return;
+        };
         let wt = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &wt).expect("worktree created");
         let result = land_worktree(&repo, &wt, None).unwrap();
@@ -1096,7 +1234,9 @@ mod tests {
 
     #[test]
     fn find_stale_worktrees_flags_broken_managed_directories() {
-        let Some((root, repo, base)) = fixture_repo("stale-scan") else { return };
+        let Some((root, repo, base)) = fixture_repo("stale-scan") else {
+            return;
+        };
         let good = allocate_worktree_path(&base, &repo, "1015-20");
         create_worktree(&repo, &good).expect("worktree created");
         let bad = base.join("repo-1015-20-brave-otter");

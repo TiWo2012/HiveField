@@ -38,14 +38,19 @@ pub fn parse_numstat(text: &str) -> Vec<FileStat> {
             continue;
         }
         let mut parts = line.splitn(3, '\t');
-        let (Some(ins), Some(del), Some(raw_path)) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(ins), Some(del), Some(raw_path)) = (parts.next(), parts.next(), parts.next())
+        else {
             continue;
         };
         let insertions = ins.parse::<u32>().unwrap_or(0);
         let deletions = del.parse::<u32>().unwrap_or(0);
         let path = numstat_destination(raw_path);
         if !path.is_empty() {
-            out.push(FileStat { path, insertions, deletions });
+            out.push(FileStat {
+                path,
+                insertions,
+                deletions,
+            });
         }
     }
     out
@@ -70,7 +75,10 @@ pub fn numstat_destination(raw: &str) -> String {
                     let prefix = &raw[..open];
                     let suffix = &raw[close + 1..];
                     let inside = &raw[open + 1..close];
-                    let new_inside = inside.split_once(" => ").map(|(_, n)| n.trim()).unwrap_or(inside);
+                    let new_inside = inside
+                        .split_once(" => ")
+                        .map(|(_, n)| n.trim())
+                        .unwrap_or(inside);
                     return format!("{prefix}{new_inside}{suffix}");
                 }
             }
@@ -82,12 +90,16 @@ pub fn numstat_destination(raw: &str) -> String {
 
 /// Read `git diff --numstat HEAD` for the repository containing `dir`.
 pub fn diff_numstat(dir: &Path) -> Vec<FileStat> {
-    let Ok(repo) = require_repo(dir) else { return Vec::new() };
+    let Ok(repo) = require_repo(dir) else {
+        return Vec::new();
+    };
     if let Ok(out) = git_run(&repo, &["diff", "--numstat", "HEAD"]) {
         return parse_numstat(&out);
     }
     // Unborn branch (or a repo without HEAD): fall back to the index diff.
-    git_run(&repo, &["diff", "--numstat", "--cached"]).map(|out| parse_numstat(&out)).unwrap_or_default()
+    git_run(&repo, &["diff", "--numstat", "--cached"])
+        .map(|out| parse_numstat(&out))
+        .unwrap_or_default()
 }
 
 impl ChangedFile {
@@ -259,18 +271,22 @@ pub fn parse_status_v2(text: &str) -> GitSummary {
                         }
                     }
                 }
-                "branch.oid" => {
-                    if value == "(initial)" {
-                        s.detached = false;
-                    }
+                "branch.oid" if value == "(initial)" => {
+                    s.detached = false;
                 }
+                "branch.oid" => {}
                 _ => {}
             }
             continue;
         }
         if let Some(path) = line.strip_prefix("? ") {
             s.untracked += 1;
-            s.files.push(ChangedFile { path: unquote(path), index: '?', worktree: '?', state: FileState::Untracked });
+            s.files.push(ChangedFile {
+                path: unquote(path),
+                index: '?',
+                worktree: '?',
+                state: FileState::Untracked,
+            });
             continue;
         }
         if let Some(path) = line.strip_prefix("! ") {
@@ -303,7 +319,12 @@ pub fn parse_status_v2(text: &str) -> GitSummary {
             let path = unquote(path);
             if kind == Some('u') {
                 s.conflicted += 1;
-                s.files.push(ChangedFile { path, index: x, worktree: y, state: FileState::Conflicted });
+                s.files.push(ChangedFile {
+                    path,
+                    index: x,
+                    worktree: y,
+                    state: FileState::Conflicted,
+                });
                 continue;
             }
             let mut any = false;
@@ -325,7 +346,12 @@ pub fn parse_status_v2(text: &str) -> GitSummary {
                 FileState::Staged
             };
             if any {
-                s.files.push(ChangedFile { path, index: x, worktree: y, state });
+                s.files.push(ChangedFile {
+                    path,
+                    index: x,
+                    worktree: y,
+                    state,
+                });
             }
         }
     }
@@ -395,7 +421,13 @@ fn git_run(repo: &Path, args: &[&str]) -> Result<String, String> {
     } else {
         let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Err(if !err.is_empty() { err } else if !out.is_empty() { out } else { format!("git {} failed", args.join(" ")) })
+        Err(if !err.is_empty() {
+            err
+        } else if !out.is_empty() {
+            out
+        } else {
+            format!("git {} failed", args.join(" "))
+        })
     }
 }
 
@@ -536,7 +568,10 @@ pub fn checkout(dir: &Path, target: &str, create: bool) -> Result<String, String
 pub fn checkout_remote(dir: &Path, remote_name: &str) -> Result<String, String> {
     let remote = validate_ref(remote_name)?;
     let repo = require_repo(dir)?;
-    let local = remote.split_once('/').map(|(_, rest)| rest).unwrap_or(remote);
+    let local = remote
+        .split_once('/')
+        .map(|(_, rest)| rest)
+        .unwrap_or(remote);
     let local = validate_ref(local)?;
     let local_ref = format!("refs/heads/{local}");
     let exists = git_run(&repo, &["rev-parse", "--verify", "--quiet", &local_ref]).is_ok();
@@ -556,7 +591,11 @@ pub fn remote(dir: &Path, action: RemoteAction) -> Result<String, String> {
         RemoteAction::Fetch => git_run(&repo, &["fetch", "--all", "--prune"]),
         RemoteAction::Pull => git_run(&repo, &["pull", "--ff-only"]),
         RemoteAction::Push => {
-            let has_upstream = git_run(&repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
+            let has_upstream = git_run(
+                &repo,
+                &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            )
+            .is_ok();
             if has_upstream {
                 git_run(&repo, &["push"])
             } else {
@@ -631,7 +670,11 @@ pub fn parse_branches(out: &str, current: Option<String>) -> GitBranches {
             remote.push(branch);
         }
     }
-    GitBranches { current, local, remote }
+    GitBranches {
+        current,
+        local,
+        remote,
+    }
 }
 
 /// Read recent commits and branch lists for the git panel. Blocking; call
@@ -641,9 +684,18 @@ pub fn read_details(dir: &Path) -> GitDetails {
         return GitDetails::default();
     };
     let log_format = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%ct%x1f%D%x1f%s%x1e";
-    let commits = git_run(&repo, &["log", "--date-order", "--max-count=150", log_format, "--all"])
-        .map(|out| parse_log(&out))
-        .unwrap_or_default();
+    let commits = git_run(
+        &repo,
+        &[
+            "log",
+            "--date-order",
+            "--max-count=150",
+            log_format,
+            "--all",
+        ],
+    )
+    .map(|out| parse_log(&out))
+    .unwrap_or_default();
     let current = git_run(&repo, &["symbolic-ref", "--short", "-q", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
@@ -658,7 +710,11 @@ pub fn read_details(dir: &Path) -> GitDetails {
         ],
     )
     .map(|out| parse_branches(&out, current.clone()))
-    .unwrap_or(GitBranches { current, local: Vec::new(), remote: Vec::new() });
+    .unwrap_or(GitBranches {
+        current,
+        local: Vec::new(),
+        remote: Vec::new(),
+    });
     GitDetails { commits, branches }
 }
 
@@ -715,12 +771,23 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         assert_eq!(s.upstream.as_deref(), Some("origin/feature/native"));
         assert_eq!((s.ahead, s.behind), (2, 1));
         // staged: M., MM, A., R. = 4 ; unstaged: .M, MM = 2 ; untracked 1 ; conflicted 1
-        assert_eq!((s.staged, s.unstaged, s.untracked, s.conflicted), (4, 2, 1, 1));
+        assert_eq!(
+            (s.staged, s.unstaged, s.untracked, s.conflicted),
+            (4, 2, 1, 1)
+        );
         assert_eq!(s.changes(), 8);
         // `both.txt` counts once as staged and once as unstaged, so there are
         // 7 distinct files.
         assert_eq!(s.files.len(), 7);
-        assert_eq!(s.files[0], ChangedFile { path: "src/main.rs".into(), index: 'M', worktree: '.', state: FileState::Staged });
+        assert_eq!(
+            s.files[0],
+            ChangedFile {
+                path: "src/main.rs".into(),
+                index: 'M',
+                worktree: '.',
+                state: FileState::Staged
+            }
+        );
         assert_eq!(s.files[1].state, FileState::Unstaged);
         // Paths with spaces survive.
         assert_eq!(s.files[3].path, "new file.txt");
@@ -779,8 +846,18 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         let root = std::env::temp_dir().join(format!("hivefield-git-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let git = |args: &[&str]| Command::new("git").arg("-C").arg(&root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        let Ok(init) = git(&["init", "-q", "-b", "main"]) else { return };
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        };
+        let Ok(init) = git(&["init", "-q", "-b", "main"]) else {
+            return;
+        };
         if !init.success() {
             return;
         }
@@ -799,7 +876,8 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         assert_eq!(s.unstaged, 1);
         assert_eq!(s.files[0].state, FileState::Unstaged);
         // Non-repo directories return None.
-        let outside = std::env::temp_dir().join(format!("hivefield-git-none-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("hivefield-git-none-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).unwrap();
         // (Only assert when the temp dir isn't itself inside a repository.)
@@ -812,11 +890,22 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
 
     #[test]
     fn git_actions_stage_commit_and_discard_in_a_real_repository() {
-        let root = std::env::temp_dir().join(format!("hivefield-git-actions-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("hivefield-git-actions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let run = |args: &[&str]| Command::new("git").arg("-C").arg(&root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        let Ok(init) = run(&["init", "-q", "-b", "main"]) else { return };
+        let run = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+        };
+        let Ok(init) = run(&["init", "-q", "-b", "main"]) else {
+            return;
+        };
         if !init.success() {
             return;
         }
@@ -837,10 +926,14 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         std::fs::write(root.join("a.txt"), "three\n").unwrap();
         std::fs::write(root.join("untracked.txt"), "keep\n").unwrap();
         discard_tracked_changes(&root).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "two\n"
+        );
         assert!(root.join("untracked.txt").exists());
         // Outside a repository the actions report an error.
-        let outside = std::env::temp_dir().join(format!("hivefield-git-actions-none-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("hivefield-git-actions-none-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).unwrap();
         if find_repo_dir(&outside).is_none() {
@@ -856,8 +949,22 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         let text = "12\t3\tsrc/main.rs\n-\t-\tassets/logo.png\n5\t0\tdir/{old => new}.rs\n2\t1\told name.txt => new name.txt\n";
         let stats = parse_numstat(text);
         assert_eq!(stats.len(), 4);
-        assert_eq!(stats[0], FileStat { path: "src/main.rs".into(), insertions: 12, deletions: 3 });
-        assert_eq!(stats[1], FileStat { path: "assets/logo.png".into(), insertions: 0, deletions: 0 });
+        assert_eq!(
+            stats[0],
+            FileStat {
+                path: "src/main.rs".into(),
+                insertions: 12,
+                deletions: 3
+            }
+        );
+        assert_eq!(
+            stats[1],
+            FileStat {
+                path: "assets/logo.png".into(),
+                insertions: 0,
+                deletions: 0
+            }
+        );
         assert_eq!(stats[2].path, "dir/new.rs");
         assert_eq!(stats[3].path, "new name.txt");
         assert_eq!(numstat_destination("a/{b => c}/d.txt"), "a/c/d.txt");
@@ -869,7 +976,10 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         let commits = parse_log(log);
         assert_eq!(commits.len(), 2);
         assert_eq!(commits[0].short_hash, "aaaaaaa");
-        assert_eq!(commits[0].parents, vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]);
+        assert_eq!(
+            commits[0].parents,
+            vec!["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+        );
         assert_eq!(commits[0].refs, vec!["HEAD -> main", "tag: v1"]);
         assert_eq!(commits[0].subject, "Merge thing");
         assert!(commits[1].parents.is_empty());
@@ -924,7 +1034,9 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         std::fs::write(root.join("a.txt"), "a1\n").unwrap();
         std::fs::write(root.join("b.txt"), "b1\n").unwrap();
         commit_all(&root, "init").unwrap();
-        let first = String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout).trim().to_string();
+        let first = String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout)
+            .trim()
+            .to_string();
         let details = read_details(&root);
         assert_eq!(details.commits.len(), 1);
         assert_eq!(details.branches.local.len(), 1);
@@ -946,20 +1058,31 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         assert!(!root.join("new.txt").exists());
 
         checkout(&root, "feature", true).unwrap();
-        assert_eq!(read_status(&root).unwrap().branch.as_deref(), Some("feature"));
+        assert_eq!(
+            read_status(&root).unwrap().branch.as_deref(),
+            Some("feature")
+        );
         checkout(&root, "main", false).unwrap();
         commit_all(&root, "second").unwrap();
-        let second = String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout).trim().to_string();
+        let second =
+            String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout)
+                .trim()
+                .to_string();
         assert_ne!(second, first);
         rollback(&root, &first, ResetMode::Soft).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b2\n");
         rollback(&root, &first, ResetMode::Hard).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b1\n");
-        let head = String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout).trim().to_string();
+        let head = String::from_utf8_lossy(&run_in(&root, &["rev-parse", "HEAD"]).unwrap().stdout)
+            .trim()
+            .to_string();
         assert_eq!(head, first);
 
-        let _ = std::fs::create_dir_all(&remote_dir).unwrap();
-        if !run_in(&remote_dir, &["init", "--bare", "-q"]).map(|o| o.status.success()).unwrap_or(false) {
+        std::fs::create_dir_all(&remote_dir).unwrap();
+        if !run_in(&remote_dir, &["init", "--bare", "-q"])
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
             let _ = std::fs::remove_dir_all(&base);
             return;
         }
@@ -970,7 +1093,15 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
         let push_ref = run_in(&remote_dir, &["rev-parse", "--verify", "refs/heads/main"]).unwrap();
         assert!(push_ref.status.success(), "first push publishes the branch");
 
-        let Ok(clone) = run_in(&base, &["clone", "-q", &remote_path, other.to_string_lossy().as_ref()]) else {
+        let Ok(clone) = run_in(
+            &base,
+            &[
+                "clone",
+                "-q",
+                &remote_path,
+                other.to_string_lossy().as_ref(),
+            ],
+        ) else {
             let _ = std::fs::remove_dir_all(&base);
             return;
         };
@@ -984,7 +1115,10 @@ u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict.txt
             let s = read_status(&root).unwrap();
             assert!(s.behind >= 1);
             remote(&root, RemoteAction::Pull).unwrap();
-            assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "from-other\n");
+            assert_eq!(
+                std::fs::read_to_string(root.join("b.txt")).unwrap(),
+                "from-other\n"
+            );
         }
         let _ = std::fs::remove_dir_all(&base);
     }

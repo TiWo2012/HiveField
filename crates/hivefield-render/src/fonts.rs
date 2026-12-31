@@ -8,7 +8,10 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
-use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, Weight};
+use cosmic_text::{
+    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent,
+    Weight,
+};
 use hivefield_gfx::{AddressMode, FilterMode, TextureDesc, TextureFormat};
 
 use crate::atlas::Atlas;
@@ -36,12 +39,12 @@ impl Hasher for FastHasher {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            self.add(u64::from_le_bytes(chunk.try_into().unwrap()));
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.add(u64::from_le_bytes(*chunk));
         }
         let mut rest = 0u64;
-        for (i, &b) in chunks.remainder().iter().enumerate() {
+        for (i, &b) in remainder.iter().enumerate() {
             rest |= (b as u64) << (i * 8);
         }
         self.add(rest);
@@ -238,7 +241,11 @@ impl Fonts {
             .filter(|f| f.monospaced)
             .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
             .collect();
-        names.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+        names.sort_by(|a, b| {
+            a.to_lowercase()
+                .cmp(&b.to_lowercase())
+                .then_with(|| a.cmp(b))
+        });
         names.dedup();
         names
     }
@@ -247,7 +254,12 @@ impl Fonts {
         self.glyphs.len() + self.single.len()
     }
 
-    fn attrs_for<'a>(family_name: Option<&'a str>, role: FontRole, weight: u16, italic: bool) -> Attrs<'a> {
+    fn attrs_for<'a>(
+        family_name: Option<&'a str>,
+        role: FontRole,
+        weight: u16,
+        italic: bool,
+    ) -> Attrs<'a> {
         let family = match (family_name, role) {
             (Some(name), _) => Family::Name(name),
             (None, FontRole::Terminal) => Family::Monospace,
@@ -264,6 +276,7 @@ impl Fonts {
     ///
     /// `px` is the font size in pixels. `atlas_full` is set when the atlas had
     /// no room, telling the caller to reset the cache and atlas and retry.
+    #[allow(clippy::too_many_arguments)]
     pub fn glyph(
         &mut self,
         atlas: &mut Atlas,
@@ -277,11 +290,23 @@ impl Fonts {
         let px10 = (px * 10.0).round() as u32;
         let mut chars = text.chars();
         if let (Some(ch), None) = (chars.next(), chars.next()) {
-            let single_key = SingleGlyphKey { role, ch, px10, weight, italic };
+            let single_key = SingleGlyphKey {
+                role,
+                ch,
+                px10,
+                weight,
+                italic,
+            };
             if let Some(entry) = self.single.get(&single_key) {
                 return entry.clone();
             }
-            let key = GlyphKey { role, text: text.into(), px10, weight, italic };
+            let key = GlyphKey {
+                role,
+                text: text.into(),
+                px10,
+                weight,
+                italic,
+            };
             let entry = self.rasterize(atlas, &key, px, atlas_full);
             let rc = Rc::new(entry);
             if !*atlas_full {
@@ -289,7 +314,13 @@ impl Fonts {
             }
             return rc;
         }
-        let key = GlyphKey { role, text: text.into(), px10, weight, italic };
+        let key = GlyphKey {
+            role,
+            text: text.into(),
+            px10,
+            weight,
+            italic,
+        };
         if let Some(entry) = self.glyphs.get(&key) {
             return entry.clone();
         }
@@ -304,7 +335,13 @@ impl Fonts {
         rc
     }
 
-    fn rasterize(&mut self, atlas: &mut Atlas, key: &GlyphKey, px: f32, atlas_full: &mut bool) -> GlyphEntry {
+    fn rasterize(
+        &mut self,
+        atlas: &mut Atlas,
+        key: &GlyphKey,
+        px: f32,
+        atlas_full: &mut bool,
+    ) -> GlyphEntry {
         let family_name = self.families[key.role.index()].clone();
         let attrs = Self::attrs_for(family_name.as_deref(), key.role, key.weight, key.italic);
         let line_height = px * 1.4;
@@ -313,7 +350,10 @@ impl Fonts {
         buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
         let Some(run) = buffer.layout_runs().next() else {
-            return GlyphEntry { parts: Vec::new(), advance: 0.0 };
+            return GlyphEntry {
+                parts: Vec::new(),
+                advance: 0.0,
+            };
         };
         let advance = run.line_w;
         let mut parts = Vec::new();
@@ -325,7 +365,10 @@ impl Fonts {
             let cluster = (glyph.start, glyph.end);
             let physical = glyph.physical((0.0, 0.0), 1.0);
             let _ = baseline;
-            let Some(image) = self.swash.get_image(&mut self.font_system, physical.cache_key) else {
+            let Some(image) = self
+                .swash
+                .get_image(&mut self.font_system, physical.cache_key)
+            else {
                 continue;
             };
             let (w, h) = (image.placement.width, image.placement.height);
@@ -350,7 +393,7 @@ impl Fonts {
                     SwashContent::Color => image.data.clone(),
                     SwashContent::SubpixelMask => {
                         let mut px = Vec::with_capacity((w * h * 4) as usize);
-                        for chunk in image.data.chunks_exact(3) {
+                        for chunk in image.data.as_chunks::<3>().0 {
                             let m = chunk[0].max(chunk[1]).max(chunk[2]);
                             px.extend_from_slice(&[m, m, m, 255]);
                         }
@@ -377,10 +420,15 @@ impl Fonts {
             let uv = match self.atlas_glyphs.get(&pending.cache_key) {
                 Some(glyph) => glyph.uv,
                 None => {
-                    let Some(pixels) = pending.pixels else { continue };
+                    let Some(pixels) = pending.pixels else {
+                        continue;
+                    };
                     let Some(region) = atlas.alloc(pending.w, pending.h) else {
                         *atlas_full = true;
-                        return GlyphEntry { parts: Vec::new(), advance };
+                        return GlyphEntry {
+                            parts: Vec::new(),
+                            advance,
+                        };
                     };
                     atlas.write(region, &pixels);
                     let inv_w = 1.0 / atlas.width as f32;
@@ -391,7 +439,8 @@ impl Fonts {
                         (region.x + region.width) as f32 * inv_w,
                         (region.y + region.height) as f32 * inv_h,
                     ];
-                    self.atlas_glyphs.insert(pending.cache_key, AtlasGlyph { uv });
+                    self.atlas_glyphs
+                        .insert(pending.cache_key, AtlasGlyph { uv });
                     uv
                 }
             };
@@ -408,7 +457,15 @@ impl Fonts {
     }
 
     /// Advance width of a single-line string in the given role/size.
-    pub fn measure(&mut self, role: FontRole, text: &str, px: f32, weight: u16, italic: bool, atlas: &mut Atlas) -> f32 {
+    pub fn measure(
+        &mut self,
+        role: FontRole,
+        text: &str,
+        px: f32,
+        weight: u16,
+        italic: bool,
+        atlas: &mut Atlas,
+    ) -> f32 {
         let mut width = 0.0;
         let mut full = false;
         for ch in text.chars() {
@@ -423,16 +480,35 @@ impl Fonts {
     /// Metrics for a fixed-pitch terminal grid: cell width from the terminal
     /// font's `M` advance, cell height = `px * line_height` rounded up, ascent
     /// from the shaped baseline.
-    pub fn cell_metrics(&mut self, atlas: &mut Atlas, px: f32, weight: u16, line_height: f32) -> CellMetrics {
-        let key = MetricsKey { role: FontRole::Terminal, px10: (px * 10.0).round() as u32, weight };
+    pub fn cell_metrics(
+        &mut self,
+        atlas: &mut Atlas,
+        px: f32,
+        weight: u16,
+        line_height: f32,
+    ) -> CellMetrics {
+        let key = MetricsKey {
+            role: FontRole::Terminal,
+            px10: (px * 10.0).round() as u32,
+            weight,
+        };
         let (width, ascent) = match self.metrics.get(&key) {
             Some(m) => (m.width, m.ascent),
             None => {
                 let mut full = false;
-                let entry = self.glyph(atlas, FontRole::Terminal, "M", px, weight, false, &mut full);
-                let width = if entry.advance > 0.0 { entry.advance } else { px * 0.6 };
+                let entry =
+                    self.glyph(atlas, FontRole::Terminal, "M", px, weight, false, &mut full);
+                let width = if entry.advance > 0.0 {
+                    entry.advance
+                } else {
+                    px * 0.6
+                };
                 // Baseline: bottom of the M bitmap sits on the baseline.
-                let ascent = entry.parts.iter().map(|p| p.offset[1] + p.size[1]).fold(0.0f32, f32::max);
+                let ascent = entry
+                    .parts
+                    .iter()
+                    .map(|p| p.offset[1] + p.size[1])
+                    .fold(0.0f32, f32::max);
                 let ascent = if ascent > 0.0 { ascent } else { px * 0.8 };
                 if !full {
                     self.metrics.insert(key, CachedMetrics { width, ascent });
@@ -441,7 +517,11 @@ impl Fonts {
             }
         };
         let height = (px * line_height).max(px).ceil();
-        CellMetrics { width, height, ascent }
+        CellMetrics {
+            width,
+            height,
+            ascent,
+        }
     }
 
     /// UTF-8 baseline metrics for the UI font at `px`, for positioning text
@@ -449,8 +529,16 @@ impl Fonts {
     pub fn ui_baseline(&mut self, atlas: &mut Atlas, px: f32, weight: u16) -> f32 {
         let mut full = false;
         let entry = self.glyph(atlas, FontRole::Ui, "Mg", px, weight, false, &mut full);
-        let bottom = entry.parts.iter().map(|p| p.offset[1] + p.size[1]).fold(0.0f32, f32::max);
-        if bottom > 0.0 { bottom.max(px * 0.8) } else { px * 0.8 }
+        let bottom = entry
+            .parts
+            .iter()
+            .map(|p| p.offset[1] + p.size[1])
+            .fold(0.0f32, f32::max);
+        if bottom > 0.0 {
+            bottom.max(px * 0.8)
+        } else {
+            px * 0.8
+        }
     }
 
     pub fn atlas_desc(width: u32, height: u32) -> TextureDesc {
@@ -473,11 +561,27 @@ mod tests {
         let mut fonts = Fonts::new();
         let mut atlas = Atlas::new(1024, 1024);
         let mut full = false;
-        let first = fonts.glyph(&mut atlas, FontRole::Terminal, "ab", 16.0, 400, false, &mut full);
+        let first = fonts.glyph(
+            &mut atlas,
+            FontRole::Terminal,
+            "ab",
+            16.0,
+            400,
+            false,
+            &mut full,
+        );
         assert!(!full);
         let after_first = fonts.atlas_glyphs.len();
         assert_eq!(after_first, 2, "two glyph bitmaps for 'a' and 'b'");
-        let second = fonts.glyph(&mut atlas, FontRole::Terminal, "ac", 16.0, 400, false, &mut full);
+        let second = fonts.glyph(
+            &mut atlas,
+            FontRole::Terminal,
+            "ac",
+            16.0,
+            400,
+            false,
+            &mut full,
+        );
         assert!(!full);
         // 'a' is reused from the atlas; only 'c' adds a new bitmap.
         assert_eq!(fonts.atlas_glyphs.len(), after_first + 1);
@@ -491,18 +595,47 @@ mod tests {
         let mut fonts = Fonts::new();
         let mut atlas = Atlas::new(1024, 1024);
         let mut full = false;
-        let single = fonts.glyph(&mut atlas, FontRole::Terminal, "a", 16.0, 400, false, &mut full);
+        let single = fonts.glyph(
+            &mut atlas,
+            FontRole::Terminal,
+            "a",
+            16.0,
+            400,
+            false,
+            &mut full,
+        );
         assert!(!full);
-        let entry = Rc::new(GlyphEntry { parts: single.parts.clone(), advance: single.advance });
+        let entry = Rc::new(GlyphEntry {
+            parts: single.parts.clone(),
+            advance: single.advance,
+        });
         for i in 0..MAX_RUN_CACHE {
             fonts.glyphs.insert(
-                GlyphKey { role: FontRole::Terminal, text: format!("run{i}").into(), px10: 160, weight: 400, italic: false },
+                GlyphKey {
+                    role: FontRole::Terminal,
+                    text: format!("run{i}").into(),
+                    px10: 160,
+                    weight: 400,
+                    italic: false,
+                },
                 entry.clone(),
             );
         }
-        fonts.glyph(&mut atlas, FontRole::Terminal, "zz", 16.0, 400, false, &mut full);
+        fonts.glyph(
+            &mut atlas,
+            FontRole::Terminal,
+            "zz",
+            16.0,
+            400,
+            false,
+            &mut full,
+        );
         assert!(!full);
         assert!(fonts.glyphs.len() <= MAX_RUN_CACHE);
-        assert_eq!(fonts.single.len(), 1, "single-char cache survives run eviction");
+        assert_eq!(
+            fonts.single.len(),
+            1,
+            "single-char cache survives run eviction"
+        );
     }
 }

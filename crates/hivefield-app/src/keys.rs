@@ -7,18 +7,28 @@ use crate::commands::Command;
 
 /// Global shortcut using the built-in default keybindings. Returns `None` if
 /// the chord is not a hiveField shortcut and should go to the shell.
+#[allow(dead_code)]
 pub fn shortcut(key: &WKey, mods: ModifiersState) -> Option<Command> {
     crate::keybindings::Keybindings::default().resolve(key, mods)
 }
 
 /// Global shortcut with user overrides applied.
-pub fn shortcut_with(key: &WKey, mods: ModifiersState, bindings: &crate::keybindings::Keybindings) -> Option<Command> {
+pub fn shortcut_with(
+    key: &WKey,
+    mods: ModifiersState,
+    bindings: &crate::keybindings::Keybindings,
+) -> Option<Command> {
     bindings.resolve(key, mods)
 }
 
 /// Convert a winit key event into a terminal key + modifiers.
 pub fn to_terminal_key(key: &WKey, mods: ModifiersState) -> Option<(Key, Mods)> {
-    let m = Mods::new(mods.shift_key(), mods.alt_key(), mods.control_key(), mods.super_key());
+    let m = Mods::new(
+        mods.shift_key(),
+        mods.alt_key(),
+        mods.control_key(),
+        mods.super_key(),
+    );
     match key {
         WKey::Named(named) => {
             let k = match named {
@@ -61,7 +71,10 @@ pub fn to_terminal_key(key: &WKey, mods: ModifiersState) -> Option<(Key, Mods)> 
         WKey::Character(s) => {
             let c = s.chars().next()?;
             // Shift is already reflected in the produced character.
-            Some((Key::Char(c), Mods::new(false, mods.alt_key(), mods.control_key(), mods.super_key())))
+            Some((
+                Key::Char(c),
+                Mods::new(false, mods.alt_key(), mods.control_key(), mods.super_key()),
+            ))
         }
         _ => None,
     }
@@ -86,9 +99,18 @@ mod tests {
         assert_eq!(shortcut(&ch("n"), ctrl_shift()), Some(Command::NewWindow));
         assert_eq!(shortcut(&ch("d"), ctrl_shift()), Some(Command::SplitRight));
         assert_eq!(shortcut(&ch("E"), ctrl_shift()), Some(Command::SplitDown));
-        assert_eq!(shortcut(&ch("a"), ctrl_shift()), Some(Command::BalancePanes));
-        assert_eq!(shortcut(&ch("m"), ctrl_shift()), Some(Command::MaximizePane));
-        assert_eq!(shortcut(&ch("M"), ctrl_shift()), Some(Command::MaximizePane));
+        assert_eq!(
+            shortcut(&ch("a"), ctrl_shift()),
+            Some(Command::BalancePanes)
+        );
+        assert_eq!(
+            shortcut(&ch("m"), ctrl_shift()),
+            Some(Command::MaximizePane)
+        );
+        assert_eq!(
+            shortcut(&ch("M"), ctrl_shift()),
+            Some(Command::MaximizePane)
+        );
         assert_eq!(shortcut(&ch("w"), ctrl_shift()), Some(Command::ClosePane));
         assert_eq!(shortcut(&ch("P"), ctrl_shift()), Some(Command::Palette));
         assert_eq!(shortcut(&ch(","), ctrl_shift()), Some(Command::Settings));
@@ -96,7 +118,10 @@ mod tests {
         assert_eq!(shortcut(&ch("<"), ctrl_shift()), Some(Command::Settings));
         assert_eq!(shortcut(&ch("f"), ctrl_shift()), Some(Command::Find));
         assert_eq!(shortcut(&ch("G"), ctrl_shift()), Some(Command::Git));
-        assert_eq!(shortcut(&ch("O"), ctrl_shift()), Some(Command::OpenDirectory));
+        assert_eq!(
+            shortcut(&ch("O"), ctrl_shift()),
+            Some(Command::OpenDirectory)
+        );
         assert_eq!(shortcut(&ch("X"), ctrl_shift()), Some(Command::Files));
         assert_eq!(shortcut(&ch("b"), ctrl_shift()), Some(Command::Broadcast));
         assert_eq!(shortcut(&ch("U"), ctrl_shift()), Some(Command::Todo));
@@ -115,26 +140,65 @@ mod tests {
 
     #[test]
     fn named_key_shortcuts() {
-        assert_eq!(shortcut(&WKey::Named(NamedKey::Tab), ModifiersState::CONTROL), Some(Command::NextTab));
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::Tab), ModifiersState::CONTROL),
+            Some(Command::NextTab)
+        );
         for (key, slot) in [("1", 1), ("5", 5), ("9", 9), ("0", 10)] {
-            assert_eq!(shortcut(&ch(key), ModifiersState::CONTROL), Some(Command::Workspace(slot)));
+            assert_eq!(
+                shortcut(&ch(key), ModifiersState::CONTROL),
+                Some(Command::Workspace(slot))
+            );
         }
         // Ctrl+Shift+digit is not a workspace switch.
         assert_eq!(shortcut(&ch("1"), ctrl_shift()), None);
         // Plain Ctrl+V also pastes; Shift and Alt variants do not.
-        assert_eq!(shortcut(&ch("v"), ModifiersState::CONTROL), Some(Command::Paste));
-        assert_eq!(shortcut(&ch("V"), ModifiersState::CONTROL), Some(Command::Paste));
-        assert_eq!(shortcut(&ch("v"), ModifiersState::CONTROL | ModifiersState::ALT), None);
+        assert_eq!(
+            shortcut(&ch("v"), ModifiersState::CONTROL),
+            Some(Command::Paste)
+        );
+        assert_eq!(
+            shortcut(&ch("V"), ModifiersState::CONTROL),
+            Some(Command::Paste)
+        );
+        assert_eq!(
+            shortcut(&ch("v"), ModifiersState::CONTROL | ModifiersState::ALT),
+            None
+        );
         // Multi-character key events don't match.
         assert_eq!(shortcut(&ch("12"), ModifiersState::CONTROL), None);
-        assert_eq!(shortcut(&WKey::Named(NamedKey::Tab), ctrl_shift()), Some(Command::PrevTab));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::PageUp), ctrl_shift()), Some(Command::PrevTab));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::PageDown), ctrl_shift()), Some(Command::NextTab));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::Home), ctrl_shift()), Some(Command::ScrollTop));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::End), ctrl_shift()), Some(Command::ScrollBottom));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::ArrowUp), ctrl_shift()), Some(Command::PrevPrompt));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::ArrowDown), ctrl_shift()), Some(Command::NextPrompt));
-        assert_eq!(shortcut(&WKey::Named(NamedKey::F1), ModifiersState::empty()), Some(Command::Help));
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::Tab), ctrl_shift()),
+            Some(Command::PrevTab)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::PageUp), ctrl_shift()),
+            Some(Command::PrevTab)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::PageDown), ctrl_shift()),
+            Some(Command::NextTab)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::Home), ctrl_shift()),
+            Some(Command::ScrollTop)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::End), ctrl_shift()),
+            Some(Command::ScrollBottom)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::ArrowUp), ctrl_shift()),
+            Some(Command::PrevPrompt)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::ArrowDown), ctrl_shift()),
+            Some(Command::NextPrompt)
+        );
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::F1), ModifiersState::empty()),
+            Some(Command::Help)
+        );
     }
 
     #[test]
@@ -142,18 +206,42 @@ mod tests {
         assert_eq!(shortcut(&ch("c"), ModifiersState::CONTROL), None);
         assert_eq!(shortcut(&ch("t"), ModifiersState::empty()), None);
         assert_eq!(shortcut(&ch("t"), ModifiersState::ALT), None);
-        assert_eq!(shortcut(&WKey::Named(NamedKey::Enter), ModifiersState::empty()), None);
-        assert_eq!(shortcut(&ch("t"), ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT), None);
+        assert_eq!(
+            shortcut(&WKey::Named(NamedKey::Enter), ModifiersState::empty()),
+            None
+        );
+        assert_eq!(
+            shortcut(
+                &ch("t"),
+                ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SHIFT
+            ),
+            None
+        );
     }
 
     #[test]
     fn terminal_keys_cover_named_keys_and_characters() {
         let none = ModifiersState::empty();
-        assert_eq!(to_terminal_key(&WKey::Named(NamedKey::Enter), none), Some((Key::Enter, Mods::NONE)));
-        assert_eq!(to_terminal_key(&WKey::Named(NamedKey::ArrowUp), none), Some((Key::Up, Mods::NONE)));
-        assert_eq!(to_terminal_key(&WKey::Named(NamedKey::F5), none), Some((Key::F(5), Mods::NONE)));
-        assert_eq!(to_terminal_key(&ch("a"), none), Some((Key::Char('a'), Mods::NONE)));
-        assert_eq!(to_terminal_key(&WKey::Named(NamedKey::Space), none), Some((Key::Char(' '), Mods::NONE)));
+        assert_eq!(
+            to_terminal_key(&WKey::Named(NamedKey::Enter), none),
+            Some((Key::Enter, Mods::NONE))
+        );
+        assert_eq!(
+            to_terminal_key(&WKey::Named(NamedKey::ArrowUp), none),
+            Some((Key::Up, Mods::NONE))
+        );
+        assert_eq!(
+            to_terminal_key(&WKey::Named(NamedKey::F5), none),
+            Some((Key::F(5), Mods::NONE))
+        );
+        assert_eq!(
+            to_terminal_key(&ch("a"), none),
+            Some((Key::Char('a'), Mods::NONE))
+        );
+        assert_eq!(
+            to_terminal_key(&WKey::Named(NamedKey::Space), none),
+            Some((Key::Char(' '), Mods::NONE))
+        );
         assert_eq!(to_terminal_key(&WKey::Named(NamedKey::Fn), none), None);
         assert_eq!(to_terminal_key(&WKey::Dead(None), none), None);
     }
@@ -162,10 +250,30 @@ mod tests {
     fn modifiers_are_preserved_and_shift_tab_becomes_backtab() {
         let ctrl = ModifiersState::CONTROL;
         let (k, m) = to_terminal_key(&ch("c"), ctrl).unwrap();
-        assert_eq!((k, m), (Key::Char('c'), Mods { shift: false, alt: false, ctrl: true, super_key: false }));
-        let (k, m) = to_terminal_key(&WKey::Named(NamedKey::Tab), ctrl | ModifiersState::SHIFT).unwrap();
+        assert_eq!(
+            (k, m),
+            (
+                Key::Char('c'),
+                Mods {
+                    shift: false,
+                    alt: false,
+                    ctrl: true,
+                    super_key: false
+                }
+            )
+        );
+        let (k, m) =
+            to_terminal_key(&WKey::Named(NamedKey::Tab), ctrl | ModifiersState::SHIFT).unwrap();
         assert_eq!(k, Key::BackTab);
-        assert_eq!(m, Mods { shift: false, alt: false, ctrl: true, super_key: false });
+        assert_eq!(
+            m,
+            Mods {
+                shift: false,
+                alt: false,
+                ctrl: true,
+                super_key: false
+            }
+        );
         // Shift is baked into the character, not the modifier set.
         let (k, m) = to_terminal_key(&ch("A"), ModifiersState::SHIFT).unwrap();
         assert_eq!((k, m), (Key::Char('A'), Mods::NONE));

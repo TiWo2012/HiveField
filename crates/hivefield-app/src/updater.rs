@@ -67,12 +67,16 @@ struct AssetContract {
 fn asset_contract() -> &'static AssetContract {
     static CONTRACT: std::sync::OnceLock<AssetContract> = std::sync::OnceLock::new();
     CONTRACT.get_or_init(|| {
-        serde_json::from_str(ASSET_CONTRACT_JSON).expect("install-assets.json is embedded and must be valid JSON")
+        serde_json::from_str(ASSET_CONTRACT_JSON)
+            .expect("install-assets.json is embedded and must be valid JSON")
     })
 }
 
 fn render_asset_template(template: &str, os: &str, arch: &str) -> String {
-    template.replace("{os}", os).replace("{arch}", arch).replace("{bin}", &asset_contract().binary)
+    template
+        .replace("{os}", os)
+        .replace("{arch}", arch)
+        .replace("{bin}", &asset_contract().binary)
 }
 
 /// The installed executable's file name for a platform.
@@ -88,7 +92,11 @@ pub fn bin_name(os: &str) -> String {
 /// Canonical asset file name for a platform (from `install-assets.json`).
 pub fn asset_name(os: &str, arch: &str) -> String {
     let templates = &asset_contract().templates;
-    let template = if os == "windows" { &templates.windows_binary } else { &templates.unix_archive };
+    let template = if os == "windows" {
+        &templates.windows_binary
+    } else {
+        &templates.unix_archive
+    };
     render_asset_template(template, os, arch)
 }
 
@@ -204,8 +212,22 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
 /// Parse a GitHub release JSON object into `(tag, version, name, notes,
 /// prerelease, assets)`; returns `None` for unusable releases (drafts or
 /// entries without a tag).
-fn parse_release(value: &serde_json::Value) -> Option<(String, String, Option<String>, Option<String>, bool, Vec<ReleaseAsset>)> {
-    if value.get("draft").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+#[allow(clippy::type_complexity)]
+fn parse_release(
+    value: &serde_json::Value,
+) -> Option<(
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    bool,
+    Vec<ReleaseAsset>,
+)> {
+    if value
+        .get("draft")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
         return None;
     }
     let tag = value.get("tag_name")?.as_str()?.trim().to_string();
@@ -213,13 +235,26 @@ fn parse_release(value: &serde_json::Value) -> Option<(String, String, Option<St
         return None;
     }
     let version = tag.trim_start_matches(['v', 'V']).to_string();
-    let name = value.get("name").and_then(serde_json::Value::as_str).map(str::to_string).filter(|s| !s.is_empty());
-    let notes = value.get("body").and_then(serde_json::Value::as_str).map(str::to_string).filter(|s| !s.is_empty());
-    let prerelease = value.get("prerelease").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let name = value
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    let notes = value
+        .get("body")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .filter(|s| !s.is_empty());
+    let prerelease = value
+        .get("prerelease")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     let mut assets = Vec::new();
     if let Some(list) = value.get("assets").and_then(serde_json::Value::as_array) {
         for asset in list {
-            let Some(name) = asset.get("name").and_then(serde_json::Value::as_str) else { continue };
+            let Some(name) = asset.get("name").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
             if name.is_empty() {
                 continue;
             }
@@ -230,7 +265,10 @@ fn parse_release(value: &serde_json::Value) -> Option<(String, String, Option<St
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
-                size: asset.get("size").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                size: asset
+                    .get("size")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
             });
         }
     }
@@ -241,7 +279,11 @@ fn parse_release(value: &serde_json::Value) -> Option<(String, String, Option<St
 /// the canonical `hivefield-<os>-<arch>.tar.gz` (or `.exe` on Windows) first,
 /// then a bare `hivefield-<os>-<arch>` binary, then a plain `hivefield`
 /// binary. Checksums, other platforms/arches and unrelated files are skipped.
-pub fn select_asset(release_assets: &[ReleaseAsset], target_os: &str, target_arch: &str) -> Option<ReleaseAsset> {
+pub fn select_asset(
+    release_assets: &[ReleaseAsset],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<ReleaseAsset> {
     for wanted in asset_candidates(target_os, target_arch) {
         if let Some(asset) = release_assets.iter().find(|a| a.name == wanted) {
             return Some(asset.clone());
@@ -272,7 +314,8 @@ pub fn parse_checksums(text: &str) -> HashMap<String, String> {
         if file.is_empty() {
             continue;
         }
-        out.entry(file.to_string()).or_insert_with(|| hash.to_ascii_lowercase());
+        out.entry(file.to_string())
+            .or_insert_with(|| hash.to_ascii_lowercase());
     }
     out
 }
@@ -281,29 +324,42 @@ pub fn parse_checksums(text: &str) -> HashMap<String, String> {
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Verify `bytes` against an expected SHA-256 hex digest (case-insensitive).
 #[allow(dead_code)]
 pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> bool {
     let expected = expected_hex.trim().to_ascii_lowercase();
-    expected.len() == 64 && expected.chars().all(|c| c.is_ascii_hexdigit()) && sha256_hex(bytes) == expected
+    expected.len() == 64
+        && expected.chars().all(|c| c.is_ascii_hexdigit())
+        && sha256_hex(bytes) == expected
 }
 
 /// SHA-256 of a file, streamed so large archives are not held in memory.
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 256 * 1024];
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 // ---------------------------------------------------------------------------
@@ -335,51 +391,74 @@ pub fn safe_relative_path(path: &Path) -> Option<PathBuf> {
 /// files (relative to `dest_dir`).
 pub fn extract_tar_gz(archive_path: &Path, dest_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let open_archive = || -> Result<tar::Archive<flate2::read::GzDecoder<fs::File>>, String> {
-        let file = fs::File::open(archive_path).map_err(|e| format!("failed to open {}: {e}", archive_path.display()))?;
+        let file = fs::File::open(archive_path)
+            .map_err(|e| format!("failed to open {}: {e}", archive_path.display()))?;
         Ok(tar::Archive::new(flate2::read::GzDecoder::new(file)))
     };
     // First pass: validate every entry (path + type) before writing anything,
     // so a malicious entry late in the archive cannot leave partial output.
     {
         let mut archive = open_archive()?;
-        let entries = archive.entries().map_err(|e| format!("failed to read archive: {e}"))?;
+        let entries = archive
+            .entries()
+            .map_err(|e| format!("failed to read archive: {e}"))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("failed to read archive entry: {e}"))?;
-            let raw_path = entry.path().map_err(|e| format!("invalid archive entry path: {e}"))?.into_owned();
-            let rel = safe_relative_path(&raw_path)
-                .ok_or_else(|| format!("refusing unsafe archive entry path: {}", raw_path.display()))?;
+            let raw_path = entry
+                .path()
+                .map_err(|e| format!("invalid archive entry path: {e}"))?
+                .into_owned();
+            let rel = safe_relative_path(&raw_path).ok_or_else(|| {
+                format!("refusing unsafe archive entry path: {}", raw_path.display())
+            })?;
             let kind = entry.header().entry_type();
             if kind.is_dir() {
                 continue;
             }
             if !kind.is_file() {
-                return Err(format!("refusing non-regular archive entry: {}", raw_path.display()));
+                return Err(format!(
+                    "refusing non-regular archive entry: {}",
+                    raw_path.display()
+                ));
             }
             if !dest_dir.join(&rel).starts_with(dest_dir) {
-                return Err(format!("refusing archive entry outside staging dir: {}", raw_path.display()));
+                return Err(format!(
+                    "refusing archive entry outside staging dir: {}",
+                    raw_path.display()
+                ));
             }
         }
     }
     // Second pass: extract the validated entries.
     let mut archive = open_archive()?;
-    fs::create_dir_all(dest_dir).map_err(|e| format!("failed to create {}: {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("failed to create {}: {e}", dest_dir.display()))?;
     let mut files = Vec::new();
-    let entries = archive.entries().map_err(|e| format!("failed to read archive: {e}"))?;
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("failed to read archive: {e}"))?;
     for entry in entries {
         let mut entry = entry.map_err(|e| format!("failed to read archive entry: {e}"))?;
-        let raw_path = entry.path().map_err(|e| format!("invalid archive entry path: {e}"))?.into_owned();
+        let raw_path = entry
+            .path()
+            .map_err(|e| format!("invalid archive entry path: {e}"))?
+            .into_owned();
         let rel = safe_relative_path(&raw_path)
             .ok_or_else(|| format!("refusing unsafe archive entry path: {}", raw_path.display()))?;
         let kind = entry.header().entry_type();
         let dest = dest_dir.join(&rel);
         if kind.is_dir() {
-            fs::create_dir_all(&dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
+            fs::create_dir_all(&dest)
+                .map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
             continue;
         }
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
         }
-        entry.unpack(&dest).map_err(|e| format!("failed to extract {}: {e}", raw_path.display()))?;
+        entry
+            .unpack(&dest)
+            .map_err(|e| format!("failed to extract {}: {e}", raw_path.display()))?;
         files.push(rel);
     }
     Ok(files)
@@ -389,13 +468,19 @@ pub fn extract_tar_gz(archive_path: &Path, dest_dir: &Path) -> Result<Vec<PathBu
 /// then any nested file with that name, then the canonical asset names.
 fn find_staged_binary(dest_dir: &Path, files: &[PathBuf], os: &str) -> Option<PathBuf> {
     let wanted = bin_name(os);
-    let mut named: Vec<&PathBuf> = files.iter().filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(wanted.as_str())).collect();
+    let mut named: Vec<&PathBuf> = files
+        .iter()
+        .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(wanted.as_str()))
+        .collect();
     named.sort_by_key(|p| (p.components().count(), p.to_string_lossy().to_lowercase()));
     if let Some(rel) = named.first() {
         return Some(dest_dir.join(rel));
     }
     // Older tarballs may ship the binary under the platform-specific name.
-    let alt: Vec<String> = asset_candidates(os, std::env::consts::ARCH).into_iter().filter(|n| !n.ends_with(".tar.gz")).collect();
+    let alt: Vec<String> = asset_candidates(os, std::env::consts::ARCH)
+        .into_iter()
+        .filter(|n| !n.ends_with(".tar.gz"))
+        .collect();
     for p in files {
         if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
             if alt.iter().any(|a| a == name) {
@@ -409,7 +494,9 @@ fn find_staged_binary(dest_dir: &Path, files: &[PathBuf], os: &str) -> Option<Pa
 #[cfg(unix)]
 fn make_executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mut perms = fs::metadata(path).map_err(|e| format!("failed to stat {}: {e}", path.display()))?.permissions();
+    let mut perms = fs::metadata(path)
+        .map_err(|e| format!("failed to stat {}: {e}", path.display()))?
+        .permissions();
     perms.set_mode(0o755);
     fs::set_permissions(path, perms).map_err(|e| format!("failed to chmod {}: {e}", path.display()))
 }
@@ -434,7 +521,10 @@ fn http_agent() -> ureq::Agent {
 }
 
 fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
-    let mut response = agent.get(url).call().map_err(|e| format!("GET {url} failed: {e}"))?;
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("GET {url} failed: {e}"))?;
     let status = response.status().as_u16();
     let text = response.body_mut().read_to_string().unwrap_or_default();
     if !(200..300).contains(&status) {
@@ -444,22 +534,30 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
 }
 
 fn download_to_file(agent: &ureq::Agent, url: &str, dest: &Path) -> Result<(), String> {
-    let mut response = agent.get(url).call().map_err(|e| format!("GET {url} failed: {e}"))?;
+    let mut response = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("GET {url} failed: {e}"))?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(format!("GET {url} returned HTTP {status}"));
     }
-    let mut file = fs::File::create(dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
+    let mut file =
+        fs::File::create(dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
     let mut reader = response.body_mut().as_reader();
     let mut buf = [0u8; 256 * 1024];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("download of {url} failed: {e}"))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("download of {url} failed: {e}"))?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
     }
-    file.flush().map_err(|e| format!("failed to flush {}: {e}", dest.display()))
+    file.flush()
+        .map_err(|e| format!("failed to flush {}: {e}", dest.display()))
 }
 
 // ---------------------------------------------------------------------------
@@ -471,7 +569,11 @@ fn download_to_file(agent: &ureq::Agent, url: &str, dest: &Path) -> Result<(), S
 ///
 /// `allow_prerelease` controls whether releases flagged `prerelease` (and
 /// semver prerelease tags) are considered.
-pub fn check_for_update(repo: &str, current_version: &str, allow_prerelease: bool) -> Result<Option<UpdateInfo>, String> {
+pub fn check_for_update(
+    repo: &str,
+    current_version: &str,
+    allow_prerelease: bool,
+) -> Result<Option<UpdateInfo>, String> {
     let (os, arch) = current_platform()?;
     check_for_update_with(API_BASE, repo, current_version, allow_prerelease, os, arch)
 }
@@ -487,15 +589,21 @@ pub fn check_for_update_with(
     target_os: &str,
     target_arch: &str,
 ) -> Result<Option<UpdateInfo>, String> {
-    let url = format!("{}/repos/{}/releases?per_page=30", api_base.trim_end_matches('/'), repo.trim_matches('/'));
+    let url = format!(
+        "{}/repos/{}/releases?per_page=30",
+        api_base.trim_end_matches('/'),
+        repo.trim_matches('/')
+    );
     let agent = http_agent();
     let text = get_text(&agent, &url)?;
-    let releases: Vec<serde_json::Value> =
-        serde_json::from_str(&text).map_err(|e| format!("failed to parse GitHub releases JSON: {e}"))?;
+    let releases: Vec<serde_json::Value> = serde_json::from_str(&text)
+        .map_err(|e| format!("failed to parse GitHub releases JSON: {e}"))?;
 
     let mut best: Option<(semver::Version, UpdateInfo)> = None;
     for value in &releases {
-        let Some((tag, version, name, notes, prerelease, assets)) = parse_release(value) else { continue };
+        let Some((tag, version, name, notes, prerelease, assets)) = parse_release(value) else {
+            continue;
+        };
         if prerelease && !allow_prerelease {
             continue;
         }
@@ -505,7 +613,9 @@ pub fn check_for_update_with(
         if !is_newer(current_version, &tag) {
             continue;
         }
-        let Some(asset) = select_asset(&assets, target_os, target_arch) else { continue };
+        let Some(asset) = select_asset(&assets, target_os, target_arch) else {
+            continue;
+        };
         let checksums_url = assets
             .iter()
             .find(|a| a.name == asset_contract().checksums)
@@ -517,7 +627,15 @@ pub fn check_for_update_with(
                     asset_contract().checksums
                 )
             });
-        let info = UpdateInfo { version: version.clone(), tag: tag.clone(), name, notes, prerelease, asset, checksums_url };
+        let info = UpdateInfo {
+            version: version.clone(),
+            tag: tag.clone(),
+            name,
+            notes,
+            prerelease,
+            asset,
+            checksums_url,
+        };
         let key = parse_semver(&version).unwrap_or_else(|| semver::Version::new(0, 0, 0));
         let replace = match &best {
             None => true,
@@ -535,7 +653,12 @@ pub fn check_for_update_with(
 // ---------------------------------------------------------------------------
 
 fn is_safe_path_segment(s: &str) -> bool {
-    !s.is_empty() && s != "." && s != ".." && !s.contains('/') && !s.contains('\\') && !s.contains('\0')
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && !s.contains('/')
+        && !s.contains('\\')
+        && !s.contains('\0')
 }
 
 /// Download the selected release asset, verify its SHA-256 against the
@@ -544,15 +667,25 @@ fn is_safe_path_segment(s: &str) -> bool {
 /// binary. The running executable is never touched.
 ///
 /// `checksums_url` overrides `update.checksums_url` when given.
-pub fn download_and_stage(update: &UpdateInfo, config_dir: &Path, checksums_url: Option<&str>) -> Result<PathBuf, String> {
+pub fn download_and_stage(
+    update: &UpdateInfo,
+    config_dir: &Path,
+    checksums_url: Option<&str>,
+) -> Result<PathBuf, String> {
     if !is_safe_path_segment(&update.version) {
-        return Err(format!("refusing unsafe version string: {}", update.version));
+        return Err(format!(
+            "refusing unsafe version string: {}",
+            update.version
+        ));
     }
     if !is_safe_path_segment(&update.asset.name) {
         return Err(format!("refusing unsafe asset name: {}", update.asset.name));
     }
     if update.asset.url.is_empty() {
-        return Err(format!("release asset {} has no download URL", update.asset.name));
+        return Err(format!(
+            "release asset {} has no download URL",
+            update.asset.name
+        ));
     }
     let checksums_url = checksums_url.unwrap_or(&update.checksums_url);
     let agent = http_agent();
@@ -576,12 +709,15 @@ pub fn download_and_stage(update: &UpdateInfo, config_dir: &Path, checksums_url:
 
     let version_dir = config_dir.join("updates").join(&update.version);
     if version_dir.exists() {
-        fs::remove_dir_all(&version_dir).map_err(|e| format!("failed to clear staging dir {}: {e}", version_dir.display()))?;
+        fs::remove_dir_all(&version_dir)
+            .map_err(|e| format!("failed to clear staging dir {}: {e}", version_dir.display()))?;
     }
     let downloads = version_dir.join("downloads");
     let staged = version_dir.join("staged");
-    fs::create_dir_all(&downloads).map_err(|e| format!("failed to create {}: {e}", downloads.display()))?;
-    fs::create_dir_all(&staged).map_err(|e| format!("failed to create {}: {e}", staged.display()))?;
+    fs::create_dir_all(&downloads)
+        .map_err(|e| format!("failed to create {}: {e}", downloads.display()))?;
+    fs::create_dir_all(&staged)
+        .map_err(|e| format!("failed to create {}: {e}", staged.display()))?;
 
     let archive_path = downloads.join(&update.asset.name);
     download_to_file(&agent, &update.asset.url, &archive_path)?;
@@ -595,19 +731,32 @@ pub fn download_and_stage(update: &UpdateInfo, config_dir: &Path, checksums_url:
     }
     log::info!("verified SHA-256 for {} ({actual})", update.asset.name);
 
-    let os = if update.asset.name.ends_with(".exe") || update.asset.name.contains("windows") { "windows" } else { "linux" };
+    let os = if update.asset.name.ends_with(".exe") || update.asset.name.contains("windows") {
+        "windows"
+    } else {
+        "linux"
+    };
     let lower = update.asset.name.to_ascii_lowercase();
     let binary = if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let files = extract_tar_gz(&archive_path, &staged)?;
-        find_staged_binary(&staged, &files, os)
-            .ok_or_else(|| format!("archive {} did not contain a {} executable", update.asset.name, bin_name(os)))?
+        find_staged_binary(&staged, &files, os).ok_or_else(|| {
+            format!(
+                "archive {} did not contain a {} executable",
+                update.asset.name,
+                bin_name(os)
+            )
+        })?
     } else if lower.ends_with(".zip") {
-        return Err(format!("zip release asset {} is not supported by this build", update.asset.name));
+        return Err(format!(
+            "zip release asset {} is not supported by this build",
+            update.asset.name
+        ));
     } else {
         // A bare binary: copy it into the staging directory under the
         // canonical executable name.
         let dest = staged.join(bin_name(os));
-        fs::copy(&archive_path, &dest).map_err(|e| format!("failed to stage {}: {e}", dest.display()))?;
+        fs::copy(&archive_path, &dest)
+            .map_err(|e| format!("failed to stage {}: {e}", dest.display()))?;
         dest
     };
     make_executable(&binary)?;
@@ -621,12 +770,22 @@ pub fn apply_update(staged: &Path, target: &Path) -> Result<(), String> {
     if !staged.is_file() {
         return Err(format!("staged binary not found: {}", staged.display()));
     }
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     if !parent.exists() {
-        fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     }
     let tmp = target.with_extension("update-tmp");
-    fs::copy(staged, &tmp).map_err(|e| format!("failed to copy {} to {}: {e}", staged.display(), tmp.display()))?;
+    fs::copy(staged, &tmp).map_err(|e| {
+        format!(
+            "failed to copy {} to {}: {e}",
+            staged.display(),
+            tmp.display()
+        )
+    })?;
     make_executable(&tmp)?;
     fs::rename(&tmp, target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
@@ -651,7 +810,10 @@ pub fn auto_check_enabled_for(debug_build: bool, env_value: Option<&str>) -> boo
 
 /// Whether the running build should perform the automatic startup check.
 pub fn auto_check_enabled() -> bool {
-    auto_check_enabled_for(cfg!(debug_assertions), std::env::var(NO_UPDATE_CHECK_ENV).ok().as_deref())
+    auto_check_enabled_for(
+        cfg!(debug_assertions),
+        std::env::var(NO_UPDATE_CHECK_ENV).ok().as_deref(),
+    )
 }
 
 #[cfg(test)]
@@ -665,14 +827,21 @@ mod tests {
     fn temp_dir(tag: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("hivefield-updater-{tag}-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "hivefield-updater-{tag}-{}-{n}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     fn asset(name: &str) -> ReleaseAsset {
-        ReleaseAsset { name: name.into(), url: format!("https://example.invalid/{name}"), size: 10 }
+        ReleaseAsset {
+            name: name.into(),
+            url: format!("https://example.invalid/{name}"),
+            size: 10,
+        }
     }
 
     // ---- version comparison ----
@@ -703,12 +872,28 @@ mod tests {
 
     #[test]
     fn asset_names_follow_install_assets_contract() {
-        assert_eq!(asset_name("linux", "x86_64"), "hivefield-linux-x86_64.tar.gz");
-        assert_eq!(asset_name("macos", "aarch64"), "hivefield-macos-aarch64.tar.gz");
-        assert_eq!(asset_name("windows", "x86_64"), "hivefield-windows-x86_64.exe");
+        assert_eq!(
+            asset_name("linux", "x86_64"),
+            "hivefield-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name("macos", "aarch64"),
+            "hivefield-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            asset_name("windows", "x86_64"),
+            "hivefield-windows-x86_64.exe"
+        );
         assert_eq!(bin_name("linux"), "hivefield");
         assert_eq!(bin_name("windows"), "hivefield.exe");
-        assert_eq!(asset_candidates("linux", "x86_64"), vec!["hivefield-linux-x86_64.tar.gz", "hivefield-linux-x86_64", "hivefield"]);
+        assert_eq!(
+            asset_candidates("linux", "x86_64"),
+            vec![
+                "hivefield-linux-x86_64.tar.gz",
+                "hivefield-linux-x86_64",
+                "hivefield"
+            ]
+        );
     }
 
     #[test]
@@ -723,14 +908,33 @@ mod tests {
             asset("hivefield-macos-aarch64.tar.gz"),
             asset("hivefield-linux-x86_64"),
         ];
-        assert_eq!(select_asset(&assets, "linux", "x86_64").unwrap().name, "hivefield-linux-x86_64.tar.gz");
-        assert_eq!(select_asset(&assets, "linux", "aarch64").unwrap().name, "hivefield-linux-aarch64.tar.gz");
-        assert_eq!(select_asset(&assets, "macos", "x86_64").unwrap().name, "hivefield-macos-x86_64.tar.gz");
-        assert_eq!(select_asset(&assets, "macos", "aarch64").unwrap().name, "hivefield-macos-aarch64.tar.gz");
-        assert_eq!(select_asset(&assets, "windows", "x86_64").unwrap().name, "hivefield-windows-x86_64.exe");
+        assert_eq!(
+            select_asset(&assets, "linux", "x86_64").unwrap().name,
+            "hivefield-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            select_asset(&assets, "linux", "aarch64").unwrap().name,
+            "hivefield-linux-aarch64.tar.gz"
+        );
+        assert_eq!(
+            select_asset(&assets, "macos", "x86_64").unwrap().name,
+            "hivefield-macos-x86_64.tar.gz"
+        );
+        assert_eq!(
+            select_asset(&assets, "macos", "aarch64").unwrap().name,
+            "hivefield-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            select_asset(&assets, "windows", "x86_64").unwrap().name,
+            "hivefield-windows-x86_64.exe"
+        );
         assert!(select_asset(&assets, "windows", "aarch64").is_none());
         // Only unrelated files: no match.
-        let junk = vec![asset("checksums.txt"), asset("hivefield-freebsd-x86_64.tar.gz"), asset("notes.txt")];
+        let junk = vec![
+            asset("checksums.txt"),
+            asset("hivefield-freebsd-x86_64.tar.gz"),
+            asset("notes.txt"),
+        ];
         assert!(select_asset(&junk, "linux", "x86_64").is_none());
         assert!(select_asset(&[], "linux", "x86_64").is_none());
     }
@@ -738,11 +942,20 @@ mod tests {
     #[test]
     fn select_asset_falls_back_to_bare_binary_then_plain_name() {
         let bare = vec![asset("checksums.txt"), asset("hivefield-linux-x86_64")];
-        assert_eq!(select_asset(&bare, "linux", "x86_64").unwrap().name, "hivefield-linux-x86_64");
+        assert_eq!(
+            select_asset(&bare, "linux", "x86_64").unwrap().name,
+            "hivefield-linux-x86_64"
+        );
         let plain = vec![asset("checksums.txt"), asset("hivefield")];
-        assert_eq!(select_asset(&plain, "linux", "x86_64").unwrap().name, "hivefield");
+        assert_eq!(
+            select_asset(&plain, "linux", "x86_64").unwrap().name,
+            "hivefield"
+        );
         let both = vec![asset("hivefield"), asset("hivefield-linux-x86_64")];
-        assert_eq!(select_asset(&both, "linux", "x86_64").unwrap().name, "hivefield-linux-x86_64");
+        assert_eq!(
+            select_asset(&both, "linux", "x86_64").unwrap().name,
+            "hivefield-linux-x86_64"
+        );
     }
 
     // ---- checksums ----
@@ -757,9 +970,19 @@ mod tests {
              {abc}  ./hivefield-macos-aarch64.tar.gz\n"
         );
         let map = parse_checksums(&text);
-        assert_eq!(map.get("hivefield-linux-x86_64.tar.gz").map(String::as_str), Some(abc));
-        assert_eq!(map.get("hivefield-windows-x86_64.exe").map(String::as_str), Some(abc));
-        assert_eq!(map.get("hivefield-macos-aarch64.tar.gz").map(String::as_str), Some(abc));
+        assert_eq!(
+            map.get("hivefield-linux-x86_64.tar.gz").map(String::as_str),
+            Some(abc)
+        );
+        assert_eq!(
+            map.get("hivefield-windows-x86_64.exe").map(String::as_str),
+            Some(abc)
+        );
+        assert_eq!(
+            map.get("hivefield-macos-aarch64.tar.gz")
+                .map(String::as_str),
+            Some(abc)
+        );
         assert_eq!(map.get("short.txt"), None);
         assert!(!map.contains_key("ignored.txt"));
         assert!(parse_checksums("").is_empty());
@@ -778,7 +1001,10 @@ mod tests {
 
     // ---- archive extraction ----
 
-    fn make_tar_gz(entries: &[(&str, &[u8])], extra_headers: impl FnOnce(&mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>)) -> Vec<u8> {
+    fn make_tar_gz(
+        entries: &[(&str, &[u8])],
+        extra_headers: impl FnOnce(&mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>),
+    ) -> Vec<u8> {
         let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         let mut builder = tar::Builder::new(encoder);
         for (name, data) in entries {
@@ -794,7 +1020,12 @@ mod tests {
         encoder.finish().unwrap()
     }
 
-    fn raw_entry(builder: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>, name: &[u8], data: &[u8], typeflag: u8) {
+    fn raw_entry(
+        builder: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>,
+        name: &[u8],
+        data: &[u8],
+        typeflag: u8,
+    ) {
         let mut header = tar::Header::new_gnu();
         header.set_size(data.len() as u64);
         header.set_mode(0o644);
@@ -809,8 +1040,14 @@ mod tests {
 
     #[test]
     fn safe_relative_path_rejects_traversal_and_absolute_paths() {
-        assert_eq!(safe_relative_path(Path::new("hivefield")), Some(PathBuf::from("hivefield")));
-        assert_eq!(safe_relative_path(Path::new("./bin/hivefield")), Some(PathBuf::from("bin/hivefield")));
+        assert_eq!(
+            safe_relative_path(Path::new("hivefield")),
+            Some(PathBuf::from("hivefield"))
+        );
+        assert_eq!(
+            safe_relative_path(Path::new("./bin/hivefield")),
+            Some(PathBuf::from("bin/hivefield"))
+        );
         assert_eq!(safe_relative_path(Path::new("../evil")), None);
         assert_eq!(safe_relative_path(Path::new("a/../../evil")), None);
         assert_eq!(safe_relative_path(Path::new("/etc/passwd")), None);
@@ -822,7 +1059,10 @@ mod tests {
     fn extracts_tar_gz_and_finds_binary() {
         let dir = temp_dir("extract");
         let bytes = make_tar_gz(
-            &[("./hivefield", b"#!/bin/sh\necho new\n"), ("./share/readme.txt", b"hi")],
+            &[
+                ("./hivefield", b"#!/bin/sh\necho new\n"),
+                ("./share/readme.txt", b"hi"),
+            ],
             |_| {},
         );
         let archive = dir.join("hivefield-linux-x86_64.tar.gz");
@@ -836,7 +1076,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&bin).unwrap().permissions().mode() & 0o111, 0o111);
+            assert_eq!(
+                fs::metadata(&bin).unwrap().permissions().mode() & 0o111,
+                0o111
+            );
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -850,7 +1093,9 @@ mod tests {
             ("absolute", b"/tmp/hivefield-evil".as_slice(), b'0'),
             ("symlink", b"hivefield".as_slice(), b'2'),
         ] {
-            let bytes = make_tar_gz(&[("./hivefield", b"ok")], |b| raw_entry(b, name, b"pwned", typeflag));
+            let bytes = make_tar_gz(&[("./hivefield", b"ok")], |b| {
+                raw_entry(b, name, b"pwned", typeflag)
+            });
             let archive = dir.join(format!("{label}.tar.gz"));
             fs::write(&archive, bytes).unwrap();
             let staged = dir.join(format!("staged-{label}"));
@@ -889,12 +1134,18 @@ mod tests {
                         Ok((stream, _)) => {
                             let _ = handle_conn(stream, &routes);
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(2)),
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(2))
+                        }
                         Err(_) => break,
                     }
                 }
             });
-            Self { base, stop, handle: Some(handle) }
+            Self {
+                base,
+                stop,
+                handle: Some(handle),
+            }
         }
     }
 
@@ -921,7 +1172,10 @@ mod tests {
                 break;
             }
         }
-        let (status, body) = routes.get(&path).cloned().unwrap_or((404, b"not found".to_vec()));
+        let (status, body) = routes
+            .get(&path)
+            .cloned()
+            .unwrap_or((404, b"not found".to_vec()));
         let head = format!(
             "HTTP/1.1 {status} X\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -953,7 +1207,10 @@ mod tests {
     const RELEASES_PATH: &str = "/repos/acme/app/releases?per_page=30";
 
     fn insert_releases(map: &mut Routes, releases: &[serde_json::Value]) {
-        map.insert(RELEASES_PATH.to_string(), (200, serde_json::to_vec(releases).unwrap()));
+        map.insert(
+            RELEASES_PATH.to_string(),
+            (200, serde_json::to_vec(releases).unwrap()),
+        );
     }
 
     #[test]
@@ -965,53 +1222,112 @@ mod tests {
             let mut map = Routes::new();
             let checksums = format!("{digest}  hivefield-linux-x86_64.tar.gz\n");
             let releases = vec![
-                release_json("v0.2.0", false, &[("hivefield-linux-x86_64.tar.gz", &format!("{base}/dl/old.tar.gz"))]),
+                release_json(
+                    "v0.2.0",
+                    false,
+                    &[(
+                        "hivefield-linux-x86_64.tar.gz",
+                        &format!("{base}/dl/old.tar.gz"),
+                    )],
+                ),
                 release_json(
                     "v0.3.0",
                     false,
                     &[
                         ("checksums.txt", &format!("{base}/dl/checksums.txt")),
-                        ("hivefield-linux-x86_64.tar.gz", &format!("{base}/dl/hivefield-linux-x86_64.tar.gz")),
+                        (
+                            "hivefield-linux-x86_64.tar.gz",
+                            &format!("{base}/dl/hivefield-linux-x86_64.tar.gz"),
+                        ),
                     ],
                 ),
             ];
             insert_releases(&mut map, &releases);
-            map.insert("/dl/checksums.txt".to_string(), (200, checksums.into_bytes()));
-            map.insert("/dl/hivefield-linux-x86_64.tar.gz".to_string(), (200, archive_for_route));
+            map.insert(
+                "/dl/checksums.txt".to_string(),
+                (200, checksums.into_bytes()),
+            );
+            map.insert(
+                "/dl/hivefield-linux-x86_64.tar.gz".to_string(),
+                (200, archive_for_route),
+            );
             map
         });
 
-        let info = check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64")
-            .unwrap()
-            .expect("update");
+        let info =
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64")
+                .unwrap()
+                .expect("update");
         assert_eq!(info.version, "0.3.0");
         assert_eq!(info.tag, "v0.3.0");
         assert_eq!(info.asset.name, "hivefield-linux-x86_64.tar.gz");
-        assert_eq!(info.checksums_url, format!("{}/dl/checksums.txt", fixture.base));
+        assert_eq!(
+            info.checksums_url,
+            format!("{}/dl/checksums.txt", fixture.base)
+        );
         assert_eq!(info.notes.as_deref(), Some("notes"));
 
         // Up to date: no newer release.
-        assert!(check_for_update_with(&fixture.base, "acme/app", "0.3.0", false, "linux", "x86_64").unwrap().is_none());
+        assert!(check_for_update_with(
+            &fixture.base,
+            "acme/app",
+            "0.3.0",
+            false,
+            "linux",
+            "x86_64"
+        )
+        .unwrap()
+        .is_none());
         // Newer release exists but has no asset for this platform -> no update.
-        assert!(check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "windows", "aarch64").unwrap().is_none());
+        assert!(check_for_update_with(
+            &fixture.base,
+            "acme/app",
+            "0.2.0",
+            false,
+            "windows",
+            "aarch64"
+        )
+        .unwrap()
+        .is_none());
 
         // Download, verify and stage.
         let config = temp_dir("config");
         let staged = download_and_stage(&info, &config, None).unwrap();
-        assert_eq!(staged, config.join("updates").join("0.3.0").join("staged").join("hivefield"));
-        assert_eq!(fs::read_to_string(&staged).unwrap(), "#!/bin/sh\necho updated\n");
+        assert_eq!(
+            staged,
+            config
+                .join("updates")
+                .join("0.3.0")
+                .join("staged")
+                .join("hivefield")
+        );
+        assert_eq!(
+            fs::read_to_string(&staged).unwrap(),
+            "#!/bin/sh\necho updated\n"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&staged).unwrap().permissions().mode() & 0o111, 0o111);
+            assert_eq!(
+                fs::metadata(&staged).unwrap().permissions().mode() & 0o111,
+                0o111
+            );
         }
         // The verified download is kept under updates/<version>/downloads.
-        assert!(config.join("updates").join("0.3.0").join("downloads").join("hivefield-linux-x86_64.tar.gz").is_file());
+        assert!(config
+            .join("updates")
+            .join("0.3.0")
+            .join("downloads")
+            .join("hivefield-linux-x86_64.tar.gz")
+            .is_file());
 
         // Apply the staged binary explicitly over a target.
         let target = config.join("bin").join("hivefield");
         apply_update(&staged, &target).unwrap();
-        assert_eq!(fs::read_to_string(&target).unwrap(), "#!/bin/sh\necho updated\n");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "#!/bin/sh\necho updated\n"
+        );
         // Applying a missing staged file fails cleanly.
         assert!(apply_update(&config.join("nope"), &target).is_err());
         let _ = fs::remove_dir_all(&config);
@@ -1027,13 +1343,27 @@ mod tests {
             }
         };
         let fixture = Fixture::start(build(vec![
-            release_json("v0.4.0-rc.1", true, &[("hivefield-linux-x86_64.tar.gz", "http://x/rc.tar.gz")]),
-            release_json("v0.3.0", false, &[("hivefield-linux-x86_64.tar.gz", "http://x/stable.tar.gz")]),
+            release_json(
+                "v0.4.0-rc.1",
+                true,
+                &[("hivefield-linux-x86_64.tar.gz", "http://x/rc.tar.gz")],
+            ),
+            release_json(
+                "v0.3.0",
+                false,
+                &[("hivefield-linux-x86_64.tar.gz", "http://x/stable.tar.gz")],
+            ),
         ]));
-        let stable = check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64").unwrap().unwrap();
+        let stable =
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64")
+                .unwrap()
+                .unwrap();
         assert_eq!(stable.version, "0.3.0");
         assert!(!stable.prerelease);
-        let pre = check_for_update_with(&fixture.base, "acme/app", "0.2.0", true, "linux", "x86_64").unwrap().unwrap();
+        let pre =
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", true, "linux", "x86_64")
+                .unwrap()
+                .unwrap();
         assert_eq!(pre.version, "0.4.0-rc.1");
         assert!(pre.prerelease);
 
@@ -1044,17 +1374,47 @@ mod tests {
             false,
             &[("hivefield-linux-x86_64.tar.gz", "http://x/a")],
         )]));
-        assert!(check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64").unwrap().is_none());
-        assert!(check_for_update_with(&fixture.base, "acme/app", "0.2.0", true, "linux", "x86_64").unwrap().is_some());
+        assert!(check_for_update_with(
+            &fixture.base,
+            "acme/app",
+            "0.2.0",
+            false,
+            "linux",
+            "x86_64"
+        )
+        .unwrap()
+        .is_none());
+        assert!(
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", true, "linux", "x86_64")
+                .unwrap()
+                .is_some()
+        );
 
         // Drafts are ignored, and a release without a matching asset doesn't
         // hide a valid stable one.
         let fixtures = Fixture::start(build(vec![
             serde_json::json!({ "tag_name": "v9.0.0", "draft": true, "prerelease": false, "assets": [] }),
-            release_json("v0.6.0", false, &[("hivefield-windows-x86_64.exe", "http://x/w.exe")]),
-            release_json("v0.5.0", false, &[("hivefield-linux-x86_64.tar.gz", "http://x/l.tar.gz")]),
+            release_json(
+                "v0.6.0",
+                false,
+                &[("hivefield-windows-x86_64.exe", "http://x/w.exe")],
+            ),
+            release_json(
+                "v0.5.0",
+                false,
+                &[("hivefield-linux-x86_64.tar.gz", "http://x/l.tar.gz")],
+            ),
         ]));
-        let info = check_for_update_with(&fixtures.base, "acme/app", "0.2.0", false, "linux", "x86_64").unwrap().unwrap();
+        let info = check_for_update_with(
+            &fixtures.base,
+            "acme/app",
+            "0.2.0",
+            false,
+            "linux",
+            "x86_64",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(info.version, "0.5.0");
     }
 
@@ -1065,10 +1425,17 @@ mod tests {
         let archive_for_route = archive.clone();
         let fixture = Fixture::start(move |base| {
             let mut map = Routes::new();
-            map.insert("/dl/archive.tar.gz".to_string(), (200, archive_for_route.clone()));
+            map.insert(
+                "/dl/archive.tar.gz".to_string(),
+                (200, archive_for_route.clone()),
+            );
             map.insert(
                 "/dl/bad-checksums.txt".to_string(),
-                (200, format!("{}  hivefield-linux-x86_64.tar.gz\n", sha256_hex(b"other")).into_bytes()),
+                (
+                    200,
+                    format!("{}  hivefield-linux-x86_64.tar.gz\n", sha256_hex(b"other"))
+                        .into_bytes(),
+                ),
             );
             map.insert(
                 "/dl/other-checksums.txt".to_string(),
@@ -1076,7 +1443,10 @@ mod tests {
             );
             map.insert(
                 "/dl/good-checksums.txt".to_string(),
-                (200, format!("{good}  hivefield-linux-x86_64.tar.gz\n").into_bytes()),
+                (
+                    200,
+                    format!("{good}  hivefield-linux-x86_64.tar.gz\n").into_bytes(),
+                ),
             );
             let _ = base;
             map
@@ -1087,7 +1457,11 @@ mod tests {
             name: None,
             notes: None,
             prerelease: false,
-            asset: ReleaseAsset { name: name.into(), url: archive_url.into(), size: archive.len() as u64 },
+            asset: ReleaseAsset {
+                name: name.into(),
+                url: archive_url.into(),
+                size: archive.len() as u64,
+            },
             checksums_url: checksums_url.into(),
         };
         let config = temp_dir("bad");
@@ -1142,10 +1516,14 @@ mod tests {
         // Unsafe names/versions are refused before touching the filesystem.
         let mut evil = gone.clone();
         evil.version = "../escape".into();
-        assert!(download_and_stage(&evil, &config, None).unwrap_err().contains("unsafe version"));
+        assert!(download_and_stage(&evil, &config, None)
+            .unwrap_err()
+            .contains("unsafe version"));
         let mut evil = gone.clone();
         evil.asset.name = "../../x.tar.gz".into();
-        assert!(download_and_stage(&evil, &config, None).unwrap_err().contains("unsafe asset"));
+        assert!(download_and_stage(&evil, &config, None)
+            .unwrap_err()
+            .contains("unsafe asset"));
         let _ = fs::remove_dir_all(&config);
     }
 
@@ -1153,15 +1531,23 @@ mod tests {
     fn download_rejects_malicious_archive_after_checksum_passes() {
         // Even a correctly checksummed archive with a traversal entry must be
         // rejected by extraction.
-        let bytes = make_tar_gz(&[("hivefield", b"ok")], |b| raw_entry(b, b"../evil", b"pwned", b'0'));
+        let bytes = make_tar_gz(&[("hivefield", b"ok")], |b| {
+            raw_entry(b, b"../evil", b"pwned", b'0')
+        });
         let digest = sha256_hex(&bytes);
         let bytes_for_route = bytes.clone();
         let fixture = Fixture::start(move |base| {
             let mut map = Routes::new();
-            map.insert("/dl/archive.tar.gz".to_string(), (200, bytes_for_route.clone()));
+            map.insert(
+                "/dl/archive.tar.gz".to_string(),
+                (200, bytes_for_route.clone()),
+            );
             map.insert(
                 "/dl/checksums.txt".to_string(),
-                (200, format!("{digest}  hivefield-linux-x86_64.tar.gz\n").into_bytes()),
+                (
+                    200,
+                    format!("{digest}  hivefield-linux-x86_64.tar.gz\n").into_bytes(),
+                ),
             );
             let _ = base;
             map
@@ -1195,7 +1581,9 @@ mod tests {
             map.insert(RELEASES_PATH.to_string(), (200, b"{not json".to_vec()));
             map
         });
-        let err = check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64").unwrap_err();
+        let err =
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64")
+                .unwrap_err();
         assert!(err.contains("failed to parse"), "{err}");
 
         // HTTP 500.
@@ -1204,14 +1592,24 @@ mod tests {
             map.insert(RELEASES_PATH.to_string(), (500, b"boom".to_vec()));
             map
         });
-        let err = check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64").unwrap_err();
+        let err =
+            check_for_update_with(&fixture.base, "acme/app", "0.2.0", false, "linux", "x86_64")
+                .unwrap_err();
         assert!(err.contains("HTTP 500"), "{err}");
 
         // Connection refused.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         drop(listener);
-        let err = check_for_update_with(&format!("http://{addr}"), "acme/app", "0.2.0", false, "linux", "x86_64").unwrap_err();
+        let err = check_for_update_with(
+            &format!("http://{addr}"),
+            "acme/app",
+            "0.2.0",
+            false,
+            "linux",
+            "x86_64",
+        )
+        .unwrap_err();
         assert!(err.contains("GET"), "{err}");
     }
 
@@ -1222,15 +1620,28 @@ mod tests {
         let binary_for_route = binary.clone();
         let fixture = Fixture::start(move |base| {
             let mut map = Routes::new();
-            map.insert("/dl/hivefield-linux-x86_64".to_string(), (200, binary_for_route.clone()));
+            map.insert(
+                "/dl/hivefield-linux-x86_64".to_string(),
+                (200, binary_for_route.clone()),
+            );
             map.insert(
                 "/dl/checksums.txt".to_string(),
-                (200, format!("{digest}  hivefield-linux-x86_64\n").into_bytes()),
+                (
+                    200,
+                    format!("{digest}  hivefield-linux-x86_64\n").into_bytes(),
+                ),
             );
-            map.insert("/dl/hivefield-windows-x86_64.exe".to_string(), (200, b"MZfake".to_vec()));
+            map.insert(
+                "/dl/hivefield-windows-x86_64.exe".to_string(),
+                (200, b"MZfake".to_vec()),
+            );
             map.insert(
                 "/dl/checksums-win.txt".to_string(),
-                (200, format!("{}  hivefield-windows-x86_64.exe\n", sha256_hex(b"MZfake")).into_bytes()),
+                (
+                    200,
+                    format!("{}  hivefield-windows-x86_64.exe\n", sha256_hex(b"MZfake"))
+                        .into_bytes(),
+                ),
             );
             let _ = base;
             map
@@ -1276,7 +1687,8 @@ mod tests {
         zip.version = "0.3.2".into();
         zip.asset.name = "hivefield-windows-x86_64.zip".into();
         zip.asset.url = format!("{base}/dl/hivefield-windows-x86_64.exe");
-        let err = download_and_stage(&zip, &config, Some(&format!("{base}/dl/checksums-win.txt"))).unwrap_err();
+        let err = download_and_stage(&zip, &config, Some(&format!("{base}/dl/checksums-win.txt")))
+            .unwrap_err();
         assert!(err.contains("zip"), "{err}");
         let _ = fs::remove_dir_all(&config);
     }

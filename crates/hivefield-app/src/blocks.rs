@@ -24,11 +24,22 @@ pub struct BlockMark {
 
 /// Record a mark in chronological order, capping the history so long-lived
 /// panes don't grow without bound.
-pub fn record_mark(marks: &mut Vec<BlockMark>, kind: char, line: usize, col: usize, exit_code: Option<i32>) {
+pub fn record_mark(
+    marks: &mut Vec<BlockMark>,
+    kind: char,
+    line: usize,
+    col: usize,
+    exit_code: Option<i32>,
+) {
     if !matches!(kind, 'A' | 'B' | 'C' | 'D') {
         return;
     }
-    marks.push(BlockMark { kind, line, col, exit_code });
+    marks.push(BlockMark {
+        kind,
+        line,
+        col,
+        exit_code,
+    });
     if marks.len() > MAX_MARKS {
         marks.remove(0);
     }
@@ -85,14 +96,25 @@ fn line_chars(get: &dyn Fn(usize) -> Option<String>, line: usize) -> Vec<char> {
     get(line).unwrap_or_default().chars().collect()
 }
 
-fn command_text(get: &dyn Fn(usize) -> Option<String>, b: Option<BlockMark>, c: BlockMark) -> String {
+fn command_text(
+    get: &dyn Fn(usize) -> Option<String>,
+    b: Option<BlockMark>,
+    c: BlockMark,
+) -> String {
     let b = b.filter(|b| b.line <= c.line);
     let start_line = b.map(|m| m.line).unwrap_or(c.line);
-    let start_col = b.filter(|m| m.line == start_line).map(|m| m.col).unwrap_or(0);
+    let start_col = b
+        .filter(|m| m.line == start_line)
+        .map(|m| m.col)
+        .unwrap_or(0);
     let mut lines: Vec<String> = Vec::new();
     for line in start_line..=c.line {
         let chars = line_chars(get, line);
-        let from = if line == start_line { start_col.min(chars.len()) } else { 0 };
+        let from = if line == start_line {
+            start_col.min(chars.len())
+        } else {
+            0
+        };
         let mut text: String = chars[from..].iter().collect();
         while text.ends_with(' ') {
             text.pop();
@@ -153,7 +175,10 @@ pub fn term_line_text(term: &Term, line: usize) -> Option<String> {
 }
 
 /// Last completed command block, using a plain line-text accessor.
-pub fn last_block_with(marks: &[BlockMark], get: &dyn Fn(usize) -> Option<String>) -> Option<CommandBlock> {
+pub fn last_block_with(
+    marks: &[BlockMark],
+    get: &dyn Fn(usize) -> Option<String>,
+) -> Option<CommandBlock> {
     let spans = block_spans(marks);
     spans.last().map(|s| build_block(get, *s))
 }
@@ -166,7 +191,11 @@ pub fn last_block(marks: &[BlockMark], term: &Term) -> Option<CommandBlock> {
 
 /// Completed command block whose span contains absolute `line`, using a plain
 /// line-text accessor.
-pub fn block_at_with(marks: &[BlockMark], get: &dyn Fn(usize) -> Option<String>, abs_line: usize) -> Option<CommandBlock> {
+pub fn block_at_with(
+    marks: &[BlockMark],
+    get: &dyn Fn(usize) -> Option<String>,
+    abs_line: usize,
+) -> Option<CommandBlock> {
     let spans = block_spans(marks);
     spans
         .iter()
@@ -188,7 +217,12 @@ pub fn block_at(marks: &[BlockMark], term: &Term, abs_line: usize) -> Option<Com
 /// Viewport rows (0-based within the visible grid) that should show a
 /// command-block separator: the bottom edge of each OSC 133 `D` (command end)
 /// mark visible in the current viewport. Sorted and de-duplicated.
-pub fn separator_rows(marks: &[BlockMark], scrollback: usize, offset: usize, rows: usize) -> Vec<usize> {
+pub fn separator_rows(
+    marks: &[BlockMark],
+    scrollback: usize,
+    offset: usize,
+    rows: usize,
+) -> Vec<usize> {
     let offset = offset.min(scrollback);
     let top = scrollback - offset;
     let mut out: Vec<usize> = marks
@@ -215,7 +249,13 @@ mod tests {
     fn collect(term: &mut Term, bytes: &[u8], marks: &mut Vec<BlockMark>) {
         term.feed(bytes);
         for event in term.take_events() {
-            if let TermEvent::PromptMark { kind, line, col, exit_code } = event {
+            if let TermEvent::PromptMark {
+                kind,
+                line,
+                col,
+                exit_code,
+            } = event
+            {
                 record_mark(marks, kind, line, col, exit_code);
             }
         }
@@ -227,7 +267,11 @@ mod tests {
         let mut term = Term::new(40, 10);
         term.set_scrollback_limit(100);
         let mut marks = Vec::new();
-        collect(&mut term, b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;exit=0\x07", &mut marks);
+        collect(
+            &mut term,
+            b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;exit=0\x07",
+            &mut marks,
+        );
         assert_eq!(marks.len(), 4);
         // All four marks came from one PTY chunk yet carry distinct lines.
         assert!(marks.iter().any(|m| m.kind == 'C' && m.line == 0));
@@ -262,7 +306,11 @@ mod tests {
         term.set_scrollback_limit(100);
         let mut marks = Vec::new();
         // First command.
-        collect(&mut term, b"\x1b]133;A\x07$ \x1b]133;B\x07one\x1b]133;C\x07\r\n1\x1b]133;D;exit=0\x07\r\n", &mut marks);
+        collect(
+            &mut term,
+            b"\x1b]133;A\x07$ \x1b]133;B\x07one\x1b]133;C\x07\r\n1\x1b]133;D;exit=0\x07\r\n",
+            &mut marks,
+        );
         // Second command; enough lines scroll the first into scrollback.
         collect(&mut term, b"\x1b]133;A\x07$ \x1b]133;B\x07two\x1b]133;C\x07\r\n2a\r\n2b\r\n2c\r\n\x1b]133;D;exit=1\x07", &mut marks);
         assert!(term.scrollback_len() > 0);
@@ -283,7 +331,12 @@ mod tests {
         let lines = |n: usize| Some(format!("line {n}"));
         let get: &dyn Fn(usize) -> Option<String> = &lines;
         assert_eq!(last_block_with(&[], get), None);
-        let mk = |kind, line| BlockMark { kind, line, col: 0, exit_code: None };
+        let mk = |kind, line| BlockMark {
+            kind,
+            line,
+            col: 0,
+            exit_code: None,
+        };
         // A/B only, D without C, and C without D never form a block.
         assert_eq!(last_block_with(&[mk('A', 0), mk('B', 0)], get), None);
         assert_eq!(last_block_with(&[mk('D', 0)], get), None);
@@ -305,7 +358,11 @@ mod tests {
         let mut term = Term::new(30, 6);
         term.set_scrollback_limit(100);
         let mut marks = Vec::new();
-        collect(&mut term, b"\x1b]133;C\x07true\x1b]133;D;exit=0\x07", &mut marks);
+        collect(
+            &mut term,
+            b"\x1b]133;C\x07true\x1b]133;D;exit=0\x07",
+            &mut marks,
+        );
         let block = last_block(&marks, &term).expect("block");
         assert_eq!(block.command, "true");
         assert_eq!(block.output, "");

@@ -94,9 +94,14 @@ fn write_info_file(path: &Path, info: &ApiInfo) -> std::io::Result<()> {
 /// time/pid/address based fallback when the device is unavailable).
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
-    let ok = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_ok();
+    let ok = File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .is_ok();
     if !ok {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         let pid = std::process::id();
         let stack = &bytes as *const _ as usize;
         for (i, chunk) in bytes.chunks_mut(8).enumerate() {
@@ -159,7 +164,11 @@ pub struct WorktreeSnapshot {
 
 impl WorktreeSnapshot {
     pub fn to_json(&self) -> Value {
-        let files: Vec<Value> = self.changed_files.iter().map(WorktreeFileSnapshot::to_json).collect();
+        let files: Vec<Value> = self
+            .changed_files
+            .iter()
+            .map(WorktreeFileSnapshot::to_json)
+            .collect();
         let mut v = json!({
             "path": self.path,
             "repo": self.repo,
@@ -477,7 +486,10 @@ impl ApiResponse {
         Self { status: 200, body }
     }
     pub fn error(status: u16, message: impl Into<String>) -> Self {
-        Self { status, body: json!({ "ok": false, "error": message.into() }) }
+        Self {
+            status,
+            body: json!({ "ok": false, "error": message.into() }),
+        }
     }
 }
 
@@ -495,7 +507,10 @@ pub struct ProxyHandler {
 
 impl ProxyHandler {
     pub fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
-        Self { proxy, next_id: AtomicU64::new(1) }
+        Self {
+            proxy,
+            next_id: AtomicU64::new(1),
+        }
     }
 }
 
@@ -503,7 +518,15 @@ impl ControlHandler for ProxyHandler {
     fn handle(&self, request: ApiRequest) -> ApiResponse {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx): (Sender<ApiResponse>, _) = mpsc::channel();
-        if self.proxy.send_event(UserEvent::ApiRequest { id, request, reply: tx }).is_err() {
+        if self
+            .proxy
+            .send_event(UserEvent::ApiRequest {
+                id,
+                request,
+                reply: tx,
+            })
+            .is_err()
+        {
             return ApiResponse::error(503, "app event loop is not available");
         }
         match rx.recv_timeout(Duration::from_secs(5)) {
@@ -542,8 +565,13 @@ pub fn parse_head(block: &str) -> Result<RequestHead, String> {
         return Err("empty request line".into());
     }
     let mut parts = start.split_whitespace();
-    let method = parts.next().ok_or_else(|| "missing method".to_string())?.to_string();
-    let target = parts.next().ok_or_else(|| "missing request target".to_string())?;
+    let method = parts
+        .next()
+        .ok_or_else(|| "missing method".to_string())?
+        .to_string();
+    let target = parts
+        .next()
+        .ok_or_else(|| "missing request target".to_string())?;
     let version = parts.next().unwrap_or("HTTP/1.1").to_string();
     if !version.starts_with("HTTP/") {
         return Err(format!("unsupported protocol: {version}"));
@@ -560,14 +588,22 @@ pub fn parse_head(block: &str) -> Result<RequestHead, String> {
         if line.is_empty() {
             continue;
         }
-        let (name, value) = line.split_once(':').ok_or_else(|| format!("malformed header: {line}"))?;
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| format!("malformed header: {line}"))?;
         let name = name.trim().to_ascii_lowercase();
         if name.is_empty() {
             return Err("empty header name".into());
         }
         headers.insert(name, value.trim().to_string());
     }
-    Ok(RequestHead { method, path, query, version, headers })
+    Ok(RequestHead {
+        method,
+        path,
+        query,
+        version,
+        headers,
+    })
 }
 
 /// Locate the end of the header block: returns `(header_end, body_start)`.
@@ -575,20 +611,26 @@ fn find_header_end(raw: &[u8]) -> Option<(usize, usize)> {
     if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
         return Some((pos, pos + 4));
     }
-    raw.windows(2).position(|w| w == b"\n\n").map(|pos| (pos, pos + 2))
+    raw.windows(2)
+        .position(|w| w == b"\n\n")
+        .map(|pos| (pos, pos + 2))
 }
 
 /// Parse a complete raw HTTP/1.1 request (head + body, honoring
 /// `Content-Length`). Rejects oversized heads/bodies and truncated bodies.
 pub fn parse_request(raw: &[u8]) -> Result<HttpRequest, String> {
-    let (header_end, body_start) = find_header_end(raw).ok_or_else(|| "incomplete request head".to_string())?;
+    let (header_end, body_start) =
+        find_header_end(raw).ok_or_else(|| "incomplete request head".to_string())?;
     if header_end > MAX_HEADER_BYTES {
         return Err("request head too large".into());
     }
-    let head_text = std::str::from_utf8(&raw[..header_end]).map_err(|_| "request head is not UTF-8".to_string())?;
+    let head_text = std::str::from_utf8(&raw[..header_end])
+        .map_err(|_| "request head is not UTF-8".to_string())?;
     let head = parse_head(head_text)?;
     let content_length = match head.headers.get("content-length") {
-        Some(v) => v.parse::<usize>().map_err(|_| "invalid Content-Length".to_string())?,
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| "invalid Content-Length".to_string())?,
         None => 0,
     };
     if content_length > MAX_BODY_BYTES {
@@ -598,7 +640,10 @@ pub fn parse_request(raw: &[u8]) -> Result<HttpRequest, String> {
     if body.len() < content_length {
         return Err("incomplete request body".into());
     }
-    Ok(HttpRequest { head, body: body[..content_length].to_vec() })
+    Ok(HttpRequest {
+        head,
+        body: body[..content_length].to_vec(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -634,8 +679,12 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Check `Authorization: Bearer <token>`.
 pub fn token_authorized(headers: &HashMap<String, String>, token: &str) -> bool {
-    let Some(value) = headers.get("authorization") else { return false };
-    let Some((scheme, presented)) = value.split_once(' ') else { return false };
+    let Some(value) = headers.get("authorization") else {
+        return false;
+    };
+    let Some((scheme, presented)) = value.split_once(' ') else {
+        return false;
+    };
     if !scheme.eq_ignore_ascii_case("bearer") {
         return false;
     }
@@ -676,14 +725,30 @@ fn reason_phrase(status: u16) -> &'static str {
 
 impl HttpResponse {
     pub fn json(status: u16, body: &Value) -> Self {
-        let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"serialization failed\"}".to_vec());
-        Self { status, content_type: "application/json; charset=utf-8".into(), body: bytes, headers: Vec::new() }
+        let bytes = serde_json::to_vec(body)
+            .unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"serialization failed\"}".to_vec());
+        Self {
+            status,
+            content_type: "application/json; charset=utf-8".into(),
+            body: bytes,
+            headers: Vec::new(),
+        }
     }
     pub fn html(status: u16, html: &str) -> Self {
-        Self { status, content_type: "text/html; charset=utf-8".into(), body: html.as_bytes().to_vec(), headers: Vec::new() }
+        Self {
+            status,
+            content_type: "text/html; charset=utf-8".into(),
+            body: html.as_bytes().to_vec(),
+            headers: Vec::new(),
+        }
     }
     pub fn asset(status: u16, content_type: &str, body: &str) -> Self {
-        Self { status, content_type: content_type.into(), body: body.as_bytes().to_vec(), headers: Vec::new() }
+        Self {
+            status,
+            content_type: content_type.into(),
+            body: body.as_bytes().to_vec(),
+            headers: Vec::new(),
+        }
     }
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
@@ -721,7 +786,8 @@ fn parse_json_body(body: &[u8]) -> Result<Value, HttpResponse> {
     if body.is_empty() {
         return Err(error_json(400, "missing JSON body"));
     }
-    let value: Value = serde_json::from_slice(body).map_err(|e| error_json(400, &format!("invalid JSON: {e}")))?;
+    let value: Value =
+        serde_json::from_slice(body).map_err(|e| error_json(400, &format!("invalid JSON: {e}")))?;
     if !value.is_object() {
         return Err(error_json(400, "JSON body must be an object"));
     }
@@ -730,7 +796,11 @@ fn parse_json_body(body: &[u8]) -> Result<Value, HttpResponse> {
 
 /// Full request pipeline: Host guard, static assets, auth, routing, JSON body
 /// parsing, and delegation of `/api/*` to `handler`.
-pub fn process_request(request: &HttpRequest, token: &str, handler: &dyn ControlHandler) -> HttpResponse {
+pub fn process_request(
+    request: &HttpRequest,
+    token: &str,
+    handler: &dyn ControlHandler,
+) -> HttpResponse {
     let head = &request.head;
     if let Some(host) = head.headers.get("host") {
         if !host_allowed(host) {
@@ -746,20 +816,26 @@ pub fn process_request(request: &HttpRequest, token: &str, handler: &dyn Control
                     "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:",
                 );
             }
-            "/web/app.css" | "/app.css" => return HttpResponse::asset(200, "text/css; charset=utf-8", APP_CSS),
-            "/web/app.js" | "/app.js" => return HttpResponse::asset(200, "application/javascript; charset=utf-8", APP_JS),
+            "/web/app.css" | "/app.css" => {
+                return HttpResponse::asset(200, "text/css; charset=utf-8", APP_CSS)
+            }
+            "/web/app.js" | "/app.js" => {
+                return HttpResponse::asset(200, "application/javascript; charset=utf-8", APP_JS)
+            }
             _ => {}
         }
     }
 
     if head.path == "/api" || head.path.starts_with("/api/") {
         if !token_authorized(&head.headers, token) {
-            return error_json(401, "missing or invalid bearer token").with_header("WWW-Authenticate", "Bearer");
+            return error_json(401, "missing or invalid bearer token")
+                .with_header("WWW-Authenticate", "Bearer");
         }
         let route = match match_route(&head.method, &head.path) {
             RouteMatch::Found(route) => route,
             RouteMatch::MethodNotAllowed(allowed) => {
-                return error_json(405, "method not allowed").with_header("Allow", &allowed.join(", "));
+                return error_json(405, "method not allowed")
+                    .with_header("Allow", &allowed.join(", "));
             }
             RouteMatch::NotFound => return error_json(404, "unknown route"),
         };
@@ -803,7 +879,12 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse
             return Err(error_json(413, "request head too large"));
         }
         match stream.read(&mut tmp) {
-            Ok(0) => return Err(error_json(400, "connection closed before request was complete")),
+            Ok(0) => {
+                return Err(error_json(
+                    400,
+                    "connection closed before request was complete",
+                ))
+            }
             Ok(n) => buf.extend_from_slice(&tmp[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return Err(error_json(400, "could not read request")),
@@ -815,7 +896,9 @@ fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpResponse
     };
     let head = parse_head(head_text).map_err(|e| error_json(400, &e))?;
     let content_length = match head.headers.get("content-length") {
-        Some(v) => v.parse::<usize>().map_err(|_| error_json(400, "invalid Content-Length"))?,
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| error_json(400, "invalid Content-Length"))?,
         None => 0,
     };
     if content_length > MAX_BODY_BYTES {
@@ -883,11 +966,19 @@ pub fn start<H: ControlHandler>(handler: Arc<H>) -> std::io::Result<ServerHandle
 }
 
 /// Start the API server with an explicit token and optional info-file path.
-pub fn start_with<H: ControlHandler>(handler: Arc<H>, token: String, info_path: Option<PathBuf>) -> std::io::Result<ServerHandle> {
+pub fn start_with<H: ControlHandler>(
+    handler: Arc<H>,
+    token: String,
+    info_path: Option<PathBuf>,
+) -> std::io::Result<ServerHandle> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
-    let info = ApiInfo { url: format!("http://127.0.0.1:{}", addr.port()), token: token.clone(), pid: std::process::id() };
+    let info = ApiInfo {
+        url: format!("http://127.0.0.1:{}", addr.port()),
+        token: token.clone(),
+        pid: std::process::id(),
+    };
     if let Some(path) = &info_path {
         write_info_file(path, &info)?;
     }
@@ -896,23 +987,35 @@ pub fn start_with<H: ControlHandler>(handler: Arc<H>, token: String, info_path: 
     let stop_flag = stop.clone();
     let handler: Arc<dyn ControlHandler> = handler;
     let thread_token = token;
-    let join = std::thread::Builder::new().name("control-api".into()).spawn(move || {
-        while !stop_flag.load(Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((stream, _peer)) => {
-                    let handler = handler.clone();
-                    let token = thread_token.clone();
-                    let _ = std::thread::Builder::new().name("control-api-conn".into()).spawn(move || {
-                        handle_connection(stream, &token, handler.as_ref());
-                    });
+    let join = std::thread::Builder::new()
+        .name("control-api".into())
+        .spawn(move || {
+            while !stop_flag.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _peer)) => {
+                        let handler = handler.clone();
+                        let token = thread_token.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("control-api-conn".into())
+                            .spawn(move || {
+                                handle_connection(stream, &token, handler.as_ref());
+                            });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
-        }
-    })?;
+        })?;
 
-    Ok(ServerHandle { info, addr, stop, join: Some(join), info_path })
+    Ok(ServerHandle {
+        info,
+        addr,
+        stop,
+        join: Some(join),
+        info_path,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -929,7 +1032,11 @@ mod tests {
     }
 
     fn header_value(response: &HttpResponse, name: &str) -> Option<String> {
-        response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone())
+        response
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
     }
 
     fn body_json(response: &HttpResponse) -> Value {
@@ -942,7 +1049,9 @@ mod tests {
 
     impl RecordingHandler {
         fn new() -> Self {
-            Self { seen: Mutex::new(Vec::new()) }
+            Self {
+                seen: Mutex::new(Vec::new()),
+            }
         }
         fn seen(&self) -> Vec<ApiRequest> {
             self.seen.lock().unwrap().clone()
@@ -961,16 +1070,32 @@ mod tests {
                 Route::SplitPane => ApiResponse::ok(json!({ "ok": true, "route": "split" })),
                 Route::ClosePane => ApiResponse::ok(json!({ "ok": true, "route": "close" })),
                 Route::Input => ApiResponse::ok(json!({ "ok": true, "route": "input" })),
-                Route::GetSettings => ApiResponse::ok(json!({ "ok": true, "route": "get-settings" })),
-                Route::PatchSettings => ApiResponse::ok(json!({ "ok": true, "route": "patch-settings" })),
-                Route::Accessibility => ApiResponse::ok(json!({ "ok": true, "route": "accessibility" })),
+                Route::GetSettings => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "get-settings" }))
+                }
+                Route::PatchSettings => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "patch-settings" }))
+                }
+                Route::Accessibility => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "accessibility" }))
+                }
                 Route::Tasks => ApiResponse::ok(json!({ "ok": true, "route": "tasks" })),
-                Route::DispatchTasks => ApiResponse::ok(json!({ "ok": true, "route": "dispatch-tasks" })),
+                Route::DispatchTasks => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "dispatch-tasks" }))
+                }
                 Route::Worktrees => ApiResponse::ok(json!({ "ok": true, "route": "worktrees" })),
-                Route::WorktreeCommit => ApiResponse::ok(json!({ "ok": true, "route": "worktree-commit" })),
-                Route::WorktreeKeep => ApiResponse::ok(json!({ "ok": true, "route": "worktree-keep" })),
-                Route::WorktreeLand => ApiResponse::ok(json!({ "ok": true, "route": "worktree-land" })),
-                Route::WorktreeRemove => ApiResponse::ok(json!({ "ok": true, "route": "worktree-remove" })),
+                Route::WorktreeCommit => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "worktree-commit" }))
+                }
+                Route::WorktreeKeep => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "worktree-keep" }))
+                }
+                Route::WorktreeLand => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "worktree-land" }))
+                }
+                Route::WorktreeRemove => {
+                    ApiResponse::ok(json!({ "ok": true, "route": "worktree-remove" }))
+                }
             }
         }
     }
@@ -983,8 +1108,14 @@ mod tests {
         assert_eq!(r.head.path, "/api/input");
         assert_eq!(r.head.query, "pretty=1");
         assert_eq!(r.head.version, "HTTP/1.1");
-        assert_eq!(r.head.headers.get("host").map(String::as_str), Some("127.0.0.1:4777"));
-        assert_eq!(r.head.headers.get("authorization").map(String::as_str), Some("Bearer abc"));
+        assert_eq!(
+            r.head.headers.get("host").map(String::as_str),
+            Some("127.0.0.1:4777")
+        );
+        assert_eq!(
+            r.head.headers.get("authorization").map(String::as_str),
+            Some("Bearer abc")
+        );
         assert_eq!(r.body, b"{\"data\":\"hi\\r\"}");
     }
 
@@ -994,12 +1125,27 @@ mod tests {
         assert_eq!(r.head.method, "GET");
         assert_eq!(r.head.path, "/api/status");
         assert!(r.body.is_empty());
-        assert!(parse_request(b"GET / HTTP/1.1\r\nHost: x\r\n").is_err(), "missing terminator");
-        assert!(parse_request(b"GET nope HTTP/1.1\r\n\r\n").is_err(), "target must be absolute-path");
-        assert!(parse_request(b"GET / HTTP/1.1\r\nBadHeader\r\n\r\n").is_err(), "malformed header");
-        assert!(parse_request(b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab").is_err(), "truncated body");
+        assert!(
+            parse_request(b"GET / HTTP/1.1\r\nHost: x\r\n").is_err(),
+            "missing terminator"
+        );
+        assert!(
+            parse_request(b"GET nope HTTP/1.1\r\n\r\n").is_err(),
+            "target must be absolute-path"
+        );
+        assert!(
+            parse_request(b"GET / HTTP/1.1\r\nBadHeader\r\n\r\n").is_err(),
+            "malformed header"
+        );
+        assert!(
+            parse_request(b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab").is_err(),
+            "truncated body"
+        );
         assert!(parse_request(b"POST / HTTP/1.1\r\nContent-Length: nope\r\n\r\n").is_err());
-        assert!(parse_request(b"GET / HTTP/1.1\r\nContent-Length: 2\r\n\r\nabcdef").is_ok(), "extra bytes ignored");
+        assert!(
+            parse_request(b"GET / HTTP/1.1\r\nContent-Length: 2\r\n\r\nabcdef").is_ok(),
+            "extra bytes ignored"
+        );
     }
 
     #[test]
@@ -1032,8 +1178,14 @@ mod tests {
 
     #[test]
     fn query_param_decodes_percent_and_plus() {
-        assert_eq!(query_param("cwd=%2Ftmp%2Fmy+project&x=1", "cwd").as_deref(), Some("/tmp/my project"));
-        assert_eq!(query_param("a=1&b=two%20words", "b").as_deref(), Some("two words"));
+        assert_eq!(
+            query_param("cwd=%2Ftmp%2Fmy+project&x=1", "cwd").as_deref(),
+            Some("/tmp/my project")
+        );
+        assert_eq!(
+            query_param("a=1&b=two%20words", "b").as_deref(),
+            Some("two words")
+        );
         assert_eq!(query_param("flag&b=", "flag").as_deref(), Some(""));
         assert_eq!(query_param("", "cwd"), None);
         assert_eq!(query_param("bad=%zz", "bad").as_deref(), Some("%zz"));
@@ -1045,7 +1197,11 @@ mod tests {
         let token = "tok";
 
         // Public dashboard and assets.
-        let home = process_request(&req("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"), token, &handler);
+        let home = process_request(
+            &req("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+            token,
+            &handler,
+        );
         assert_eq!(home.status, 200);
         assert!(home.content_type.starts_with("text/html"));
         assert!(!home.body.is_empty());
@@ -1066,9 +1222,17 @@ mod tests {
         }
 
         // Unknown route / wrong method / bad JSON / bad Host.
-        let unknown = process_request(&req("GET /api/nope HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"), token, &handler);
+        let unknown = process_request(
+            &req("GET /api/nope HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"),
+            token,
+            &handler,
+        );
         assert_eq!(unknown.status, 404);
-        let bad_method = process_request(&req("DELETE /api/status HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"), token, &handler);
+        let bad_method = process_request(
+            &req("DELETE /api/status HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"),
+            token,
+            &handler,
+        );
         assert_eq!(bad_method.status, 405);
         assert!(header_value(&bad_method, "Allow").is_some());
         let bad_json = process_request(
@@ -1083,7 +1247,11 @@ mod tests {
             &handler,
         );
         assert_eq!(array_json.status, 400);
-        let missing_body = process_request(&req("POST /api/panes/split HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"), token, &handler);
+        let missing_body = process_request(
+            &req("POST /api/panes/split HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n"),
+            token,
+            &handler,
+        );
         assert_eq!(missing_body.status, 400);
         let bad_host = process_request(
             &req("GET /api/status HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer tok\r\n\r\n"),
@@ -1091,7 +1259,8 @@ mod tests {
             &handler,
         );
         assert_eq!(bad_host.status, 403);
-        let unknown_public = process_request(&req("GET /nothing HTTP/1.1\r\n\r\n"), token, &handler);
+        let unknown_public =
+            process_request(&req("GET /nothing HTTP/1.1\r\n\r\n"), token, &handler);
         assert_eq!(unknown_public.status, 404);
 
         // Valid routes reach the handler with parsed bodies.
@@ -1100,19 +1269,54 @@ mod tests {
             ("GET", "/api/panes", "", "panes"),
             ("GET", "/api/tabs", "", "tabs"),
             ("POST", "/api/tabs", "", "new-tab"),
-            ("POST", "/api/panes/split", "{\"axis\":\"horizontal\"}", "split"),
+            (
+                "POST",
+                "/api/panes/split",
+                "{\"axis\":\"horizontal\"}",
+                "split",
+            ),
             ("POST", "/api/panes/close", "{\"pane\":1}", "close"),
             ("POST", "/api/input", "{\"data\":\"ls\\r\"}", "input"),
             ("GET", "/api/settings", "", "get-settings"),
-            ("PATCH", "/api/settings", "{\"zoom\":1.25}", "patch-settings"),
+            (
+                "PATCH",
+                "/api/settings",
+                "{\"zoom\":1.25}",
+                "patch-settings",
+            ),
             ("GET", "/api/accessibility", "", "accessibility"),
             ("GET", "/api/tasks?cwd=%2Ftmp%2Fproject", "", "tasks"),
-            ("POST", "/api/tasks/dispatch", "{\"mode\":\"codex\"}", "dispatch-tasks"),
+            (
+                "POST",
+                "/api/tasks/dispatch",
+                "{\"mode\":\"codex\"}",
+                "dispatch-tasks",
+            ),
             ("GET", "/api/worktrees", "", "worktrees"),
-            ("POST", "/api/worktrees/commit", "{\"pane\":1,\"message\":\"x\"}", "worktree-commit"),
-            ("POST", "/api/worktrees/keep", "{\"pane\":1}", "worktree-keep"),
-            ("POST", "/api/worktrees/land", "{\"pane\":1}", "worktree-land"),
-            ("POST", "/api/worktrees/remove", "{\"pane\":1}", "worktree-remove"),
+            (
+                "POST",
+                "/api/worktrees/commit",
+                "{\"pane\":1,\"message\":\"x\"}",
+                "worktree-commit",
+            ),
+            (
+                "POST",
+                "/api/worktrees/keep",
+                "{\"pane\":1}",
+                "worktree-keep",
+            ),
+            (
+                "POST",
+                "/api/worktrees/land",
+                "{\"pane\":1}",
+                "worktree-land",
+            ),
+            (
+                "POST",
+                "/api/worktrees/remove",
+                "{\"pane\":1}",
+                "worktree-remove",
+            ),
         ];
         for (method, path, body, route) in cases {
             let raw = format!(
@@ -1128,8 +1332,14 @@ mod tests {
         let split = seen.iter().find(|r| r.route == Route::SplitPane).unwrap();
         assert_eq!(split.body.as_ref().unwrap()["axis"], "horizontal");
         let tasks = seen.iter().find(|r| r.route == Route::Tasks).unwrap();
-        assert_eq!(query_param(&tasks.query, "cwd").as_deref(), Some("/tmp/project"));
-        let patch = seen.iter().find(|r| r.route == Route::PatchSettings).unwrap();
+        assert_eq!(
+            query_param(&tasks.query, "cwd").as_deref(),
+            Some("/tmp/project")
+        );
+        let patch = seen
+            .iter()
+            .find(|r| r.route == Route::PatchSettings)
+            .unwrap();
         assert_eq!(patch.body.as_ref().unwrap()["zoom"], 1.25);
     }
 
@@ -1161,7 +1371,10 @@ mod tests {
         assert_eq!(v["state"], "running");
         assert!(pane.to_json().is_object());
         // Optional state/worktree are omitted when absent.
-        let pane2 = PaneSnapshot { state: None, ..pane.clone() };
+        let pane2 = PaneSnapshot {
+            state: None,
+            ..pane.clone()
+        };
         assert!(pane2.to_json().get("state").is_none());
         assert!(pane2.to_json().get("worktree").is_none());
         let wt = WorktreeSnapshot {
@@ -1177,7 +1390,12 @@ mod tests {
             insertions: 4,
             deletions: 1,
             commits: 2,
-            changed_files: vec![WorktreeFileSnapshot { path: "a.txt".into(), status: "M".into(), insertions: 4, deletions: 1 }],
+            changed_files: vec![WorktreeFileSnapshot {
+                path: "a.txt".into(),
+                status: "M".into(),
+                insertions: 4,
+                deletions: 1,
+            }],
         };
         let wv = wt.to_json();
         assert_eq!(wv["path"], "/tmp/wt");
@@ -1186,12 +1404,26 @@ mod tests {
         assert_eq!(wv["changed_files"][0]["path"], "a.txt");
         assert_eq!(wv["files"][0]["path"], "a.txt");
         assert_eq!(wv["file_count"], 1);
-        let pane3 = PaneSnapshot { worktree: Some(wt), ..pane.clone() };
+        let pane3 = PaneSnapshot {
+            worktree: Some(wt),
+            ..pane.clone()
+        };
         assert_eq!(pane3.to_json()["worktree"]["name"], "wt");
-        assert_eq!(panes_json(&[pane.clone(), pane2]).as_array().unwrap().len(), 2);
+        assert_eq!(
+            panes_json(&[pane.clone(), pane2]).as_array().unwrap().len(),
+            2
+        );
 
-        let tab = TabSnapshot { index: 1, title: "dev".into(), active: true, panes: vec![3, 4] };
-        assert_eq!(tab.to_json(), json!({ "index": 1, "title": "dev", "active": true, "panes": [3, 4] }));
+        let tab = TabSnapshot {
+            index: 1,
+            title: "dev".into(),
+            active: true,
+            panes: vec![3, 4],
+        };
+        assert_eq!(
+            tab.to_json(),
+            json!({ "index": 1, "title": "dev", "active": true, "panes": [3, 4] })
+        );
         assert_eq!(tabs_json(&[tab]).as_array().unwrap().len(), 1);
 
         let status = StatusSnapshot {
@@ -1228,7 +1460,12 @@ mod tests {
         assert_eq!(s["tabs"], 1);
         assert_eq!(s["panes"], 2);
 
-        let settings = SettingsSnapshot { theme: "Nord".into(), zoom: 1.25, font_size: 16.0, font_family: None };
+        let settings = SettingsSnapshot {
+            theme: "Nord".into(),
+            zoom: 1.25,
+            font_size: 16.0,
+            font_family: None,
+        };
         assert_eq!(settings.to_json()["font_family"], Value::Null);
         let response = ApiResponse::error(400, "bad");
         assert_eq!(response.status, 400);
@@ -1237,7 +1474,8 @@ mod tests {
     }
 
     fn temp_info_path(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hivefield-api-test-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-api-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(API_INFO_FILE)
@@ -1245,13 +1483,23 @@ mod tests {
 
     fn http_roundtrip(addr: SocketAddr, raw: &str) -> (u16, String, String) {
         let mut stream = TcpStream::connect(addr).expect("connect");
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
         let mut response = Vec::new();
         stream.read_to_end(&mut response).unwrap();
         let text = String::from_utf8_lossy(&response).into_owned();
         let (head, body) = text.split_once("\r\n\r\n").expect("http response split");
-        let status = head.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
         (status, head.to_string(), body.to_string())
     }
 
@@ -1259,7 +1507,12 @@ mod tests {
     fn server_roundtrips_real_http_and_writes_and_removes_api_info() {
         let info_path = temp_info_path("roundtrip");
         let handler = Arc::new(RecordingHandler::new());
-        let server = start_with(handler.clone(), "test-token".into(), Some(info_path.clone())).expect("start");
+        let server = start_with(
+            handler.clone(),
+            "test-token".into(),
+            Some(info_path.clone()),
+        )
+        .expect("start");
         assert!(server.addr.ip().is_loopback());
         assert_ne!(server.addr.port(), 0);
 
@@ -1271,13 +1524,19 @@ mod tests {
         assert_eq!(info, server.info);
 
         // Public dashboard.
-        let (status, head, body) = http_roundtrip(server.addr, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        let (status, head, body) = http_roundtrip(
+            server.addr,
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        );
         assert_eq!(status, 200);
         assert!(head.to_ascii_lowercase().contains("text/html"));
         assert!(body.to_lowercase().contains("<!doctype html"));
 
         // Unauthorized API call.
-        let (status, _, body) = http_roundtrip(server.addr, "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        let (status, _, body) = http_roundtrip(
+            server.addr,
+            "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        );
         assert_eq!(status, 401);
         assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["ok"], false);
 
@@ -1298,7 +1557,10 @@ mod tests {
         );
         let (status, _, body) = http_roundtrip(server.addr, &raw);
         assert_eq!(status, 200);
-        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["route"], "input");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["route"],
+            "input"
+        );
 
         // Malformed JSON body over the wire.
         let payload = "{not json";
@@ -1341,7 +1603,10 @@ mod tests {
             "GET /api/status HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer tok\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(status, 403);
-        let big = format!("POST /api/input HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1);
+        let big = format!(
+            "POST /api/input HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
         let (status, _, _) = http_roundtrip(server.addr, &big);
         assert_eq!(status, 413);
         server.stop();

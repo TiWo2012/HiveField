@@ -56,7 +56,13 @@ pub fn encode_mouse(
     if modes.mouse == MouseMode::None {
         return None;
     }
-    let wheel = matches!(button, MouseButton::WheelUp | MouseButton::WheelDown | MouseButton::WheelLeft | MouseButton::WheelRight);
+    let wheel = matches!(
+        button,
+        MouseButton::WheelUp
+            | MouseButton::WheelDown
+            | MouseButton::WheelLeft
+            | MouseButton::WheelRight
+    );
     match kind {
         MouseEventKind::Motion => {
             let allowed = match modes.mouse {
@@ -83,7 +89,11 @@ pub fn encode_mouse(
     let x = col as u32 + 1;
     let y = row as u32 + 1;
     if modes.mouse_sgr {
-        let final_byte = if kind == MouseEventKind::Release && !wheel { 'm' } else { 'M' };
+        let final_byte = if kind == MouseEventKind::Release && !wheel {
+            'm'
+        } else {
+            'M'
+        };
         return Some(format!("\x1b[<{code};{x};{y}{final_byte}").into_bytes());
     }
 
@@ -113,58 +123,211 @@ fn push_utf8(out: &mut Vec<u8>, v: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{MouseMode, Modes};
+    use crate::term::{Modes, MouseMode};
 
     fn sgr_modes() -> Modes {
-        Modes { mouse: MouseMode::Click, mouse_sgr: true, ..Modes::default() }
+        Modes {
+            mouse: MouseMode::Click,
+            mouse_sgr: true,
+            ..Modes::default()
+        }
     }
 
     #[test]
     fn no_reporting_when_mouse_mode_is_off() {
         let m = Modes::default();
-        assert!(encode_mouse(MouseEventKind::Press, MouseButton::Left, 1, 1, Mods::NONE, &m).is_none());
+        assert!(encode_mouse(
+            MouseEventKind::Press,
+            MouseButton::Left,
+            1,
+            1,
+            Mods::NONE,
+            &m
+        )
+        .is_none());
     }
 
     #[test]
     fn sgr_press_release_and_coordinates_are_one_based() {
         let m = sgr_modes();
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::Left, 0, 0, Mods::NONE, &m).unwrap(), b"\x1b[<0;1;1M");
-        assert_eq!(encode_mouse(MouseEventKind::Release, MouseButton::Left, 4, 9, Mods::NONE, &m).unwrap(), b"\x1b[<0;5;10m");
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::Right, 2, 3, Mods::new(true, false, false, false), &m).unwrap(), b"\x1b[<3;3;4M");
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::WheelUp, 0, 0, Mods::NONE, &m).unwrap(), b"\x1b[<64;1;1M");
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::WheelDown, 0, 0, Mods::NONE, &m).unwrap(), b"\x1b[<65;1;1M");
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::Left,
+                0,
+                0,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<0;1;1M"
+        );
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Release,
+                MouseButton::Left,
+                4,
+                9,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<0;5;10m"
+        );
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::Right,
+                2,
+                3,
+                Mods::new(true, false, false, false),
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<3;3;4M"
+        );
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::WheelUp,
+                0,
+                0,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<64;1;1M"
+        );
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::WheelDown,
+                0,
+                0,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<65;1;1M"
+        );
     }
 
     #[test]
     fn legacy_x10_encoding() {
-        let m = Modes { mouse: MouseMode::Click, ..Modes::default() };
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::Left, 0, 0, Mods::NONE, &m).unwrap(), vec![0x1b, b'[', b'M', 32, 33, 33]);
+        let m = Modes {
+            mouse: MouseMode::Click,
+            ..Modes::default()
+        };
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::Left,
+                0,
+                0,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            vec![0x1b, b'[', b'M', 32, 33, 33]
+        );
         // Release always encodes as button 3 in legacy mode.
-        assert_eq!(encode_mouse(MouseEventKind::Release, MouseButton::Left, 1, 1, Mods::NONE, &m).unwrap(), vec![0x1b, b'[', b'M', 35, 34, 34]);
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Release,
+                MouseButton::Left,
+                1,
+                1,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            vec![0x1b, b'[', b'M', 35, 34, 34]
+        );
     }
 
     #[test]
     fn motion_is_only_reported_in_drag_or_motion_modes() {
         let mut m = sgr_modes();
-        assert!(encode_mouse(MouseEventKind::Motion, MouseButton::Left, 1, 1, Mods::NONE, &m).is_none());
+        assert!(encode_mouse(
+            MouseEventKind::Motion,
+            MouseButton::Left,
+            1,
+            1,
+            Mods::NONE,
+            &m
+        )
+        .is_none());
         m.mouse = MouseMode::Drag;
-        assert_eq!(encode_mouse(MouseEventKind::Motion, MouseButton::Left, 1, 1, Mods::NONE, &m).unwrap(), b"\x1b[<32;2;2M");
-        assert!(encode_mouse(MouseEventKind::Motion, MouseButton::None, 1, 1, Mods::NONE, &m).is_none());
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Motion,
+                MouseButton::Left,
+                1,
+                1,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<32;2;2M"
+        );
+        assert!(encode_mouse(
+            MouseEventKind::Motion,
+            MouseButton::None,
+            1,
+            1,
+            Mods::NONE,
+            &m
+        )
+        .is_none());
         m.mouse = MouseMode::Motion;
-        assert_eq!(encode_mouse(MouseEventKind::Motion, MouseButton::None, 1, 1, Mods::NONE, &m).unwrap(), b"\x1b[<35;2;2M");
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Motion,
+                MouseButton::None,
+                1,
+                1,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<35;2;2M"
+        );
     }
 
     #[test]
     fn wheel_is_reported_in_click_mode_without_release_semantics() {
         let m = sgr_modes();
-        assert_eq!(encode_mouse(MouseEventKind::Press, MouseButton::WheelUp, 0, 0, Mods::NONE, &m).unwrap(), b"\x1b[<64;1;1M");
+        assert_eq!(
+            encode_mouse(
+                MouseEventKind::Press,
+                MouseButton::WheelUp,
+                0,
+                0,
+                Mods::NONE,
+                &m
+            )
+            .unwrap(),
+            b"\x1b[<64;1;1M"
+        );
     }
 
     #[test]
     fn utf8_coordinates_use_utf8_bytes() {
-        let m = Modes { mouse: MouseMode::Click, mouse_utf8: true, ..Modes::default() };
+        let m = Modes {
+            mouse: MouseMode::Click,
+            mouse_utf8: true,
+            ..Modes::default()
+        };
         // Coordinate 200 -> codepoint 232 -> UTF-8 C3 A8.
-        let out = encode_mouse(MouseEventKind::Press, MouseButton::Left, 199, 0, Mods::NONE, &m).unwrap();
+        let out = encode_mouse(
+            MouseEventKind::Press,
+            MouseButton::Left,
+            199,
+            0,
+            Mods::NONE,
+            &m,
+        )
+        .unwrap();
         assert_eq!(&out[..3], b"\x1b[M");
         assert_eq!(&out[3..], &[32, 0xC3, 0xA8, 33]);
     }

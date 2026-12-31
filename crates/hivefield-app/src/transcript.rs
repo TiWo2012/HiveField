@@ -64,24 +64,37 @@ pub fn utc_timestamp_from_secs(secs: u64) -> String {
 
 /// Current UTC timestamp for default export names.
 pub fn utc_timestamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     utc_timestamp_from_secs(secs)
 }
 
 /// Expand `~` / `~/…` and resolve relative save paths against `cwd`.
-pub fn resolve_export_path(input: &str, cwd: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+pub fn resolve_export_path(
+    input: &str,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> Result<PathBuf, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Enter a file path".to_string());
     }
     let expanded = if trimmed == "~" {
-        home.ok_or_else(|| "Home directory unavailable".to_string())?.to_path_buf()
+        home.ok_or_else(|| "Home directory unavailable".to_string())?
+            .to_path_buf()
     } else if let Some(rest) = trimmed.strip_prefix("~/") {
-        home.ok_or_else(|| "Home directory unavailable".to_string())?.join(rest)
+        home.ok_or_else(|| "Home directory unavailable".to_string())?
+            .join(rest)
     } else {
         PathBuf::from(trimmed)
     };
-    let path = if expanded.is_absolute() { expanded } else { cwd.join(expanded) };
+    let path = if expanded.is_absolute() {
+        expanded
+    } else {
+        cwd.join(expanded)
+    };
     if path.is_dir() {
         return Err(format!("Path is a directory: {}", path.display()));
     }
@@ -100,7 +113,10 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
         return first;
     }
     let path = Path::new(file_name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(file_name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file_name);
     let ext = path.extension().and_then(|s| s.to_str());
     for n in 2u32.. {
         let candidate = match ext {
@@ -123,7 +139,10 @@ pub fn write_new(path: &Path, content: &str) -> Result<(), String> {
         }
         Err(e) => return Err(format!("Could not create {}: {e}", path.display())),
     };
-    if let Err(e) = file.write_all(content.as_bytes()).and_then(|()| file.flush()) {
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.flush())
+    {
         drop(file);
         let _ = std::fs::remove_file(path);
         return Err(format!("Could not write {}: {e}", path.display()));
@@ -136,7 +155,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hivefield-transcript-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-transcript-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -147,10 +167,18 @@ mod tests {
         assert_eq!(sanitize_title("  My Shell / dev:1  "), "my-shell-dev-1");
         assert_eq!(sanitize_title("///"), "session");
         assert_eq!(sanitize_title(""), "session");
-        assert_eq!(sanitize_title("a very long title that keeps going well past the forty character limit"), "a-very-long-title-that-keeps-going-well");
+        assert_eq!(
+            sanitize_title(
+                "a very long title that keeps going well past the forty character limit"
+            ),
+            "a-very-long-title-that-keeps-going-well"
+        );
         let name = default_file_name("opencode: project", "20261223-115500Z");
         assert_eq!(name, "hivefield-opencode-project-20261223-115500Z.txt");
-        assert_eq!(name, default_file_name("opencode: project", "20261223-115500Z"));
+        assert_eq!(
+            name,
+            default_file_name("opencode: project", "20261223-115500Z")
+        );
     }
 
     #[test]
@@ -167,10 +195,22 @@ mod tests {
         let cwd = root.join("work");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(cwd.join("out")).unwrap();
-        assert_eq!(resolve_export_path("notes.txt", &cwd, Some(&home)).unwrap(), cwd.join("notes.txt"));
-        assert_eq!(resolve_export_path(" ~/notes.txt ", &cwd, Some(&home)).unwrap(), home.join("notes.txt"));
-        assert_eq!(resolve_export_path("out/log.txt", &cwd, Some(&home)).unwrap(), cwd.join("out/log.txt"));
-        assert_eq!(resolve_export_path("/tmp/abs.txt", &cwd, Some(&home)).unwrap(), PathBuf::from("/tmp/abs.txt"));
+        assert_eq!(
+            resolve_export_path("notes.txt", &cwd, Some(&home)).unwrap(),
+            cwd.join("notes.txt")
+        );
+        assert_eq!(
+            resolve_export_path(" ~/notes.txt ", &cwd, Some(&home)).unwrap(),
+            home.join("notes.txt")
+        );
+        assert_eq!(
+            resolve_export_path("out/log.txt", &cwd, Some(&home)).unwrap(),
+            cwd.join("out/log.txt")
+        );
+        assert_eq!(
+            resolve_export_path("/tmp/abs.txt", &cwd, Some(&home)).unwrap(),
+            PathBuf::from("/tmp/abs.txt")
+        );
         assert!(resolve_export_path("  ", &cwd, Some(&home)).is_err());
         assert!(resolve_export_path("missing/notes.txt", &cwd, Some(&home)).is_err());
         assert!(resolve_export_path("out", &cwd, Some(&home)).is_err());
@@ -182,7 +222,10 @@ mod tests {
     fn unique_paths_avoid_existing_files_and_writes_refuse_overwrite() {
         let dir = temp_dir("write");
         let first = dir.join("hivefield-shell-20261223-115500Z.txt");
-        assert_eq!(unique_path(&dir, "hivefield-shell-20261223-115500Z.txt"), first);
+        assert_eq!(
+            unique_path(&dir, "hivefield-shell-20261223-115500Z.txt"),
+            first
+        );
         write_new(&first, "first\n").unwrap();
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "first\n");
         assert!(write_new(&first, "second\n").is_err());

@@ -50,7 +50,11 @@ pub fn cycle_bold_weight(current: u16, delta: i32) -> u16 {
 /// Effective alpha for the terminal background: the theme's own background
 /// alpha scaled by the opacity setting.
 pub fn effective_bg_alpha(base_alpha: f32, opacity: f32) -> f32 {
-    let base = if base_alpha.is_finite() { base_alpha.clamp(0.0, 1.0) } else { 1.0 };
+    let base = if base_alpha.is_finite() {
+        base_alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     (base * clamp_opacity(opacity)).clamp(0.0, 1.0)
 }
 
@@ -107,7 +111,10 @@ impl PersistedSettings {
         if !self.zoom.is_finite() || self.zoom < MIN_ZOOM || self.zoom > MAX_ZOOM {
             self.zoom = 1.0;
         }
-        if !self.font_size.is_finite() || self.font_size < MIN_FONT_PX || self.font_size > MAX_FONT_PX {
+        if !self.font_size.is_finite()
+            || self.font_size < MIN_FONT_PX
+            || self.font_size > MAX_FONT_PX
+        {
             self.font_size = DEFAULT_FONT_PX;
         }
         if self.theme.trim().is_empty() {
@@ -245,7 +252,12 @@ mod tests {
             opacity: 99.0,
             ligatures: false,
             default_agent: Some("  ".into()),
-            visible_agents: Some(vec![" opencode ".into(), "".into(), "opencode".into(), "codex".into()]),
+            visible_agents: Some(vec![
+                " opencode ".into(),
+                "".into(),
+                "opencode".into(),
+                "codex".into(),
+            ]),
             worktree_base_dir: "  ".into(),
             ..PersistedSettings::default()
         }
@@ -294,7 +306,11 @@ mod tests {
     #[test]
     fn partial_json_fills_missing_fields_with_defaults() {
         let dir = temp_dir("partial");
-        std::fs::write(settings_path(&dir), r#"{ "theme": "Gruvbox Dark", "zoom": 1.5 }"#).unwrap();
+        std::fs::write(
+            settings_path(&dir),
+            r#"{ "theme": "Gruvbox Dark", "zoom": 1.5 }"#,
+        )
+        .unwrap();
         let s = load_settings(&dir);
         assert_eq!(s.theme, "Gruvbox Dark");
         assert_eq!(s.zoom, 1.5);

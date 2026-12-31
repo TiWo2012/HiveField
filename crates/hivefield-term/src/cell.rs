@@ -88,6 +88,7 @@ impl Symbol {
         *self = Symbol::Text(s.into_boxed_str());
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         let mut chars = s.chars();
         match (chars.next(), chars.next()) {
@@ -116,10 +117,20 @@ impl Cell {
     /// A space that keeps the current background/attributes (used by erase
     /// operations, which must paint the current background colour).
     pub fn erased(bg: Color, attrs: Attrs) -> Self {
-        Self { symbol: Symbol::Char(' '), fg: Color::Default, bg, attrs, link: None }
+        Self {
+            symbol: Symbol::Char(' '),
+            fg: Color::Default,
+            bg,
+            attrs,
+            link: None,
+        }
     }
 
     pub fn is_blank(&self) -> bool {
-        matches!(self.symbol, Symbol::Char(' ')) && self.bg == Color::Default && self.fg == Color::Default && self.attrs.is_plain() && self.link.is_none()
+        matches!(self.symbol, Symbol::Char(' '))
+            && self.bg == Color::Default
+            && self.fg == Color::Default
+            && self.attrs.is_plain()
+            && self.link.is_none()
     }
 }

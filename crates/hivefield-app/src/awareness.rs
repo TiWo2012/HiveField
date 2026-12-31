@@ -105,7 +105,7 @@ pub fn strip_ansi(input: &str) -> String {
                 }
             }
             Some('(') | Some(')') | Some('*') | Some('+') => i += 3, // charset: ESC ( <byte>
-            Some(_) => i += 2, // two-byte escape (e.g. ESC 7)
+            Some(_) => i += 2,                                       // two-byte escape (e.g. ESC 7)
             None => i += 1,
         }
     }
@@ -129,16 +129,35 @@ pub fn last_visible_line(tail: &str) -> String {
 /// High-confidence "the agent wants input" patterns.
 fn waiting_patterns() -> &'static [(Regex, &'static str)] {
     static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
-        let p = |re: &str, reason: &'static str| (Regex::new(re).expect("valid waiting regex"), reason);
+        let p =
+            |re: &str, reason: &'static str| (Regex::new(re).expect("valid waiting regex"), reason);
         vec![
-            p(r"(?i)\b(?:do you want|would you like|shall i|should i)\b[^\n?]{0,120}\?", "asks a question"),
-            p(r"(?i)\b(?:continue|proceed|approve|confirm|overwrite|retry|allow|deny)\b[^\n?]{0,120}\?", "asks for confirmation"),
+            p(
+                r"(?i)\b(?:do you want|would you like|shall i|should i)\b[^\n?]{0,120}\?",
+                "asks a question",
+            ),
+            p(
+                r"(?i)\b(?:continue|proceed|approve|confirm|overwrite|retry|allow|deny)\b[^\n?]{0,120}\?",
+                "asks for confirmation",
+            ),
             p(r"(?i)\[(?:y/n|Y/n|y/N)\]", "yes/no prompt"),
             p(r"(?i)\b(?:yes|no)\s*/\s*(?:no|yes)\b", "yes/no prompt"),
-            p(r"(?i)\bpress (?:enter|any key|space|return)\b", "waits for Enter"),
-            p(r"(?i)\bwaiting for (?:input|your input|you|approval|confirmation|response|instructions)\b", "waiting for input"),
-            p(r"(?i)\b(?:input|response|approval|confirmation) (?:needed|required)\b", "input needed"),
-            p(r"(?i)\b(?:needs?|awaiting) (?:your )?(?:input|approval|confirmation|review)\b", "waiting for input"),
+            p(
+                r"(?i)\bpress (?:enter|any key|space|return)\b",
+                "waits for Enter",
+            ),
+            p(
+                r"(?i)\bwaiting for (?:input|your input|you|approval|confirmation|response|instructions)\b",
+                "waiting for input",
+            ),
+            p(
+                r"(?i)\b(?:input|response|approval|confirmation) (?:needed|required)\b",
+                "input needed",
+            ),
+            p(
+                r"(?i)\b(?:needs?|awaiting) (?:your )?(?:input|approval|confirmation|review)\b",
+                "waiting for input",
+            ),
         ]
     });
     &PATTERNS
@@ -146,17 +165,22 @@ fn waiting_patterns() -> &'static [(Regex, &'static str)] {
 
 /// Trailing prompt marker (`>`, `❯`, `$`, `#`, `%`) on its own line.
 fn prompt_marker_re() -> &'static Regex {
-    static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?:^|\n)\s*(?:[│|]\s*)?(?:>|❯|›|\$|#|%|\?)\s*$").expect("valid prompt regex"));
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|\n)\s*(?:[│|]\s*)?(?:>|❯|›|\$|#|%|\?)\s*$").expect("valid prompt regex")
+    });
     &RE
 }
 
 fn busy_patterns() -> &'static [(Regex, &'static str)] {
     static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
-        let p = |re: &str, reason: &'static str| (Regex::new(re).expect("valid busy regex"), reason);
+        let p =
+            |re: &str, reason: &'static str| (Regex::new(re).expect("valid busy regex"), reason);
         vec![
             p(r"(?i)\besc(?:ape)? to interrupt\b", "agent is working"),
-            p(r"(?i)\b(?:thinking|working|running|generating|analyzing|searching)\b[.…\s]*$", "agent is working"),
+            p(
+                r"(?i)\b(?:thinking|working|running|generating|analyzing|searching)\b[.…\s]*$",
+                "agent is working",
+            ),
             p(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s*$", "agent is working"),
         ]
     });
@@ -373,36 +397,77 @@ mod tests {
 
     #[test]
     fn waiting_prompt_detection_matches_high_confidence_cues() {
-        assert_eq!(detect_waiting_prompt("Do you want to continue?"), Some("asks a question"));
-        assert_eq!(detect_waiting_prompt("Overwrite file? "), Some("asks for confirmation"));
-        assert_eq!(detect_waiting_prompt("Proceed? [y/n]"), Some("asks for confirmation"));
+        assert_eq!(
+            detect_waiting_prompt("Do you want to continue?"),
+            Some("asks a question")
+        );
+        assert_eq!(
+            detect_waiting_prompt("Overwrite file? "),
+            Some("asks for confirmation")
+        );
+        assert_eq!(
+            detect_waiting_prompt("Proceed? [y/n]"),
+            Some("asks for confirmation")
+        );
         assert_eq!(detect_waiting_prompt("[y/n]"), Some("yes/no prompt"));
-        assert_eq!(detect_waiting_prompt("Press enter to continue"), Some("waits for Enter"));
-        assert_eq!(detect_waiting_prompt("Waiting for your input..."), Some("waiting for input"));
-        assert_eq!(detect_waiting_prompt("Approval required"), Some("input needed"));
-        assert_eq!(detect_waiting_prompt("Needs your review"), Some("waiting for input"));
+        assert_eq!(
+            detect_waiting_prompt("Press enter to continue"),
+            Some("waits for Enter")
+        );
+        assert_eq!(
+            detect_waiting_prompt("Waiting for your input..."),
+            Some("waiting for input")
+        );
+        assert_eq!(
+            detect_waiting_prompt("Approval required"),
+            Some("input needed")
+        );
+        assert_eq!(
+            detect_waiting_prompt("Needs your review"),
+            Some("waiting for input")
+        );
         assert_eq!(detect_waiting_prompt("done\n❯ "), Some("prompt is ready"));
         assert_eq!(detect_waiting_prompt("normal report output"), None);
     }
 
     #[test]
     fn busy_signal_detection_keeps_working_while_quiet() {
-        assert_eq!(detect_busy_signal("esc to interrupt"), Some("agent is working"));
+        assert_eq!(
+            detect_busy_signal("esc to interrupt"),
+            Some("agent is working")
+        );
         assert_eq!(detect_busy_signal("Thinking..."), Some("agent is working"));
         assert_eq!(detect_busy_signal("Running"), Some("agent is working"));
-        assert_eq!(detect_busy_signal("\x1b[32mworking\x1b[0m"), Some("agent is working"));
+        assert_eq!(
+            detect_busy_signal("\x1b[32mworking\x1b[0m"),
+            Some("agent is working")
+        );
         assert_eq!(detect_busy_signal("plain text"), None);
     }
 
     #[test]
     fn classify_uses_quiet_window_and_tail() {
-        let now = t0();
-        assert_eq!(classify("", Duration::from_secs(5), false).0, AgentState::Starting);
-        assert_eq!(classify("hello", Duration::from_millis(100), true).0, AgentState::Working);
+        assert_eq!(
+            classify("", Duration::from_secs(5), false).0,
+            AgentState::Starting
+        );
+        assert_eq!(
+            classify("hello", Duration::from_millis(100), true).0,
+            AgentState::Working
+        );
         assert_eq!(classify("hello", WORKING_WINDOW, true).0, AgentState::Idle);
-        assert_eq!(classify("Continue? [y/n]", WORKING_WINDOW, true), (AgentState::Waiting, "asks for confirmation"));
-        assert_eq!(classify("[y/n]", WORKING_WINDOW, true), (AgentState::Waiting, "yes/no prompt"));
-        assert_eq!(classify("Thinking...", WORKING_WINDOW * 10, true).0, AgentState::Working);
+        assert_eq!(
+            classify("Continue? [y/n]", WORKING_WINDOW, true),
+            (AgentState::Waiting, "asks for confirmation")
+        );
+        assert_eq!(
+            classify("[y/n]", WORKING_WINDOW, true),
+            (AgentState::Waiting, "yes/no prompt")
+        );
+        assert_eq!(
+            classify("Thinking...", WORKING_WINDOW * 10, true).0,
+            AgentState::Working
+        );
     }
 
     #[test]
@@ -410,7 +475,10 @@ mod tests {
         let now = t0();
         let mut a = Awareness::new(now);
         assert_eq!(a.current(), AgentState::Starting);
-        assert_eq!(a.state(now + Duration::from_millis(100)), AgentState::Starting);
+        assert_eq!(
+            a.state(now + Duration::from_millis(100)),
+            AgentState::Starting
+        );
         assert!(a.is_busy());
 
         // Output arrives -> working, and stays working inside the window.
@@ -418,7 +486,10 @@ mod tests {
         assert_eq!(a.on_output(t1, b"Continue? [y/n] "), AgentState::Working);
         assert_eq!(a.current(), AgentState::Working);
         assert!(a.is_busy());
-        assert_eq!(a.state(t1 + Duration::from_millis(1000)), AgentState::Working);
+        assert_eq!(
+            a.state(t1 + Duration::from_millis(1000)),
+            AgentState::Working
+        );
 
         // Silent past the window with a prompt-looking tail -> waiting.
         let t2 = t1 + WORKING_WINDOW + Duration::from_millis(1);
@@ -472,10 +543,16 @@ mod tests {
         let now = t0();
         let mut a = Awareness::new(now);
         for i in 0..500 {
-            a.on_output(now, format!("\x1b[2Kline {i} 0123456789abcdef\n").as_bytes());
+            a.on_output(
+                now,
+                format!("\x1b[2Kline {i} 0123456789abcdef\n").as_bytes(),
+            );
         }
         assert!(a.tail.len() <= TAIL_LIMIT);
-        assert_eq!(a.last_visible_line_for_test().trim(), "line 499 0123456789abcdef");
+        assert_eq!(
+            a.last_visible_line_for_test().trim(),
+            "line 499 0123456789abcdef"
+        );
         // A single oversized chunk is trimmed to the tail without growing.
         let big = format!("{}\nfinal line", "x".repeat(TAIL_LIMIT * 4));
         a.on_output(now, big.as_bytes());
@@ -498,8 +575,14 @@ mod tests {
         }
         // New output invalidates the cached classification.
         a.on_output(t + Duration::from_secs(2), b"\nthinking");
-        assert_eq!(a.state(t + Duration::from_secs(2) + Duration::from_millis(10)), AgentState::Working);
-        assert_eq!(a.state(t + Duration::from_secs(2) + WORKING_WINDOW + Duration::from_millis(1)), AgentState::Working);
+        assert_eq!(
+            a.state(t + Duration::from_secs(2) + Duration::from_millis(10)),
+            AgentState::Working
+        );
+        assert_eq!(
+            a.state(t + Duration::from_secs(2) + WORKING_WINDOW + Duration::from_millis(1)),
+            AgentState::Working
+        );
     }
 
     impl Awareness {

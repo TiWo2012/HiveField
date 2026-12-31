@@ -37,7 +37,11 @@ pub fn available() -> bool {
 
 /// POSIX single-quote a string for a shell command line.
 pub fn shell_quote(value: &str) -> String {
-    if !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=+,@%".contains(c)) {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=+,@%".contains(c))
+    {
         return value.to_string();
     }
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -112,8 +116,18 @@ pub fn valid_name(name: &str) -> bool {
 /// session. `-c` sets the session's start directory. `command` (the resolved
 /// shell/agent or environment command) is shell-quoted into tmux's single
 /// `shell-command` argument; tmux only uses it when creating a new session.
-pub fn new_session_command(name: &str, cwd: Option<&Path>, command: Option<(&str, &[String])>) -> (String, Vec<String>) {
-    let mut args = vec!["-u".to_string(), "new-session".to_string(), "-A".to_string(), "-s".to_string(), name.to_string()];
+pub fn new_session_command(
+    name: &str,
+    cwd: Option<&Path>,
+    command: Option<(&str, &[String])>,
+) -> (String, Vec<String>) {
+    let mut args = vec![
+        "-u".to_string(),
+        "new-session".to_string(),
+        "-A".to_string(),
+        "-s".to_string(),
+        name.to_string(),
+    ];
     if let Some(dir) = cwd {
         args.push("-c".to_string());
         args.push(dir.to_string_lossy().into_owned());
@@ -126,7 +140,11 @@ pub fn new_session_command(name: &str, cwd: Option<&Path>, command: Option<(&str
 
 /// Arguments for `tmux kill-session -t <name>`.
 pub fn kill_args(name: &str) -> Vec<String> {
-    vec!["kill-session".to_string(), "-t".to_string(), name.to_string()]
+    vec![
+        "kill-session".to_string(),
+        "-t".to_string(),
+        name.to_string(),
+    ]
 }
 
 /// Kill a tmux session (and everything running in it). Best-effort.
@@ -152,16 +170,10 @@ pub fn has_session(name: &str) -> bool {
 
 // ---- persistent-session config (`native-sessions.json`) ----
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionSettings {
     pub persistent: bool,
-}
-
-impl Default for SessionSettings {
-    fn default() -> Self {
-        Self { persistent: false }
-    }
 }
 
 pub fn config_path(config_dir: &Path) -> PathBuf {
@@ -175,7 +187,10 @@ pub fn load_settings(config_dir: &Path) -> SessionSettings {
         Ok(text) => match serde_json::from_str::<SessionSettings>(&text) {
             Ok(s) => s,
             Err(e) => {
-                log::warn!("ignoring unreadable session settings at {}: {e}", path.display());
+                log::warn!(
+                    "ignoring unreadable session settings at {}: {e}",
+                    path.display()
+                );
                 SessionSettings::default()
             }
         },
@@ -201,7 +216,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("hivefield-sessions-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-sessions-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -216,7 +232,9 @@ mod tests {
         assert!(a.starts_with("hivefield-my-project-v2-"), "{a}");
         assert!(valid_name(&a), "{a}");
         assert!(a.len() <= 64);
-        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     }
 
     #[test]
@@ -227,17 +245,27 @@ mod tests {
         assert_ne!(base, session_name(cwd, 1, 1));
         assert_ne!(base, session_name(cwd, 0, 2));
         // Same basename, different full path still gets a distinct hash.
-        assert_ne!(session_name(Path::new("/a/proj"), 0, 0), session_name(Path::new("/b/proj"), 0, 0));
+        assert_ne!(
+            session_name(Path::new("/a/proj"), 0, 0),
+            session_name(Path::new("/b/proj"), 0, 0)
+        );
     }
 
     #[test]
     fn sanitizes_unusual_basenames() {
-        assert_eq!(sanitize_basename(Path::new("/tmp/weird : name!")), "weird-name");
+        assert_eq!(
+            sanitize_basename(Path::new("/tmp/weird : name!")),
+            "weird-name"
+        );
         assert_eq!(sanitize_basename(Path::new("/tmp/....")), "shell");
         assert_eq!(sanitize_basename(Path::new("/")), "shell");
         let long = sanitize_basename(Path::new(&format!("/tmp/{}", "a".repeat(80))));
         assert_eq!(long.len(), 24);
-        assert!(valid_name(&session_name(Path::new("/tmp/weird : name!"), 2, 3)));
+        assert!(valid_name(&session_name(
+            Path::new("/tmp/weird : name!"),
+            2,
+            3
+        )));
     }
 
     #[test]
@@ -245,14 +273,23 @@ mod tests {
         let (program, args) = new_session_command(
             "hivefield-proj-abc",
             Some(Path::new("/tmp/proj")),
-            Some(("/bin/sh", &["-c".to_string(), "echo 'hi there'".to_string()])),
+            Some((
+                "/bin/sh",
+                &["-c".to_string(), "echo 'hi there'".to_string()],
+            )),
         );
         assert_eq!(program, "tmux");
-        assert_eq!(&args[..5], &["-u", "new-session", "-A", "-s", "hivefield-proj-abc"]);
+        assert_eq!(
+            &args[..5],
+            &["-u", "new-session", "-A", "-s", "hivefield-proj-abc"]
+        );
         assert_eq!(&args[5..7], &["-c", "/tmp/proj"]);
         assert_eq!(args[7], "/bin/sh -c 'echo '\\''hi there'\\'''");
         // Shell quoting round-trips tricky args.
-        assert_eq!(shell_join("tmux", &["a b".into(), "it's".into()]), "tmux 'a b' 'it'\\''s'");
+        assert_eq!(
+            shell_join("tmux", &["a b".into(), "it's".into()]),
+            "tmux 'a b' 'it'\\''s'"
+        );
     }
 
     #[test]
@@ -262,7 +299,10 @@ mod tests {
         // No cwd means no -c flag.
         let (_, args) = new_session_command("hivefield-x", Some(Path::new("/tmp")), None);
         assert_eq!(&args[5..], &["-c", "/tmp"]);
-        assert_eq!(kill_args("hivefield-x"), vec!["kill-session", "-t", "hivefield-x"]);
+        assert_eq!(
+            kill_args("hivefield-x"),
+            vec!["kill-session", "-t", "hivefield-x"]
+        );
     }
 
     #[test]
@@ -287,9 +327,13 @@ mod tests {
             return;
         }
         let name = format!("hivefield-test-{}", std::process::id());
-        let _ = kill_session(&name);
+        kill_session(&name);
         // Create a detached session through the same argv we spawn with.
-        let (_, mut args) = new_session_command(&name, Some(Path::new("/tmp")), Some(("/bin/sh", &["-c".into(), "sleep 30".into()])));
+        let (_, mut args) = new_session_command(
+            &name,
+            Some(Path::new("/tmp")),
+            Some(("/bin/sh", &["-c".into(), "sleep 30".into()])),
+        );
         // Detached (-d) only for the test so we don't need a client terminal.
         args.insert(2, "-d".into());
         let status = Command::new("tmux").args(&args).status().expect("tmux");

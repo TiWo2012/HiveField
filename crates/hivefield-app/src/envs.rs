@@ -96,11 +96,15 @@ pub fn parse_profiles(json: &str) -> Vec<EnvProfile> {
     let Ok(file) = serde_json::from_str::<EnvFile>(json) else {
         return Vec::new();
     };
-    file.profiles.into_iter().filter(|p| validate(p).is_ok()).map(|mut p| {
-        p.name = p.name.trim().to_string();
-        p.kind = p.kind.trim().to_ascii_lowercase();
-        p
-    }).collect()
+    file.profiles
+        .into_iter()
+        .filter(|p| validate(p).is_ok())
+        .map(|mut p| {
+            p.name = p.name.trim().to_string();
+            p.kind = p.kind.trim().to_ascii_lowercase();
+            p
+        })
+        .collect()
 }
 
 /// Validate a profile, returning a human-readable reason when unusable.
@@ -155,7 +159,11 @@ pub fn load_profiles(config_dir: &Path) -> Vec<EnvProfile> {
 }
 
 /// Build the process that owns a pane's PTY for `profile`.
-pub fn build_command(profile: &EnvProfile, cwd: Option<&Path>, session_id: u64) -> Result<EnvCommand, String> {
+pub fn build_command(
+    profile: &EnvProfile,
+    cwd: Option<&Path>,
+    session_id: u64,
+) -> Result<EnvCommand, String> {
     validate(profile)?;
     match profile.kind.trim().to_ascii_lowercase().as_str() {
         "docker" => Ok(docker_command(profile, cwd, session_id)),
@@ -166,7 +174,11 @@ pub fn build_command(profile: &EnvProfile, cwd: Option<&Path>, session_id: u64) 
 
 fn docker_command(profile: &EnvProfile, cwd: Option<&Path>, session_id: u64) -> EnvCommand {
     let container = container_name(profile, session_id);
-    let image = if profile.image.trim().is_empty() { "ubuntu:24.04" } else { profile.image.trim() };
+    let image = if profile.image.trim().is_empty() {
+        "ubuntu:24.04"
+    } else {
+        profile.image.trim()
+    };
 
     let mut args: Vec<String> = vec![
         "run".into(),
@@ -270,7 +282,10 @@ fn ssh_command(profile: &EnvProfile) -> Result<EnvCommand, String> {
     let remote_command = if profile.remote_dir.trim().is_empty() {
         shell.to_string()
     } else {
-        format!("cd -- {} && {shell}", shell_quote(profile.remote_dir.trim()))
+        format!(
+            "cd -- {} && {shell}",
+            shell_quote(profile.remote_dir.trim())
+        )
     };
     args.push(remote_command);
 
@@ -287,7 +302,13 @@ fn container_name(profile: &EnvProfile, session_id: u64) -> String {
     let mut slug: String = profile
         .name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     while slug.contains("--") {
         slug = slug.replace("--", "-");
@@ -391,12 +412,20 @@ mod tests {
         assert!(joined.contains("--user 0:0"));
         assert!(joined.contains("ubuntu:24.04"));
         assert!(joined.ends_with("/bin/sh -lc exec \"${SHELL:-sh}\" -l"));
-        assert!(cmd.env.iter().any(|(k, v)| k == "TERM" && v == "xterm-256color"));
+        assert!(cmd
+            .env
+            .iter()
+            .any(|(k, v)| k == "TERM" && v == "xterm-256color"));
     }
 
     #[test]
     fn docker_defaults_image_and_can_skip_mounting() {
-        let p = EnvProfile { image: "  ".into(), mount_cwd: false, root: false, ..docker() };
+        let p = EnvProfile {
+            image: "  ".into(),
+            mount_cwd: false,
+            root: false,
+            ..docker()
+        };
         let cmd = build_command(&p, Some(Path::new("/tmp/proj")), 2).unwrap();
         let joined = cmd.args.join(" ");
         assert!(joined.contains("ubuntu:24.04"));
@@ -410,7 +439,11 @@ mod tests {
             privileged: true,
             host_network: true,
             x11: true,
-            docker_args: vec!["--cap-add=SYS_ADMIN".into(), "--env".into(), "FOO=bar baz".into()],
+            docker_args: vec![
+                "--cap-add=SYS_ADMIN".into(),
+                "--env".into(),
+                "FOO=bar baz".into(),
+            ],
             ..docker()
         };
         let cmd = build_command(&profile, None, 3).unwrap();
@@ -419,7 +452,10 @@ mod tests {
         assert!(joined.contains("--network host"));
         assert!(joined.contains("--cap-add=SYS_ADMIN"));
         assert!(joined.contains("--env FOO=bar baz"));
-        if std::env::var("DISPLAY").ok().is_some_and(|d| !d.trim().is_empty()) {
+        if std::env::var("DISPLAY")
+            .ok()
+            .is_some_and(|d| !d.trim().is_empty())
+        {
             assert!(joined.contains("DISPLAY="));
         }
     }
@@ -453,16 +489,30 @@ mod tests {
 
     #[test]
     fn ssh_defaults_port_and_user_and_omits_empty_remote_dir() {
-        let profile = EnvProfile { name: "box".into(), kind: "ssh".into(), host: "box".into(), port: 22, ..Default::default() };
+        let profile = EnvProfile {
+            name: "box".into(),
+            kind: "ssh".into(),
+            host: "box".into(),
+            port: 22,
+            ..Default::default()
+        };
         let cmd = build_command(&profile, None, 1).unwrap();
         assert_eq!(cmd.args, vec!["-tt", "box", "exec \"${SHELL:-sh}\" -l"]);
     }
 
     #[test]
     fn invalid_profiles_are_rejected_or_skipped() {
-        let ssh_no_host = EnvProfile { name: "x".into(), kind: "ssh".into(), ..Default::default() };
+        let ssh_no_host = EnvProfile {
+            name: "x".into(),
+            kind: "ssh".into(),
+            ..Default::default()
+        };
         assert!(build_command(&ssh_no_host, None, 1).is_err());
-        let unknown = EnvProfile { name: "q".into(), kind: "quantum".into(), ..Default::default() };
+        let unknown = EnvProfile {
+            name: "q".into(),
+            kind: "quantum".into(),
+            ..Default::default()
+        };
         assert!(build_command(&unknown, None, 1).is_err());
         let json = r#"{
             "profiles": [
@@ -497,7 +547,10 @@ mod tests {
         let profiles = parse_profiles(json);
         assert_eq!(profiles.len(), 2);
         let d = &profiles[0];
-        assert_eq!(d.docker_args, vec!["--cap-add=SYS_ADMIN", "-e", "FOO=bar baz"]);
+        assert_eq!(
+            d.docker_args,
+            vec!["--cap-add=SYS_ADMIN", "-e", "FOO=bar baz"]
+        );
         assert!(d.root && d.host_network && !d.privileged && !d.x11 && !d.mount_cwd);
         let s = &profiles[1];
         assert_eq!(s.identity_file, "~/.ssh/id_ed25519");
@@ -523,8 +576,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hivefield-env-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let profiles = vec![
-            EnvProfile { name: "dev".into(), kind: "docker".into(), image: "ubuntu:24.04".into(), docker_args: vec!["--cap-add".into(), "SYS_ADMIN".into()], x11: true, ..EnvProfile::default() },
-            EnvProfile { name: "prod".into(), kind: "ssh".into(), host: "example.com".into(), user: "me".into(), port: 2222, remote_dir: "/srv/app".into(), ..EnvProfile::default() },
+            EnvProfile {
+                name: "dev".into(),
+                kind: "docker".into(),
+                image: "ubuntu:24.04".into(),
+                docker_args: vec!["--cap-add".into(), "SYS_ADMIN".into()],
+                x11: true,
+                ..EnvProfile::default()
+            },
+            EnvProfile {
+                name: "prod".into(),
+                kind: "ssh".into(),
+                host: "example.com".into(),
+                user: "me".into(),
+                port: 2222,
+                remote_dir: "/srv/app".into(),
+                ..EnvProfile::default()
+            },
         ];
         save_profiles(&dir, &profiles).unwrap();
         let loaded = load_profiles(&dir);
@@ -532,7 +600,11 @@ mod tests {
         assert_eq!(loaded[0], profiles[0]);
         assert_eq!(loaded[1], profiles[1]);
         // Invalid profiles written by hand are still filtered on load.
-        std::fs::write(profiles_path(&dir), r#"{"profiles":[{"name":"bad","kind":"ssh"}]}"#).unwrap();
+        std::fs::write(
+            profiles_path(&dir),
+            r#"{"profiles":[{"name":"bad","kind":"ssh"}]}"#,
+        )
+        .unwrap();
         assert!(load_profiles(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

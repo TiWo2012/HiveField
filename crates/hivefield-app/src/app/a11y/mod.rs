@@ -15,7 +15,9 @@ impl App {
     /// active. Also keeps the last tree around so action requests can be
     /// resolved back to app actions by node id.
     pub(super) fn sync_accessibility(&mut self) {
-        let Some(mut adapter) = self.accessibility.take() else { return };
+        let Some(mut adapter) = self.accessibility.take() else {
+            return;
+        };
         adapter.update_if_active(|| {
             let tree = self.build_accessibility_tree();
             let update = tree.to_update();
@@ -34,7 +36,11 @@ impl App {
         json
     }
 
-    pub(super) fn on_accesskit_event(&mut self, event: accesskit_winit::Event, event_loop: &ActiveEventLoop) {
+    pub(super) fn on_accesskit_event(
+        &mut self,
+        event: accesskit_winit::Event,
+        event_loop: &ActiveEventLoop,
+    ) {
         if self.window.as_ref().map(|w| w.id()) != Some(event.window_id) {
             return;
         }
@@ -54,14 +60,27 @@ impl App {
     }
 
     fn handle_accesskit_action(&mut self, request: ActionRequest, event_loop: &ActiveEventLoop) {
-        let Some(binding) = self.a11y_tree.as_ref().and_then(|tree| tree.binding(request.target_node)).cloned() else {
-            log::debug!("accessibility action {:?} for unknown node {}", request.action, request.target_node.0);
+        let Some(binding) = self
+            .a11y_tree
+            .as_ref()
+            .and_then(|tree| tree.binding(request.target_node))
+            .cloned()
+        else {
+            log::debug!(
+                "accessibility action {:?} for unknown node {}",
+                request.action,
+                request.target_node.0
+            );
             return;
         };
         match request.action {
             Action::SetValue => {
-                let Some(target) = binding.set_value else { return };
-                let Some(ActionData::Value(text)) = request.data else { return };
+                let Some(target) = binding.set_value else {
+                    return;
+                };
+                let Some(ActionData::Value(text)) = request.data else {
+                    return;
+                };
                 self.set_accessibility_value(target, &text);
             }
             Action::Click => {
@@ -73,11 +92,15 @@ impl App {
                 self.dispatch_accessibility_action(action, event_loop);
             }
             Action::Increment | Action::ScrollDown => {
-                let Some(action) = binding.increment else { return };
+                let Some(action) = binding.increment else {
+                    return;
+                };
                 self.dispatch_accessibility_action(action, event_loop);
             }
             Action::Decrement | Action::ScrollUp => {
-                let Some(action) = binding.decrement else { return };
+                let Some(action) = binding.decrement else {
+                    return;
+                };
                 self.dispatch_accessibility_action(action, event_loop);
             }
             _ => return,
@@ -121,7 +144,10 @@ impl App {
                 if let Some(form) = self.form.as_mut() {
                     if let Some(field) = form.fields.get_mut(index) {
                         if field.kind == FormFieldKind::Toggle {
-                            field.toggle = matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes");
+                            field.toggle = matches!(
+                                value.trim().to_ascii_lowercase().as_str(),
+                                "1" | "true" | "on" | "yes"
+                            );
                         } else {
                             field.input.replace_text(value);
                         }
@@ -170,7 +196,10 @@ impl App {
                 }
             }
             AppAction::SplashForget(index) => {
-                let recent = self.splash_recent_projects().get(index).map(|p| p.cwd.clone());
+                let recent = self
+                    .splash_recent_projects()
+                    .get(index)
+                    .map(|p| p.cwd.clone());
                 if let Some(cwd) = recent {
                     self.splash_forget_project(&cwd);
                 }
@@ -208,7 +237,10 @@ impl App {
                 }
             }
             AppAction::PaletteActivate(index) => {
-                let entry = self.palette.as_ref().and_then(|p| p.items.get(index).cloned());
+                let entry = self
+                    .palette
+                    .as_ref()
+                    .and_then(|p| p.items.get(index).cloned());
                 if entry.is_none() {
                     return;
                 }
@@ -225,7 +257,11 @@ impl App {
             }
             AppAction::SettingsClose => self.settings_open = false,
             AppAction::SettingsTab(agents) => {
-                self.settings_page = if agents { SettingsPage::Agents } else { SettingsPage::General };
+                self.settings_page = if agents {
+                    SettingsPage::Agents
+                } else {
+                    SettingsPage::General
+                };
             }
             AppAction::SettingsTabIndex(index) => {
                 let page = match index {
@@ -263,7 +299,11 @@ impl App {
             AppAction::DefaultAgentDelta(delta) => self.cycle_default_agent(delta),
             AppAction::EditWorktreeBase => {
                 let current = self.worktree_base_dir.clone();
-                self.open_form("Worktree base dir", vec![FormField::text("Base dir", &current)], FormAction::EditWorktreeBase);
+                self.open_form(
+                    "Worktree base dir",
+                    vec![FormField::text("Base dir", &current)],
+                    FormAction::EditWorktreeBase,
+                );
             }
             AppAction::ToggleAgentVisible(id) => self.toggle_visible_agent(&id),
             AppAction::EditAgent(id) => self.open_agent_form(id),
@@ -357,7 +397,9 @@ impl App {
                 0 => self.start_git_remote(RemoteAction::Fetch),
                 1 => self.start_git_remote(RemoteAction::Pull),
                 2 => self.start_git_remote(RemoteAction::Push),
-                3 => self.run_git_action(|dir| gitinfo::stage_all(dir).map(|_| "staged all changes".to_string())),
+                3 => self.run_git_action(|dir| {
+                    gitinfo::stage_all(dir).map(|_| "staged all changes".to_string())
+                }),
                 _ => self.git_open_commit_form(false),
             },
             AppAction::GitTab(i) => {
@@ -369,10 +411,16 @@ impl App {
                 self.git_scroll = 0;
             }
             AppAction::GitStageFile(path) => {
-                self.run_git_action(|dir| gitinfo::stage(dir, std::slice::from_ref(&path)).map(|_| format!("staged {path}")));
+                self.run_git_action(|dir| {
+                    gitinfo::stage(dir, std::slice::from_ref(&path))
+                        .map(|_| format!("staged {path}"))
+                });
             }
             AppAction::GitUnstageFile(path) => {
-                self.run_git_action(|dir| gitinfo::unstage(dir, std::slice::from_ref(&path)).map(|_| format!("unstaged {path}")));
+                self.run_git_action(|dir| {
+                    gitinfo::unstage(dir, std::slice::from_ref(&path))
+                        .map(|_| format!("unstaged {path}"))
+                });
             }
             AppAction::GitDiscardFile(path, untracked) => {
                 let title = if untracked {
@@ -385,7 +433,11 @@ impl App {
                 } else {
                     "Type yes to discard changes (index and working tree)"
                 };
-                self.open_form(&title, vec![FormField::text(prompt, "")], FormAction::GitDiscardPathConfirm { path, untracked });
+                self.open_form(
+                    &title,
+                    vec![FormField::text(prompt, "")],
+                    FormAction::GitDiscardPathConfirm { path, untracked },
+                );
             }
             AppAction::GitBranchCheckout(name) => {
                 self.run_git_action(|dir| gitinfo::checkout(dir, &name, false));
@@ -403,25 +455,48 @@ impl App {
             AppAction::GitFooterAction(i) => {
                 if let Some((commit, subject)) = self.git_selected_commit_info() {
                     let short: String = commit.chars().take(7).collect();
-                    let title_subject = if subject.is_empty() { "(no subject)".to_string() } else { subject.clone() };
+                    let title_subject = if subject.is_empty() {
+                        "(no subject)".to_string()
+                    } else {
+                        subject.clone()
+                    };
                     if i < 3 {
                         let mode = [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard][i.min(2)];
                         self.open_form(
                             &format!("Git: rollback {} to {short}", mode.id()),
-                            vec![FormField::text(&format!("Reset {} to {short} ({title_subject}) — type yes to confirm", mode.flag()), "")],
-                            FormAction::GitRollbackConfirm { commit, subject, mode },
+                            vec![FormField::text(
+                                &format!(
+                                    "Reset {} to {short} ({title_subject}) — type yes to confirm",
+                                    mode.flag()
+                                ),
+                                "",
+                            )],
+                            FormAction::GitRollbackConfirm {
+                                commit,
+                                subject,
+                                mode,
+                            },
                         );
                     } else {
                         self.open_form(
                             &format!("Git: checkout {short} (detached)"),
-                            vec![FormField::text(&format!("Checkout {short} ({title_subject}) — type yes to confirm"), "")],
+                            vec![FormField::text(
+                                &format!(
+                                    "Checkout {short} ({title_subject}) — type yes to confirm"
+                                ),
+                                "",
+                            )],
                             FormAction::GitCheckoutCommitConfirm { commit, subject },
                         );
                     }
                 }
             }
             AppAction::GitNewBranch => {
-                self.open_form("Git: new branch", vec![FormField::text("Branch name", "")], FormAction::GitNewBranch);
+                self.open_form(
+                    "Git: new branch",
+                    vec![FormField::text("Branch name", "")],
+                    FormAction::GitNewBranch,
+                );
             }
         }
         self.needs_redraw = true;

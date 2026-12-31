@@ -33,10 +33,20 @@ pub struct Mods {
 }
 
 impl Mods {
-    pub const NONE: Mods = Mods { shift: false, alt: false, ctrl: false, super_key: false };
+    pub const NONE: Mods = Mods {
+        shift: false,
+        alt: false,
+        ctrl: false,
+        super_key: false,
+    };
 
     pub fn new(shift: bool, alt: bool, ctrl: bool, super_key: bool) -> Self {
-        Self { shift, alt, ctrl, super_key }
+        Self {
+            shift,
+            alt,
+            ctrl,
+            super_key,
+        }
     }
 
     pub fn any(self) -> bool {
@@ -45,7 +55,10 @@ impl Mods {
 
     /// xterm modifier parameter (1 + bitmask).
     pub fn xterm(self) -> u8 {
-        1 + (self.shift as u8) + (self.alt as u8) * 2 + (self.ctrl as u8) * 4 + (self.super_key as u8) * 8
+        1 + (self.shift as u8)
+            + (self.alt as u8) * 2
+            + (self.ctrl as u8) * 4
+            + (self.super_key as u8) * 8
     }
 
     /// Kitty modifier parameter (1 + bitmask, same bit order).
@@ -84,7 +97,11 @@ pub fn encode_key(key: Key, mods: Mods, modes: &Modes) -> Option<Vec<u8>> {
         }
         Key::Tab => {
             if mods.shift {
-                return Some(if kitty & 1 != 0 { csi(&format!("9;{}", mods.kitty()), 'u') } else { b"\x1b[Z".to_vec() });
+                return Some(if kitty & 1 != 0 {
+                    csi(&format!("9;{}", mods.kitty()), 'u')
+                } else {
+                    b"\x1b[Z".to_vec()
+                });
             }
             if (mods.ctrl || mods.alt) && kitty & 1 != 0 {
                 return Some(csi(&format!("9;{}", mods.kitty()), 'u'));
@@ -96,7 +113,11 @@ pub fn encode_key(key: Key, mods: Mods, modes: &Modes) -> Option<Vec<u8>> {
             out.push(b'\t');
             Some(out)
         }
-        Key::BackTab => Some(if kitty & 1 != 0 { csi(&format!("9;{}", mods.kitty()), 'u') } else { b"\x1b[Z".to_vec() }),
+        Key::BackTab => Some(if kitty & 1 != 0 {
+            csi(&format!("9;{}", mods.kitty()), 'u')
+        } else {
+            b"\x1b[Z".to_vec()
+        }),
         Key::Backspace => {
             let code = if mods.ctrl { 0x08 } else { 0x7f };
             if kitty & 1 != 0 && mods.ctrl {
@@ -168,7 +189,7 @@ fn encode_char(c: char, mods: Mods, kitty: u8) -> Option<Vec<u8>> {
         if ('@'..='_').contains(&upper) {
             return Some(vec![(upper as u8) & 0x1f]);
         }
-        if ('a'..='z').contains(&c) {
+        if c.is_ascii_lowercase() {
             return Some(vec![(c as u8) & 0x1f]);
         }
         if c == '?' {
@@ -205,7 +226,10 @@ fn tilde_key(number: u8, mods: Mods) -> Vec<u8> {
 
 fn f_key(letter: &str, mods: Mods) -> Vec<u8> {
     if mods.any() {
-        csi(&format!("1;{}", mods.xterm()), letter.chars().next().unwrap_or('P'))
+        csi(
+            &format!("1;{}", mods.xterm()),
+            letter.chars().next().unwrap_or('P'),
+        )
     } else {
         ss3(letter)
     }
@@ -231,7 +255,7 @@ pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::term::{MouseMode, Modes};
+    use crate::term::{Modes, MouseMode};
 
     fn modes() -> Modes {
         Modes::default()
@@ -244,28 +268,55 @@ mod tests {
     #[test]
     fn plain_characters_and_alt_prefix() {
         assert_eq!(key(Key::Char('a'), Mods::NONE), b"a");
-        assert_eq!(key(Key::Char('a'), Mods::new(false, true, false, false)), b"\x1ba");
+        assert_eq!(
+            key(Key::Char('a'), Mods::new(false, true, false, false)),
+            b"\x1ba"
+        );
         assert_eq!(key(Key::Char('é'), Mods::NONE), "é".as_bytes());
     }
 
     #[test]
     fn legacy_ctrl_letters_maps_to_control_bytes() {
-        assert_eq!(key(Key::Char('c'), Mods::new(false, false, true, false)), vec![0x03]);
-        assert_eq!(key(Key::Char('d'), Mods::new(false, false, true, false)), vec![0x04]);
-        assert_eq!(key(Key::Char(' '), Mods::new(false, false, true, false)), vec![0x00]);
-        assert_eq!(key(Key::Char('['), Mods::new(false, false, true, false)), vec![0x1b]);
-        assert_eq!(key(Key::Char('?'), Mods::new(false, false, true, false)), vec![0x7f]);
+        assert_eq!(
+            key(Key::Char('c'), Mods::new(false, false, true, false)),
+            vec![0x03]
+        );
+        assert_eq!(
+            key(Key::Char('d'), Mods::new(false, false, true, false)),
+            vec![0x04]
+        );
+        assert_eq!(
+            key(Key::Char(' '), Mods::new(false, false, true, false)),
+            vec![0x00]
+        );
+        assert_eq!(
+            key(Key::Char('['), Mods::new(false, false, true, false)),
+            vec![0x1b]
+        );
+        assert_eq!(
+            key(Key::Char('?'), Mods::new(false, false, true, false)),
+            vec![0x7f]
+        );
     }
 
     #[test]
     fn enter_tab_backspace_escape() {
         assert_eq!(key(Key::Enter, Mods::NONE), b"\r");
         assert_eq!(key(Key::Tab, Mods::NONE), b"\t");
-        assert_eq!(key(Key::Tab, Mods::new(true, false, false, false)), b"\x1b[Z");
+        assert_eq!(
+            key(Key::Tab, Mods::new(true, false, false, false)),
+            b"\x1b[Z"
+        );
         assert_eq!(key(Key::Backspace, Mods::NONE), b"\x7f");
-        assert_eq!(key(Key::Backspace, Mods::new(false, true, false, false)), vec![0x1b, 0x7f]);
+        assert_eq!(
+            key(Key::Backspace, Mods::new(false, true, false, false)),
+            vec![0x1b, 0x7f]
+        );
         assert_eq!(key(Key::Escape, Mods::NONE), vec![0x1b]);
-        assert_eq!(key(Key::Enter, Mods::new(false, true, false, false)), vec![0x1b, b'\r']);
+        assert_eq!(
+            key(Key::Enter, Mods::new(false, true, false, false)),
+            vec![0x1b, b'\r']
+        );
     }
 
     #[test]
@@ -274,9 +325,18 @@ mod tests {
         let mut m = modes();
         m.app_cursor = true;
         assert_eq!(encode_key(Key::Up, Mods::NONE, &m).unwrap(), b"\x1bOA");
-        assert_eq!(key(Key::Up, Mods::new(true, false, false, false)), b"\x1b[1;2A");
-        assert_eq!(key(Key::Right, Mods::new(false, false, true, false)), b"\x1b[1;5C");
-        assert_eq!(key(Key::Left, Mods::new(false, true, false, false)), b"\x1b[1;3D");
+        assert_eq!(
+            key(Key::Up, Mods::new(true, false, false, false)),
+            b"\x1b[1;2A"
+        );
+        assert_eq!(
+            key(Key::Right, Mods::new(false, false, true, false)),
+            b"\x1b[1;5C"
+        );
+        assert_eq!(
+            key(Key::Left, Mods::new(false, true, false, false)),
+            b"\x1b[1;3D"
+        );
     }
 
     #[test]
@@ -286,24 +346,45 @@ mod tests {
         assert_eq!(key(Key::Delete, Mods::NONE), b"\x1b[3~");
         assert_eq!(key(Key::Insert, Mods::NONE), b"\x1b[2~");
         assert_eq!(key(Key::Home, Mods::NONE), b"\x1b[H");
-        assert_eq!(key(Key::End, Mods::new(false, false, true, false)), b"\x1b[1;5F");
+        assert_eq!(
+            key(Key::End, Mods::new(false, false, true, false)),
+            b"\x1b[1;5F"
+        );
         assert_eq!(key(Key::F(1), Mods::NONE), b"\x1bOP");
         assert_eq!(key(Key::F(4), Mods::NONE), b"\x1bOS");
         assert_eq!(key(Key::F(5), Mods::NONE), b"\x1b[15~");
         assert_eq!(key(Key::F(12), Mods::NONE), b"\x1b[24~");
-        assert_eq!(key(Key::F(3), Mods::new(true, false, false, false)), b"\x1b[1;2R");
-        assert_eq!(key(Key::F(12), Mods::new(false, false, true, false)), b"\x1b[24;5~");
+        assert_eq!(
+            key(Key::F(3), Mods::new(true, false, false, false)),
+            b"\x1b[1;2R"
+        );
+        assert_eq!(
+            key(Key::F(12), Mods::new(false, false, true, false)),
+            b"\x1b[24;5~"
+        );
     }
 
     #[test]
     fn kitty_keyboard_disambiguates_modified_keys() {
         let mut m = modes();
         m.kitty_keyboard = 1;
-        assert_eq!(encode_key(Key::Char('c'), Mods::new(false, false, true, false), &m).unwrap(), b"\x1b[99;5u");
-        assert_eq!(encode_key(Key::Char('a'), Mods::new(false, false, false, false), &m).unwrap(), b"a");
+        assert_eq!(
+            encode_key(Key::Char('c'), Mods::new(false, false, true, false), &m).unwrap(),
+            b"\x1b[99;5u"
+        );
+        assert_eq!(
+            encode_key(Key::Char('a'), Mods::new(false, false, false, false), &m).unwrap(),
+            b"a"
+        );
         assert_eq!(encode_key(Key::Up, Mods::NONE, &m).unwrap(), b"\x1b[A");
-        assert_eq!(encode_key(Key::Enter, Mods::new(true, false, false, false), &m).unwrap(), b"\x1b[13;2u");
-        assert_eq!(encode_key(Key::Escape, Mods::new(false, false, true, false), &m).unwrap(), b"\x1b[27;5u");
+        assert_eq!(
+            encode_key(Key::Enter, Mods::new(true, false, false, false), &m).unwrap(),
+            b"\x1b[13;2u"
+        );
+        assert_eq!(
+            encode_key(Key::Escape, Mods::new(false, false, true, false), &m).unwrap(),
+            b"\x1b[27;5u"
+        );
     }
 
     #[test]
@@ -318,6 +399,14 @@ mod tests {
     fn mouse_modes_gate_mouse_encoding() {
         let mut m = modes();
         m.mouse = MouseMode::None;
-        assert!(crate::mouse::encode_mouse(crate::mouse::MouseEventKind::Press, crate::mouse::MouseButton::Left, 0, 0, Mods::NONE, &m).is_none());
+        assert!(crate::mouse::encode_mouse(
+            crate::mouse::MouseEventKind::Press,
+            crate::mouse::MouseButton::Left,
+            0,
+            0,
+            Mods::NONE,
+            &m
+        )
+        .is_none());
     }
 }

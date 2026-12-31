@@ -33,7 +33,10 @@ pub fn parse_snippets(json: &str) -> Vec<Snippet> {
             if name.is_empty() {
                 return None;
             }
-            Some(Snippet { name: name.to_string(), text: text.to_string() })
+            Some(Snippet {
+                name: name.to_string(),
+                text: text.to_string(),
+            })
         })
         .collect()
 }
@@ -89,8 +92,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(load_snippets(&dir).is_empty());
         let snippets = vec![
-            Snippet { name: "status".into(), text: "git status -sb".into() },
-            Snippet { name: "list".into(), text: "ls -la".into() },
+            Snippet {
+                name: "status".into(),
+                text: "git status -sb".into(),
+            },
+            Snippet {
+                name: "list".into(),
+                text: "ls -la".into(),
+            },
         ];
         save_snippets(&dir, &snippets).unwrap();
         assert_eq!(load_snippets(&dir), snippets);

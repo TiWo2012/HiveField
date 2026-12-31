@@ -71,7 +71,11 @@ fn line_feed_scrolls_into_scrollback_at_bottom() {
     assert_eq!(row_text(&t, 1), "three");
     assert_eq!(row_text(&t, 2), "four");
     let sb = t.scrollback_line(0).unwrap();
-    let sb_text: String = sb.iter().filter(|c| !c.symbol.is_continuation()).map(|c| c.symbol.text()).collect();
+    let sb_text: String = sb
+        .iter()
+        .filter(|c| !c.symbol.is_continuation())
+        .map(|c| c.symbol.text())
+        .collect();
     assert_eq!(sb_text.trim_end(), "one");
 }
 
@@ -88,9 +92,23 @@ fn scrollback_respects_limit_and_viewport_offset() {
     let s: String = top.iter().map(|c| c.symbol.text()).collect();
     assert_eq!(s.trim_end(), "line6");
     // Offset larger than the scrollback clamps to the top.
-    assert_eq!(t.viewport_line(0, 99).iter().map(|c| c.symbol.text()).collect::<String>().trim_end(), "line6");
+    assert_eq!(
+        t.viewport_line(0, 99)
+            .iter()
+            .map(|c| c.symbol.text())
+            .collect::<String>()
+            .trim_end(),
+        "line6"
+    );
     // Offset 0 is the live grid.
-    assert_eq!(t.viewport_line(0, 0).iter().map(|c| c.symbol.text()).collect::<String>().trim_end(), "line9");
+    assert_eq!(
+        t.viewport_line(0, 0)
+            .iter()
+            .map(|c| c.symbol.text())
+            .collect::<String>()
+            .trim_end(),
+        "line9"
+    );
 }
 
 #[test]
@@ -206,7 +224,7 @@ fn erase_display_and_line_modes() {
     let t = term(6, 2, "abcdef\x1b[1;3H\x1b[1K");
     assert_eq!(row_text(&t, 0), "   def");
     // EL 2: whole line, cursor unchanged.
-    let mut t = term(6, 2, "abcdef\x1b[1;4H\x1b[2K");
+    let t = term(6, 2, "abcdef\x1b[1;4H\x1b[2K");
     assert_eq!(row_text(&t, 0), "");
     assert_eq!(t.cursor().col, 3);
     // ED 0: cursor to end of screen.
@@ -341,7 +359,7 @@ fn insert_and_delete_characters() {
 
 #[test]
 fn repeat_character_and_tab_stops() {
-    let mut t = term(20, 2, "ab\x1b[3b");
+    let t = term(20, 2, "ab\x1b[3b");
     assert_eq!(row_text(&t, 0), "abbbb");
     let mut t = Term::new(30, 2);
     t.feed(b"\x1b[3g"); // clear all tabs
@@ -357,7 +375,10 @@ fn osc_sets_title_and_emits_event() {
     let mut t = Term::new(10, 2);
     t.feed(b"\x1b]2;hello title\x07");
     assert_eq!(t.title(), Some("hello title"));
-    assert_eq!(t.take_events(), vec![TermEvent::Title("hello title".into())]);
+    assert_eq!(
+        t.take_events(),
+        vec![TermEvent::Title("hello title".into())]
+    );
     // ST-terminated OSC 0 also works and updates the title.
     t.feed(b"\x1b]0;second\x1b\\");
     assert_eq!(t.title(), Some("second"));
@@ -383,10 +404,32 @@ fn osc52_and_osc133_and_osc7_events() {
     t.feed(b"\x1b]133;A\x07\x1b]133;D;exit=3\x07");
     t.feed(b"\x1b]7;file://host/tmp\x07");
     let events = t.take_events();
-    assert!(events.contains(&TermEvent::ClipboardStore("hi".into())), "{events:?}");
-    assert!(events.contains(&TermEvent::PromptMark { kind: 'A', line: 0, col: 0, exit_code: None }), "{events:?}");
-    assert!(events.contains(&TermEvent::PromptMark { kind: 'D', line: 0, col: 0, exit_code: Some(3) }), "{events:?}");
-    assert!(events.contains(&TermEvent::WorkingDirectory("file://host/tmp".into())), "{events:?}");
+    assert!(
+        events.contains(&TermEvent::ClipboardStore("hi".into())),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&TermEvent::PromptMark {
+            kind: 'A',
+            line: 0,
+            col: 0,
+            exit_code: None
+        }),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&TermEvent::PromptMark {
+            kind: 'D',
+            line: 0,
+            col: 0,
+            exit_code: Some(3)
+        }),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&TermEvent::WorkingDirectory("file://host/tmp".into())),
+        "{events:?}"
+    );
 }
 
 #[test]
@@ -407,7 +450,9 @@ fn modes_private_and_standard() {
     let mut t = Term::new(10, 3);
     t.feed(b"\x1b[?1h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?25l");
     let m = t.modes();
-    assert!(m.app_cursor && m.bracketed_paste && m.mouse_sgr && m.focus_events && !m.cursor_visible);
+    assert!(
+        m.app_cursor && m.bracketed_paste && m.mouse_sgr && m.focus_events && !m.cursor_visible
+    );
     assert_eq!(m.mouse, hivefield_term::MouseMode::Drag);
     t.feed(b"\x1b[?1l\x1b[?2004l\x1b[?1002l\x1b[?25h");
     let m = t.modes();
@@ -748,10 +793,7 @@ fn transcript_exports_scrollback_and_visible_grid_as_plain_text() {
     t.feed(b"\x1b[31mfirst\x1b[0m line\r\nsecond\r\nthird\r\nfourth\r\nfifth   ");
     // Three-row grid: two lines scrolled into scrollback, three visible.
     assert_eq!(t.scrollback_len(), 2);
-    assert_eq!(
-        t.transcript(),
-        "first line\nsecond\nthird\nfourth\nfifth"
-    );
+    assert_eq!(t.transcript(), "first line\nsecond\nthird\nfourth\nfifth");
     // Empty panes export nothing, and trailing blank grid rows are omitted.
     assert_eq!(Term::new(10, 3).transcript(), "");
     let mut blank = Term::new(10, 4);
@@ -775,10 +817,18 @@ fn selection_simple_word_line_and_block_text() {
     let mut t = Term::new(12, 4);
     t.feed(b"hello world\r\nfoo bar\r\nbaz qux");
     // Simple multi-line selection from (0,3) to (1,2).
-    let sel = Selection { anchor: (0, 3), focus: (1, 2), mode: SelectionMode::Simple };
+    let sel = Selection {
+        anchor: (0, 3),
+        focus: (1, 2),
+        mode: SelectionMode::Simple,
+    };
     assert_eq!(sel.text(&t), "lo world\nfoo");
     // Reverse dragging normalises.
-    let sel = Selection { anchor: (1, 2), focus: (0, 3), mode: SelectionMode::Simple };
+    let sel = Selection {
+        anchor: (1, 2),
+        focus: (0, 3),
+        mode: SelectionMode::Simple,
+    };
     assert_eq!(sel.text(&t), "lo world\nfoo");
     // Word selection.
     let sel = Selection::word_at(&t, 1, 5).unwrap();
@@ -789,7 +839,11 @@ fn selection_simple_word_line_and_block_text() {
     let sel = Selection::line_at(1, 0);
     assert_eq!(sel.text(&t), "foo bar");
     // Block selection keeps columns across lines.
-    let sel = Selection { anchor: (0, 0), focus: (1, 2), mode: SelectionMode::Block };
+    let sel = Selection {
+        anchor: (0, 0),
+        focus: (1, 2),
+        mode: SelectionMode::Block,
+    };
     assert_eq!(sel.text(&t), "hel\nfoo");
 }
 
@@ -799,7 +853,11 @@ fn selection_uses_absolute_lines_including_scrollback() {
     t.feed(b"zero\r\none\r\ntwo\r\nthree");
     // Scrollback holds "zero", "one"; grid holds "two", "three".
     assert_eq!(t.scrollback_len(), 2);
-    let sel = Selection { anchor: (0, 0), focus: (3, 4), mode: SelectionMode::Simple };
+    let sel = Selection {
+        anchor: (0, 0),
+        focus: (3, 4),
+        mode: SelectionMode::Simple,
+    };
     assert_eq!(sel.text(&t), "zero\none\ntwo\nthree");
     assert_eq!(sel.span_on(1, 10), Some((0, 10)));
     assert_eq!(sel.span_on(4, 10), None);
@@ -811,7 +869,14 @@ fn search_finds_matches_across_scrollback_and_wraps() {
     t.feed(b"alpha Beta\r\ngamma beta\r\ndelta\r\nbeta beta one");
     let mut s = Search::new("beta", false, false, false).unwrap();
     assert_eq!(s.run(&t, 0), 4);
-    assert_eq!(s.matches[0], hivefield_term::Match { line: 0, start: 6, end: 10 });
+    assert_eq!(
+        s.matches[0],
+        hivefield_term::Match {
+            line: 0,
+            start: 6,
+            end: 10
+        }
+    );
     assert_eq!(s.matches[1].line, 1);
     assert_eq!(s.position(), (1, 4));
     assert_eq!(s.next().unwrap().line, 1);
@@ -866,12 +931,32 @@ fn key_encoding_respects_terminal_modes_end_to_end() {
     t.feed(b"\x1b[?1h\x1b[>1u");
     let up = hivefield_term::encode_key(Key::Up, Mods::NONE, t.modes()).unwrap();
     assert_eq!(up, b"\x1bOA");
-    let ctrl_c = hivefield_term::encode_key(Key::Char('c'), Mods::new(false, false, true, false), t.modes()).unwrap();
+    let ctrl_c = hivefield_term::encode_key(
+        Key::Char('c'),
+        Mods::new(false, false, true, false),
+        t.modes(),
+    )
+    .unwrap();
     assert_eq!(ctrl_c, b"\x1b[99;5u");
-    let mouse = hivefield_term::encode_mouse(MouseEventKind::Press, MouseButton::Left, 0, 0, Mods::NONE, t.modes());
+    let mouse = hivefield_term::encode_mouse(
+        MouseEventKind::Press,
+        MouseButton::Left,
+        0,
+        0,
+        Mods::NONE,
+        t.modes(),
+    );
     assert!(mouse.is_none());
     t.feed(b"\x1b[?1000h\x1b[?1006h");
-    let mouse = hivefield_term::encode_mouse(MouseEventKind::Press, MouseButton::Left, 0, 0, Mods::NONE, t.modes()).unwrap();
+    let mouse = hivefield_term::encode_mouse(
+        MouseEventKind::Press,
+        MouseButton::Left,
+        0,
+        0,
+        Mods::NONE,
+        t.modes(),
+    )
+    .unwrap();
     assert_eq!(mouse, b"\x1b[<0;1;1M");
 }
 
@@ -905,4 +990,3 @@ fn revision_counter_advances_on_change() {
 
 #[allow(dead_code)]
 fn _cell_type_used(_: Cell) {}
-

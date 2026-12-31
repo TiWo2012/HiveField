@@ -8,7 +8,10 @@ fn field_text(form: &FormUi, i: usize) -> String {
 }
 
 fn field_raw(form: &FormUi, i: usize) -> String {
-    form.fields.get(i).map(|f| f.raw().to_string()).unwrap_or_default()
+    form.fields
+        .get(i)
+        .map(|f| f.raw().to_string())
+        .unwrap_or_default()
 }
 
 fn field_toggle(form: &FormUi, i: usize) -> bool {
@@ -18,7 +21,10 @@ fn field_toggle(form: &FormUi, i: usize) -> bool {
 fn join_args(args: &[String]) -> String {
     args.iter()
         .map(|a| {
-            if a.is_empty() || a.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\')) {
+            if a.is_empty()
+                || a.chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+            {
                 format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\""))
             } else {
                 a.clone()
@@ -47,7 +53,14 @@ fn ssh_fields(p: &EnvProfile) -> Vec<FormField> {
         FormField::text("Host", &p.host),
         FormField::text("User", &p.user),
         FormField::text("Remote dir", &p.remote_dir),
-        FormField::text("Port", &if p.port == 0 { String::new() } else { p.port.to_string() }),
+        FormField::text(
+            "Port",
+            &if p.port == 0 {
+                String::new()
+            } else {
+                p.port.to_string()
+            },
+        ),
         FormField::text("Identity file", &p.identity_file),
         FormField::text("Extra ssh args", &join_args(&p.ssh_args)),
         FormField::toggle("X11 forwarding", p.x11),
@@ -89,7 +102,8 @@ impl App {
 
     fn refresh_plugins(&mut self) {
         if let Some(dir) = self.config_dir.clone() {
-            self.plugin_manifests = nplugins::list_plugin_manifests(&dir.join(nplugins::PLUGINS_DIR));
+            self.plugin_manifests =
+                nplugins::list_plugin_manifests(&dir.join(nplugins::PLUGINS_DIR));
             self.plugin_commands = nplugins::load_plugins(Some(&dir));
         }
     }
@@ -97,7 +111,13 @@ impl App {
     // ---- form overlay ----
 
     pub(super) fn open_form(&mut self, title: &str, fields: Vec<FormField>, action: FormAction) {
-        self.form = Some(FormUi { title: title.to_string(), fields, current: 0, action, error: None });
+        self.form = Some(FormUi {
+            title: title.to_string(),
+            fields,
+            current: 0,
+            action,
+            error: None,
+        });
         self.needs_redraw = true;
     }
 
@@ -107,9 +127,21 @@ impl App {
                 let s = self.snippets[i].clone();
                 ("Edit snippet", s.name, s.text, FormAction::EditSnippet(i))
             }
-            _ => ("Add snippet", String::new(), String::new(), FormAction::AddSnippet),
+            _ => (
+                "Add snippet",
+                String::new(),
+                String::new(),
+                FormAction::AddSnippet,
+            ),
         };
-        self.open_form(&title, vec![FormField::text("Name", &name), FormField::multiline("Text", &text)], action);
+        self.open_form(
+            title,
+            vec![
+                FormField::text("Name", &name),
+                FormField::multiline("Text", &text),
+            ],
+            action,
+        );
     }
 
     pub(super) fn open_agent_form(&mut self, id: Option<String>) {
@@ -118,7 +150,11 @@ impl App {
             .map(|id| self.custom_agents.iter().any(|c| c.id == *id))
             .unwrap_or(false);
         let mut fields = Vec::new();
-        if let Some(agent) = id.as_ref().and_then(|id| self.agents.iter().find(|a| a.id == *id)).cloned() {
+        if let Some(agent) = id
+            .as_ref()
+            .and_then(|id| self.agents.iter().find(|a| a.id == *id))
+            .cloned()
+        {
             fields.push(FormField::text("Id", &agent.id));
             fields.push(FormField::text("Label", &agent.label));
             fields.push(FormField::text("Command", &agent.program));
@@ -146,17 +182,41 @@ impl App {
         match index.and_then(|i| self.envs.get(i).cloned().map(|p| (i, p))) {
             Some((i, profile)) => {
                 let is_docker = profile.kind.eq_ignore_ascii_case("docker");
-                let fields = if is_docker { docker_fields(&profile) } else { ssh_fields(&profile) };
-                let title = if is_docker { "Edit Docker environment" } else { "Edit SSH environment" };
+                let fields = if is_docker {
+                    docker_fields(&profile)
+                } else {
+                    ssh_fields(&profile)
+                };
+                let title = if is_docker {
+                    "Edit Docker environment"
+                } else {
+                    "Edit SSH environment"
+                };
                 self.open_form(title, fields, FormAction::EditEnv(i));
             }
             None if kind_lower == "ssh" => {
-                let profile = EnvProfile { port: 22, ..EnvProfile::default() };
-                self.open_form("Add SSH environment", ssh_fields(&profile), FormAction::AddSshEnv);
+                let profile = EnvProfile {
+                    port: 22,
+                    ..EnvProfile::default()
+                };
+                self.open_form(
+                    "Add SSH environment",
+                    ssh_fields(&profile),
+                    FormAction::AddSshEnv,
+                );
             }
             None => {
-                let profile = EnvProfile { kind: "docker".into(), image: "ubuntu:24.04".into(), mount_cwd: true, ..EnvProfile::default() };
-                self.open_form("Add Docker environment", docker_fields(&profile), FormAction::AddDockerEnv);
+                let profile = EnvProfile {
+                    kind: "docker".into(),
+                    image: "ubuntu:24.04".into(),
+                    mount_cwd: true,
+                    ..EnvProfile::default()
+                };
+                self.open_form(
+                    "Add Docker environment",
+                    docker_fields(&profile),
+                    FormAction::AddDockerEnv,
+                );
             }
         }
     }
@@ -182,14 +242,23 @@ impl App {
             Some(dir) => FormAction::EditPlugin(dir),
             None => FormAction::AddPlugin,
         };
-        self.open_form(title, vec![FormField::text("Folder", &folder), FormField::multiline("plugin.json", &json)], action);
+        self.open_form(
+            title,
+            vec![
+                FormField::text("Folder", &folder),
+                FormField::multiline("plugin.json", &json),
+            ],
+            action,
+        );
     }
 
     fn form_field_heights(form: &FormUi) -> Vec<f32> {
         form.fields
             .iter()
             .map(|f| match f.kind {
-                FormFieldKind::Multiline => 12.0 + f.input.line_count().clamp(3, 8) as f32 * ui::FORM_MULTILINE_LINE_H,
+                FormFieldKind::Multiline => {
+                    12.0 + f.input.line_count().clamp(3, 8) as f32 * ui::FORM_MULTILINE_LINE_H
+                }
                 _ => 28.0,
             })
             .collect()
@@ -199,7 +268,9 @@ impl App {
         let w = self.width as f32;
         let h = self.height as f32;
         let scale = self.scale;
-        let Some(form) = self.form.as_mut() else { return };
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
         let heights = Self::form_field_heights(form);
         let lay = ui::form_layout(w, h, scale, &heights);
         if !lay.panel.contains(x, y) {
@@ -232,14 +303,20 @@ impl App {
         let paste_requested = (ctrl || super_key)
             && !alt
             && matches!(key, WKey::Character(s) if s.eq_ignore_ascii_case("v"));
-        let pasted = if paste_requested { self.clipboard().and_then(|cb| cb.get_text().ok()) } else { None };
+        let pasted = if paste_requested {
+            self.clipboard().and_then(|cb| cb.get_text().ok())
+        } else {
+            None
+        };
 
         let mut submit = false;
         let mut cancel = false;
         let mut navigate = 0i32;
 
         {
-            let Some(form) = self.form.as_mut() else { return false };
+            let Some(form) = self.form.as_mut() else {
+                return false;
+            };
             let n = form.fields.len();
             if n == 0 {
                 if matches!(key, WKey::Named(NamedKey::Escape)) {
@@ -274,7 +351,11 @@ impl App {
                     submit = true;
                 }
                 WKey::Named(NamedKey::Enter) if !any_mod => {
-                    let multiline = form.fields.get(form.current).map(|f| f.kind == FormFieldKind::Multiline).unwrap_or(false);
+                    let multiline = form
+                        .fields
+                        .get(form.current)
+                        .map(|f| f.kind == FormFieldKind::Multiline)
+                        .unwrap_or(false);
                     if multiline {
                         if let Some(field) = form.fields.get_mut(form.current) {
                             field.input.insert("\n");
@@ -287,20 +368,38 @@ impl App {
                     }
                 }
                 WKey::Named(NamedKey::ArrowUp) if !any_mod => {
-                    let multiline = form.fields.get(form.current).map(|f| f.kind == FormFieldKind::Multiline).unwrap_or(false);
+                    let multiline = form
+                        .fields
+                        .get(form.current)
+                        .map(|f| f.kind == FormFieldKind::Multiline)
+                        .unwrap_or(false);
                     let moved = if multiline {
-                        form.fields.get_mut(form.current).map(|f| f.input.move_vertical(-1, shift)).unwrap_or(false)
+                        form.fields
+                            .get_mut(form.current)
+                            .map(|f| f.input.move_vertical(-1, shift))
+                            .unwrap_or(false)
                     } else {
                         false
                     };
                     if !moved {
-                        form.current = if form.current == 0 { n - 1 } else { form.current - 1 };
+                        form.current = if form.current == 0 {
+                            n - 1
+                        } else {
+                            form.current - 1
+                        };
                     }
                 }
                 WKey::Named(NamedKey::ArrowDown) if !any_mod => {
-                    let multiline = form.fields.get(form.current).map(|f| f.kind == FormFieldKind::Multiline).unwrap_or(false);
+                    let multiline = form
+                        .fields
+                        .get(form.current)
+                        .map(|f| f.kind == FormFieldKind::Multiline)
+                        .unwrap_or(false);
                     let moved = if multiline {
-                        form.fields.get_mut(form.current).map(|f| f.input.move_vertical(1, shift)).unwrap_or(false)
+                        form.fields
+                            .get_mut(form.current)
+                            .map(|f| f.input.move_vertical(1, shift))
+                            .unwrap_or(false)
                     } else {
                         false
                     };
@@ -442,7 +541,9 @@ impl App {
     }
 
     pub(super) fn submit_form(&mut self) {
-        let Some(form) = self.form.clone() else { return };
+        let Some(form) = self.form.clone() else {
+            return;
+        };
         match self.apply_form(&form) {
             Ok(()) => self.form = None,
             Err(msg) => {
@@ -546,7 +647,10 @@ impl App {
                 if name.is_empty() {
                     return Err("Snippet needs a name".into());
                 }
-                self.snippets.push(Snippet { name: name.clone(), text: field_raw(form, 1) });
+                self.snippets.push(Snippet {
+                    name: name.clone(),
+                    text: field_raw(form, 1),
+                });
                 self.save_snippets_file();
                 self.toast = Some((format!("Added snippet: {name}"), Instant::now()));
             }
@@ -642,7 +746,10 @@ impl App {
                 };
                 let (msg, failed) = match gitinfo::commit(&dir, &message, stage_all) {
                     Ok(line) => (format!("Git: {line}"), false),
-                    Err(e) => (format!("Git commit failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Err(e) => (
+                        format!("Git commit failed: {}", Self::compact_git_text(&e, "error")),
+                        true,
+                    ),
                 };
                 self.set_git_message(msg, failed);
                 self.git_after_change();
@@ -656,7 +763,13 @@ impl App {
                 };
                 let (msg, failed) = match gitinfo::discard_tracked_changes(&dir) {
                     Ok(()) => ("Git: discarded tracked changes".to_string(), false),
-                    Err(e) => (format!("Git discard failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Err(e) => (
+                        format!(
+                            "Git discard failed: {}",
+                            Self::compact_git_text(&e, "error")
+                        ),
+                        true,
+                    ),
                 };
                 self.set_git_message(msg, failed);
                 self.git_after_change();
@@ -673,7 +786,13 @@ impl App {
                 let (msg, failed) = match result {
                     Ok(()) if *untracked => (format!("Git: deleted untracked {path}"), false),
                     Ok(()) => (format!("Git: discarded changes to {path}"), false),
-                    Err(e) => (format!("Git discard failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Err(e) => (
+                        format!(
+                            "Git discard failed: {}",
+                            Self::compact_git_text(&e, "error")
+                        ),
+                        true,
+                    ),
                 };
                 self.set_git_message(msg, failed);
                 self.git_after_change();
@@ -687,13 +806,26 @@ impl App {
                     return Err("Git: no active directory".into());
                 };
                 let (msg, failed) = match gitinfo::checkout(&dir, &name, true) {
-                    Ok(out) => (format!("Git: {}", Self::compact_git_text(&out, &format!("created branch {name}"))), false),
-                    Err(e) => (format!("Git branch failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Ok(out) => (
+                        format!(
+                            "Git: {}",
+                            Self::compact_git_text(&out, &format!("created branch {name}"))
+                        ),
+                        false,
+                    ),
+                    Err(e) => (
+                        format!("Git branch failed: {}", Self::compact_git_text(&e, "error")),
+                        true,
+                    ),
                 };
                 self.set_git_message(msg, failed);
                 self.git_after_change();
             }
-            FormAction::GitRollbackConfirm { commit, subject, mode } => {
+            FormAction::GitRollbackConfirm {
+                commit,
+                subject,
+                mode,
+            } => {
                 if !field_text(form, 0).eq_ignore_ascii_case("yes") {
                     return Err("Git rollback cancelled (type yes to confirm)".into());
                 }
@@ -702,8 +834,21 @@ impl App {
                 };
                 let short: String = commit.chars().take(7).collect();
                 let (msg, failed) = match gitinfo::rollback(&dir, commit, *mode) {
-                    Ok(out) => (format!("Git: reset {} to {short} — {}", mode.flag(), Self::compact_git_text(&out, subject)), false),
-                    Err(e) => (format!("Git rollback failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Ok(out) => (
+                        format!(
+                            "Git: reset {} to {short} — {}",
+                            mode.flag(),
+                            Self::compact_git_text(&out, subject)
+                        ),
+                        false,
+                    ),
+                    Err(e) => (
+                        format!(
+                            "Git rollback failed: {}",
+                            Self::compact_git_text(&e, "error")
+                        ),
+                        true,
+                    ),
                 };
                 self.git_selected_commit = None;
                 self.set_git_message(msg, failed);
@@ -718,8 +863,20 @@ impl App {
                 };
                 let short: String = commit.chars().take(7).collect();
                 let (msg, failed) = match gitinfo::checkout(&dir, commit, false) {
-                    Ok(out) => (format!("Git: checked out {short} — {}", Self::compact_git_text(&out, subject)), false),
-                    Err(e) => (format!("Git checkout failed: {}", Self::compact_git_text(&e, "error")), true),
+                    Ok(out) => (
+                        format!(
+                            "Git: checked out {short} — {}",
+                            Self::compact_git_text(&out, subject)
+                        ),
+                        false,
+                    ),
+                    Err(e) => (
+                        format!(
+                            "Git checkout failed: {}",
+                            Self::compact_git_text(&e, "error")
+                        ),
+                        true,
+                    ),
                 };
                 self.git_selected_commit = None;
                 self.set_git_message(msg, failed);
@@ -748,7 +905,11 @@ impl App {
                 let Some(id) = self.active_pane_id() else {
                     return Err("No active pane to export".into());
                 };
-                let text = self.panes.get(&id).map(|p| p.term.transcript()).unwrap_or_default();
+                let text = self
+                    .panes
+                    .get(&id)
+                    .map(|p| p.term.transcript())
+                    .unwrap_or_default();
                 if text.is_empty() {
                     return Err("Nothing to export in this pane".into());
                 }
@@ -774,42 +935,105 @@ impl App {
                 let base = worktree::resolve_base_dir(&raw);
                 self.worktree_base_dir = base.to_string_lossy().into_owned();
                 self.persist_settings();
-                self.toast = Some((format!("Worktree base dir: {}", self.worktree_base_dir), Instant::now()));
+                self.toast = Some((
+                    format!("Worktree base dir: {}", self.worktree_base_dir),
+                    Instant::now(),
+                ));
             }
         }
         Ok(())
     }
 
-    pub(super) fn render_form_overlay(&mut self, renderer: &mut Renderer<VkBackend>, theme: &Theme, scale: f32) {
-        let Some(form) = self.form.as_ref() else { return };
+    pub(super) fn render_form_overlay(
+        &mut self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        scale: f32,
+    ) {
+        let Some(form) = self.form.as_ref() else {
+            return;
+        };
         let heights = Self::form_field_heights(form);
         let lay = ui::form_layout(self.width as f32, self.height as f32, scale, &heights);
-        renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
+        renderer.fill_rect(
+            DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32),
+            Rgba::new(0.0, 0.0, 0.0, 0.45),
+        );
         let p = lay.panel;
         renderer.fill_rect(DrawRect::new(p.x, p.y, p.w, p.h), theme.chrome_bg);
         renderer.stroke_rect(DrawRect::new(p.x, p.y, p.w, p.h), theme.accent, 1.0 * scale);
-        renderer.draw_text(p.x + 16.0 * scale, p.y + 12.0 * scale, &form.title, 15.0 * scale, 700, theme.chrome_fg);
+        renderer.draw_text(
+            p.x + 16.0 * scale,
+            p.y + 12.0 * scale,
+            &form.title,
+            15.0 * scale,
+            700,
+            theme.chrome_fg,
+        );
         for (i, field) in form.fields.iter().enumerate() {
             let Some(rect) = lay.fields.get(i) else { break };
             let active = i == form.current;
             if active {
-                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.14));
-                renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.55), 1.0 * scale);
+                renderer.fill_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.accent.with_alpha(0.14),
+                );
+                renderer.stroke_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.accent.with_alpha(0.55),
+                    1.0 * scale,
+                );
             }
-            let label_fg = if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) };
-            let label = truncate_ui(renderer, &format!("{}:", field.label), UI_PX * scale, 600, 136.0 * scale);
-            renderer.draw_text(rect.x + 6.0 * scale, rect.y + 5.0 * scale, &label, UI_PX * scale, 600, label_fg);
+            let label_fg = if active {
+                theme.accent
+            } else {
+                theme.chrome_fg.scale_rgb(0.75)
+            };
+            let label = truncate_ui(
+                renderer,
+                &format!("{}:", field.label),
+                UI_PX * scale,
+                600,
+                136.0 * scale,
+            );
+            renderer.draw_text(
+                rect.x + 6.0 * scale,
+                rect.y + 5.0 * scale,
+                &label,
+                UI_PX * scale,
+                600,
+                label_fg,
+            );
             let value_x = rect.x + 150.0 * scale;
             let value_w = (rect.x + rect.w - 8.0 * scale - value_x).max(20.0 * scale);
             match field.kind {
                 FormFieldKind::Toggle => {
                     let box_size = 17.0 * scale;
                     let by = rect.y + (rect.h - box_size) / 2.0;
-                    renderer.fill_rect(DrawRect::new(value_x, by, box_size, box_size), theme.border);
+                    renderer
+                        .fill_rect(DrawRect::new(value_x, by, box_size, box_size), theme.border);
                     if field.toggle {
-                        renderer.draw_text(value_x + 3.0 * scale, by - 1.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                        renderer.draw_text(
+                            value_x + 3.0 * scale,
+                            by - 1.0 * scale,
+                            "✓",
+                            13.0 * scale,
+                            700,
+                            theme.accent,
+                        );
                     }
-                    renderer.draw_text(value_x + 26.0 * scale, rect.y + 5.0 * scale, if field.toggle { "on" } else { "off" }, UI_PX * scale, 500, if field.toggle { theme.accent } else { theme.chrome_fg.scale_rgb(0.65) });
+                    renderer.draw_text(
+                        value_x + 26.0 * scale,
+                        rect.y + 5.0 * scale,
+                        if field.toggle { "on" } else { "off" },
+                        UI_PX * scale,
+                        500,
+                        if field.toggle {
+                            theme.accent
+                        } else {
+                            theme.chrome_fg.scale_rgb(0.65)
+                        },
+                    );
                 }
                 FormFieldKind::Text | FormFieldKind::Multiline => {
                     let multiline = field.kind == FormFieldKind::Multiline;
@@ -837,13 +1061,27 @@ impl App {
                                     let mid = &line[s_rel..e_rel];
                                     let px = value_x + renderer.text_width(pre, UI_PX * scale, 500);
                                     let mw = renderer.text_width(mid, UI_PX * scale, 500);
-                                    renderer.fill_rect(DrawRect::new(px, ly, mw.max(1.0), 16.0 * scale), theme.accent.with_alpha(0.32));
+                                    renderer.fill_rect(
+                                        DrawRect::new(px, ly, mw.max(1.0), 16.0 * scale),
+                                        theme.accent.with_alpha(0.32),
+                                    );
                                 }
                             }
-                            renderer.draw_text(value_x, ly, &shown, UI_PX * scale, 500, theme.chrome_fg);
+                            renderer.draw_text(
+                                value_x,
+                                ly,
+                                &shown,
+                                UI_PX * scale,
+                                500,
+                                theme.chrome_fg,
+                            );
                             if active && li == cursor_line && sel.is_none() {
-                                let cx = value_x + renderer.text_width(line, UI_PX * scale, 500).min(value_w);
-                                renderer.fill_rect(DrawRect::new(cx + 1.0, ly, 1.5 * scale, 16.0 * scale), theme.accent);
+                                let cx = value_x
+                                    + renderer.text_width(line, UI_PX * scale, 500).min(value_w);
+                                renderer.fill_rect(
+                                    DrawRect::new(cx + 1.0, ly, 1.5 * scale, 16.0 * scale),
+                                    theme.accent,
+                                );
                             }
                         }
                         let _ = cursor_line;
@@ -851,28 +1089,70 @@ impl App {
                         let text = input.text();
                         let col = input.cursor();
                         let col_chars = text[..col].chars().count();
-                        let max_chars = ((value_w / (UI_PX * scale * 0.62)).floor() as usize).max(4);
+                        let max_chars =
+                            ((value_w / (UI_PX * scale * 0.62)).floor() as usize).max(4);
                         let start_char = col_chars.saturating_sub(max_chars.saturating_sub(1));
                         let shown: String = text.chars().skip(start_char).take(max_chars).collect();
                         if let Some((s, e)) = input.selection() {
                             let s_col = text[..s].chars().count().saturating_sub(start_char);
                             let e_col = text[..e].chars().count().saturating_sub(start_char);
                             if s_col < e_col && s_col < max_chars {
-                                let start_byte = shown.char_indices().nth(s_col).map(|(i, _)| i).unwrap_or(shown.len());
-                                let end_byte = shown.char_indices().nth(e_col).map(|(i, _)| i).unwrap_or(shown.len());
-                                let px = value_x + renderer.text_width(&shown[..start_byte], UI_PX * scale, 500);
-                                let mw = renderer.text_width(&shown[start_byte..end_byte], UI_PX * scale, 500);
-                                renderer.fill_rect(DrawRect::new(px, rect.y + 4.0 * scale, mw.max(1.0), 17.0 * scale), theme.accent.with_alpha(0.32));
+                                let start_byte = shown
+                                    .char_indices()
+                                    .nth(s_col)
+                                    .map(|(i, _)| i)
+                                    .unwrap_or(shown.len());
+                                let end_byte = shown
+                                    .char_indices()
+                                    .nth(e_col)
+                                    .map(|(i, _)| i)
+                                    .unwrap_or(shown.len());
+                                let px = value_x
+                                    + renderer.text_width(&shown[..start_byte], UI_PX * scale, 500);
+                                let mw = renderer.text_width(
+                                    &shown[start_byte..end_byte],
+                                    UI_PX * scale,
+                                    500,
+                                );
+                                renderer.fill_rect(
+                                    DrawRect::new(
+                                        px,
+                                        rect.y + 4.0 * scale,
+                                        mw.max(1.0),
+                                        17.0 * scale,
+                                    ),
+                                    theme.accent.with_alpha(0.32),
+                                );
                             }
                         }
                         let shown = truncate_ui(renderer, &shown, UI_PX * scale, 500, value_w);
-                        let fg = if text.is_empty() && !active { theme.chrome_fg.scale_rgb(0.4) } else { theme.chrome_fg };
-                        renderer.draw_text(value_x, rect.y + 5.0 * scale, &shown, UI_PX * scale, 500, fg);
+                        let fg = if text.is_empty() && !active {
+                            theme.chrome_fg.scale_rgb(0.4)
+                        } else {
+                            theme.chrome_fg
+                        };
+                        renderer.draw_text(
+                            value_x,
+                            rect.y + 5.0 * scale,
+                            &shown,
+                            UI_PX * scale,
+                            500,
+                            fg,
+                        );
                         if active && input.selection().is_none() {
                             let shown_cursor = col_chars.saturating_sub(start_char);
-                            let visible: String = text.chars().skip(start_char).take(shown_cursor).collect();
+                            let visible: String =
+                                text.chars().skip(start_char).take(shown_cursor).collect();
                             let cx = value_x + renderer.text_width(&visible, UI_PX * scale, 500);
-                            renderer.fill_rect(DrawRect::new(cx.min(value_x + value_w) + 1.0, rect.y + 4.0 * scale, 1.5 * scale, 17.0 * scale), theme.accent);
+                            renderer.fill_rect(
+                                DrawRect::new(
+                                    cx.min(value_x + value_w) + 1.0,
+                                    rect.y + 4.0 * scale,
+                                    1.5 * scale,
+                                    17.0 * scale,
+                                ),
+                                theme.accent,
+                            );
                         }
                     }
                 }
@@ -880,15 +1160,33 @@ impl App {
         }
         if let Some(error) = &form.error {
             let msg = truncate_ui(renderer, error, 11.5 * scale, 500, p.w - 32.0 * scale);
-            renderer.draw_text(p.x + 16.0 * scale, lay.footer_y, &msg, 11.5 * scale, 500, Rgba::from_hex("#f38ba8"));
+            renderer.draw_text(
+                p.x + 16.0 * scale,
+                lay.footer_y,
+                &msg,
+                11.5 * scale,
+                500,
+                Rgba::from_hex("#f38ba8"),
+            );
         } else {
-            let hint = if form.fields.iter().any(|f| f.kind == FormFieldKind::Multiline) {
+            let hint = if form
+                .fields
+                .iter()
+                .any(|f| f.kind == FormFieldKind::Multiline)
+            {
                 "Tab/Shift+Tab fields · Arrows/Home/End edit · Ctrl+V paste · Enter newline · Ctrl+Enter save · Esc cancel"
             } else {
                 "Tab/Shift+Tab fields · Arrows/Home/End edit · Ctrl+V paste · Enter next/save · Esc cancel"
             };
             let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, p.w - 32.0 * scale);
-            renderer.draw_text(p.x + 16.0 * scale, lay.footer_y, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+            renderer.draw_text(
+                p.x + 16.0 * scale,
+                lay.footer_y,
+                &hint,
+                11.0 * scale,
+                400,
+                theme.chrome_fg.scale_rgb(0.55),
+            );
         }
     }
 
@@ -982,7 +1280,11 @@ impl App {
                     self.cycle_default_agent(1);
                 } else if lay.worktree_base.contains(x, y) {
                     let current = self.worktree_base_dir.clone();
-                    self.open_form("Worktree base dir", vec![FormField::text("Base dir", &current)], FormAction::EditWorktreeBase);
+                    self.open_form(
+                        "Worktree base dir",
+                        vec![FormField::text("Base dir", &current)],
+                        FormAction::EditWorktreeBase,
+                    );
                 }
             }
             SettingsPage::Agents => {
@@ -1028,14 +1330,21 @@ impl App {
                     self.open_snippet_form(None);
                     return;
                 }
-                let scroll = self.settings_scroll.min(self.snippets.len().saturating_sub(lay.visible));
+                let scroll = self
+                    .settings_scroll
+                    .min(self.snippets.len().saturating_sub(lay.visible));
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < self.snippets.len()).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < self.snippets.len()).then_some(scroll + i) else {
+                        break;
+                    };
                     if row.delete.contains(x, y) {
                         let removed = self.snippets.remove(idx);
                         self.save_snippets_file();
-                        self.toast = Some((format!("Removed snippet: {}", removed.name), Instant::now()));
-                        self.settings_scroll = self.settings_scroll.min(self.snippets.len().saturating_sub(lay.visible));
+                        self.toast =
+                            Some((format!("Removed snippet: {}", removed.name), Instant::now()));
+                        self.settings_scroll = self
+                            .settings_scroll
+                            .min(self.snippets.len().saturating_sub(lay.visible));
                         return;
                     }
                     if row.edit.contains(x, y) || row.row.contains(x, y) {
@@ -1063,16 +1372,26 @@ impl App {
                     self.open_env_form(None, "ssh");
                     return;
                 }
-                let scroll = self.settings_scroll.min(self.envs.len().saturating_sub(lay.visible));
+                let scroll = self
+                    .settings_scroll
+                    .min(self.envs.len().saturating_sub(lay.visible));
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < self.envs.len()).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < self.envs.len()).then_some(scroll + i) else {
+                        break;
+                    };
                     if row.delete.contains(x, y) {
                         self.remove_env(idx);
-                        self.settings_scroll = self.settings_scroll.min(self.envs.len().saturating_sub(lay.visible));
+                        self.settings_scroll = self
+                            .settings_scroll
+                            .min(self.envs.len().saturating_sub(lay.visible));
                         return;
                     }
                     if row.edit.contains(x, y) || row.row.contains(x, y) {
-                        let kind = self.envs.get(idx).map(|p| p.kind.clone()).unwrap_or_default();
+                        let kind = self
+                            .envs
+                            .get(idx)
+                            .map(|p| p.kind.clone())
+                            .unwrap_or_default();
                         self.open_env_form(Some(idx), &kind);
                         return;
                     }
@@ -1093,23 +1412,40 @@ impl App {
                     self.open_plugin_form(None);
                     return;
                 }
-                let scroll = self.settings_scroll.min(self.plugin_manifests.len().saturating_sub(lay.visible));
+                let scroll = self
+                    .settings_scroll
+                    .min(self.plugin_manifests.len().saturating_sub(lay.visible));
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < self.plugin_manifests.len()).then_some(scroll + i) else { break };
+                    let Some(idx) =
+                        (scroll + i < self.plugin_manifests.len()).then_some(scroll + i)
+                    else {
+                        break;
+                    };
                     let dir = self.plugin_manifests[idx].dir.clone();
                     if row.delete.contains(x, y) {
                         let result = self
                             .config_dir
                             .clone()
                             .ok_or_else(|| "No config directory available".to_string())
-                            .and_then(|c| nplugins::remove_plugin_manifest(&c.join(nplugins::PLUGINS_DIR), &dir));
+                            .and_then(|c| {
+                                nplugins::remove_plugin_manifest(
+                                    &c.join(nplugins::PLUGINS_DIR),
+                                    &dir,
+                                )
+                            });
                         match result {
                             Ok(()) => {
                                 self.refresh_plugins();
-                                self.settings_scroll = self.settings_scroll.min(self.plugin_manifests.len().saturating_sub(lay.visible));
-                                self.toast = Some((format!("Removed plugin: {dir}"), Instant::now()));
+                                self.settings_scroll = self
+                                    .settings_scroll
+                                    .min(self.plugin_manifests.len().saturating_sub(lay.visible));
+                                self.toast =
+                                    Some((format!("Removed plugin: {dir}"), Instant::now()));
                             }
-                            Err(e) => self.toast = Some((format!("Could not remove plugin: {e}"), Instant::now())),
+                            Err(e) => {
+                                self.toast =
+                                    Some((format!("Could not remove plugin: {e}"), Instant::now()))
+                            }
                         }
                         return;
                     }
@@ -1134,12 +1470,19 @@ impl App {
                     self.keybindings.reset_all();
                     self.save_keybindings_file();
                     self.key_capture = None;
-                    self.toast = Some(("Reset all keybindings to defaults".to_string(), Instant::now()));
+                    self.toast = Some((
+                        "Reset all keybindings to defaults".to_string(),
+                        Instant::now(),
+                    ));
                     return;
                 }
-                let scroll = self.settings_scroll.min(Command::ALL.len().saturating_sub(lay.visible));
+                let scroll = self
+                    .settings_scroll
+                    .min(Command::ALL.len().saturating_sub(lay.visible));
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < Command::ALL.len()).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < Command::ALL.len()).then_some(scroll + i) else {
+                        break;
+                    };
                     if row.contains(x, y) {
                         self.key_capture = Some(Command::ALL[idx]);
                         self.needs_redraw = true;
@@ -1179,7 +1522,8 @@ impl App {
             return false;
         }
         let max = total.saturating_sub(visible);
-        self.settings_scroll = (self.settings_scroll.min(max) as isize + step as isize).clamp(0, max as isize) as usize;
+        self.settings_scroll = (self.settings_scroll.min(max) as isize + step as isize)
+            .clamp(0, max as isize) as usize;
         self.needs_redraw = true;
         true
     }
@@ -1192,7 +1536,9 @@ impl App {
         if any_mod {
             return false;
         }
-        let max = Command::ALL.len().saturating_sub(ui::KEYBINDING_SETTINGS_MAX_ROWS);
+        let max = Command::ALL
+            .len()
+            .saturating_sub(ui::KEYBINDING_SETTINGS_MAX_ROWS);
         let page = ui::KEYBINDING_SETTINGS_MAX_ROWS.saturating_sub(1);
         let next = match key {
             WKey::Named(NamedKey::ArrowUp) => self.settings_scroll.saturating_sub(1),
@@ -1209,14 +1555,21 @@ impl App {
     }
 
     pub(super) fn key_capture_key(&mut self, key: &WKey, mods: ModifiersState) -> bool {
-        let Some(cmd) = self.key_capture else { return false };
+        let Some(cmd) = self.key_capture else {
+            return false;
+        };
         let plain = !mods.control_key() && !mods.alt_key() && !mods.super_key();
         if plain && matches!(key, WKey::Named(NamedKey::Escape)) {
             self.key_capture = None;
             self.needs_redraw = true;
             return true;
         }
-        if plain && matches!(key, WKey::Named(NamedKey::Backspace) | WKey::Named(NamedKey::Delete)) {
+        if plain
+            && matches!(
+                key,
+                WKey::Named(NamedKey::Backspace) | WKey::Named(NamedKey::Delete)
+            )
+        {
             self.keybindings.set(cmd, None);
             self.save_keybindings_file();
             self.key_capture = None;
@@ -1236,7 +1589,10 @@ impl App {
                 self.toast = Some((msg, Instant::now()));
                 self.key_capture = None;
             } else {
-                self.toast = Some(("Use Ctrl/Alt/Super or a function key for shortcuts".to_string(), Instant::now()));
+                self.toast = Some((
+                    "Use Ctrl/Alt/Super or a function key for shortcuts".to_string(),
+                    Instant::now(),
+                ));
             }
         }
         self.needs_redraw = true;
@@ -1245,12 +1601,26 @@ impl App {
 
     // ---- settings rendering ----
 
-    fn render_settings_tabs(&self, renderer: &mut Renderer<VkBackend>, theme: &Theme, tabs: &[Box2; 6], active_index: usize, scale: f32) {
+    fn render_settings_tabs(
+        &self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        tabs: &[Box2; 6],
+        active_index: usize,
+        scale: f32,
+    ) {
         for (i, (rect, label)) in tabs.iter().zip(ui::SETTINGS_TABS.iter()).enumerate() {
             let active = i == active_index;
             if active {
-                renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent.with_alpha(0.24));
-                renderer.stroke_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.accent, 1.0 * scale);
+                renderer.fill_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.accent.with_alpha(0.24),
+                );
+                renderer.stroke_rect(
+                    DrawRect::new(rect.x, rect.y, rect.w, rect.h),
+                    theme.accent,
+                    1.0 * scale,
+                );
             } else {
                 renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
             }
@@ -1262,11 +1632,16 @@ impl App {
                 label,
                 font,
                 600,
-                if active { theme.accent } else { theme.chrome_fg.scale_rgb(0.75) },
+                if active {
+                    theme.accent
+                } else {
+                    theme.chrome_fg.scale_rgb(0.75)
+                },
             );
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_settings_frame(
         &self,
         renderer: &mut Renderer<VkBackend>,
@@ -1277,54 +1652,150 @@ impl App {
         active_index: usize,
         scale: f32,
     ) {
-        renderer.fill_rect(DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32), Rgba::new(0.0, 0.0, 0.0, 0.45));
-        renderer.fill_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.chrome_bg);
-        renderer.stroke_rect(DrawRect::new(panel.x, panel.y, panel.w, panel.h), theme.accent, 1.0 * scale);
-        renderer.draw_text(panel.x + 16.0 * scale, panel.y + 12.0 * scale, "Settings", 16.0 * scale, 700, theme.chrome_fg);
+        renderer.fill_rect(
+            DrawRect::new(0.0, 0.0, self.width as f32, self.height as f32),
+            Rgba::new(0.0, 0.0, 0.0, 0.45),
+        );
+        renderer.fill_rect(
+            DrawRect::new(panel.x, panel.y, panel.w, panel.h),
+            theme.chrome_bg,
+        );
+        renderer.stroke_rect(
+            DrawRect::new(panel.x, panel.y, panel.w, panel.h),
+            theme.accent,
+            1.0 * scale,
+        );
+        renderer.draw_text(
+            panel.x + 16.0 * scale,
+            panel.y + 12.0 * scale,
+            "Settings",
+            16.0 * scale,
+            700,
+            theme.chrome_fg,
+        );
         self.render_settings_tabs(renderer, theme, tabs, active_index, scale);
-        renderer.draw_text(close.x + 5.0 * scale, close.y + 2.0 * scale, "×", 16.0 * scale, 500, theme.chrome_fg.scale_rgb(0.75));
+        renderer.draw_text(
+            close.x + 5.0 * scale,
+            close.y + 2.0 * scale,
+            "×",
+            16.0 * scale,
+            500,
+            theme.chrome_fg.scale_rgb(0.75),
+        );
     }
 
-    fn render_small_button(&self, renderer: &mut Renderer<VkBackend>, theme: &Theme, rect: Box2, label: &str, scale: f32) {
+    fn render_small_button(
+        &self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        rect: Box2,
+        label: &str,
+        scale: f32,
+    ) {
         renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
         let font = 11.0 * scale;
         let tw = renderer.text_width(label, font, 500);
-        renderer.draw_text(rect.x + ((rect.w - tw) / 2.0).max(2.0), rect.y + 4.0 * scale, label, font, 500, theme.chrome_fg);
+        renderer.draw_text(
+            rect.x + ((rect.w - tw) / 2.0).max(2.0),
+            rect.y + 4.0 * scale,
+            label,
+            font,
+            500,
+            theme.chrome_fg,
+        );
     }
 
-    fn render_list_scrollbar(&self, renderer: &mut Renderer<VkBackend>, theme: &Theme, list: Box2, total: usize, visible: usize, scale: f32) {
+    fn render_list_scrollbar(
+        &self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        list: Box2,
+        total: usize,
+        visible: usize,
+        scale: f32,
+    ) {
         if total <= visible || list.h <= 0.0 {
             return;
         }
         let track_w = 6.0 * scale;
         let track_x = list.x + list.w - track_w;
-        renderer.fill_rect(DrawRect::new(track_x, list.y, track_w, list.h), theme.chrome_bg.with_alpha(0.8));
-        let thumb_h = (list.h * visible as f32 / total as f32).max(16.0 * scale).min(list.h);
+        renderer.fill_rect(
+            DrawRect::new(track_x, list.y, track_w, list.h),
+            theme.chrome_bg.with_alpha(0.8),
+        );
+        let thumb_h = (list.h * visible as f32 / total as f32)
+            .max(16.0 * scale)
+            .min(list.h);
         let max_scroll = total - visible;
-        let frac = if max_scroll > 0 { self.settings_scroll.min(max_scroll) as f32 / max_scroll as f32 } else { 0.0 };
+        let frac = if max_scroll > 0 {
+            self.settings_scroll.min(max_scroll) as f32 / max_scroll as f32
+        } else {
+            0.0
+        };
         let thumb_y = list.y + (list.h - thumb_h) * frac.clamp(0.0, 1.0);
-        renderer.fill_rect(DrawRect::new(track_x + 1.0 * scale, thumb_y, 4.0 * scale, thumb_h), theme.accent.with_alpha(0.7));
+        renderer.fill_rect(
+            DrawRect::new(track_x + 1.0 * scale, thumb_y, 4.0 * scale, thumb_h),
+            theme.accent.with_alpha(0.7),
+        );
     }
 
-    pub(super) fn render_settings_overlay(&mut self, renderer: &mut Renderer<VkBackend>, theme: &Theme, scale: f32) {
+    pub(super) fn render_settings_overlay(
+        &mut self,
+        renderer: &mut Renderer<VkBackend>,
+        theme: &Theme,
+        scale: f32,
+    ) {
         let w = self.width as f32;
         let h = self.height as f32;
         match self.settings_page {
             SettingsPage::General => {
                 let themes = Theme::all();
                 let lay = ui::settings_layout(w, h, themes.len(), scale);
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &ui::settings_tab_boxes_all(lay.panel, scale), 0, scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 38.0 * scale, "Theme", UI_PX * scale, 700, theme.chrome_fg.scale_rgb(0.7));
+                self.render_settings_frame(
+                    renderer,
+                    theme,
+                    lay.panel,
+                    lay.close,
+                    &ui::settings_tab_boxes_all(lay.panel, scale),
+                    0,
+                    scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 38.0 * scale,
+                    "Theme",
+                    UI_PX * scale,
+                    700,
+                    theme.chrome_fg.scale_rgb(0.7),
+                );
                 for (i, row) in lay.theme_rows.iter().enumerate() {
                     let current = i == self.theme_index;
                     if current {
-                        renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.22));
+                        renderer.fill_rect(
+                            DrawRect::new(row.x, row.y, row.w, row.h),
+                            theme.accent.with_alpha(0.22),
+                        );
                     }
-                    let label = format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
-                    renderer.draw_text(row.x + 8.0 * scale, row.y + 4.0 * scale, &label, UI_PX * scale, if current { 700 } else { 500 }, theme.chrome_fg);
+                    let label =
+                        format!("{}{}", if current { "✓  " } else { "    " }, themes[i].name);
+                    renderer.draw_text(
+                        row.x + 8.0 * scale,
+                        row.y + 4.0 * scale,
+                        &label,
+                        UI_PX * scale,
+                        if current { 700 } else { 500 },
+                        theme.chrome_fg,
+                    );
                 }
                 let font_label = format!("Font size: {:.0} px", self.font_size);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.font_minus.y + 3.0 * scale, &font_label, UI_PX * scale, 500, theme.chrome_fg);
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.font_minus.y + 3.0 * scale,
+                    &font_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 for (rect, glyph) in [
                     (&lay.font_minus, "−"),
                     (&lay.font_plus, "+"),
@@ -1341,161 +1812,489 @@ impl App {
                 ] {
                     renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                     let gw = renderer.text_width(glyph, 15.0 * scale, 700);
-                    renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
+                    renderer.draw_text(
+                        rect.x + (rect.w - gw) / 2.0,
+                        rect.y + 1.0 * scale,
+                        glyph,
+                        15.0 * scale,
+                        700,
+                        theme.chrome_fg,
+                    );
                 }
                 let family_label = format!("Font: {}", self.font_family_label());
-                let family_label = truncate_ui(renderer, &family_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.font_family_minus.y + 3.0 * scale, &family_label, UI_PX * scale, 500, theme.chrome_fg);
+                let family_label = truncate_ui(
+                    renderer,
+                    &family_label,
+                    UI_PX * scale,
+                    500,
+                    lay.panel.w - 150.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.font_family_minus.y + 3.0 * scale,
+                    &family_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 let line_label = format!("Line height: {:.2}", self.line_height);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.line_minus.y + 3.0 * scale, &line_label, UI_PX * scale, 500, theme.chrome_fg);
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.line_minus.y + 3.0 * scale,
+                    &line_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 let bold_label = format!("Bold weight: {}", self.bold_weight);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.bold_prev.y + 3.0 * scale, &bold_label, UI_PX * scale, 500, theme.chrome_fg);
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.bold_prev.y + 3.0 * scale,
+                    &bold_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 for (rect, label, checked) in [
                     (&lay.copy_on_select, "Copy on select", self.copy_on_select),
                     (&lay.cursor_blink, "Cursor blink", self.cursor_blink),
                     (&lay.ligatures, "Font ligatures", self.ligatures),
-                    (&lay.desktop_notifications, "Desktop notifications", self.notifications.desktop),
-                    (&lay.auto_balance_panes, "Auto-balance panes", self.auto_balance_panes),
+                    (
+                        &lay.desktop_notifications,
+                        "Desktop notifications",
+                        self.notifications.desktop,
+                    ),
+                    (
+                        &lay.auto_balance_panes,
+                        "Auto-balance panes",
+                        self.auto_balance_panes,
+                    ),
                 ] {
-                    renderer.draw_text(lay.panel.x + 16.0 * scale, rect.y + 3.0 * scale, label, UI_PX * scale, 500, theme.chrome_fg);
+                    renderer.draw_text(
+                        lay.panel.x + 16.0 * scale,
+                        rect.y + 3.0 * scale,
+                        label,
+                        UI_PX * scale,
+                        500,
+                        theme.chrome_fg,
+                    );
                     renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                     if checked {
-                        renderer.draw_text(rect.x + 7.0 * scale, rect.y + 3.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                        renderer.draw_text(
+                            rect.x + 7.0 * scale,
+                            rect.y + 3.0 * scale,
+                            "✓",
+                            13.0 * scale,
+                            700,
+                            theme.accent,
+                        );
                     }
                 }
                 let default_agent_label = format!("New tab opens: {}", self.default_agent_label());
-                let default_agent_label = truncate_ui(renderer, &default_agent_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.default_agent_prev.y + 3.0 * scale, &default_agent_label, UI_PX * scale, 500, theme.chrome_fg);
+                let default_agent_label = truncate_ui(
+                    renderer,
+                    &default_agent_label,
+                    UI_PX * scale,
+                    500,
+                    lay.panel.w - 150.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.default_agent_prev.y + 3.0 * scale,
+                    &default_agent_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 let worktree_label = format!("Worktree base dir: {}", self.worktree_base_dir);
-                let worktree_label = truncate_ui(renderer, &worktree_label, UI_PX * scale, 500, lay.panel.w - 100.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.worktree_base.y + 3.0 * scale, &worktree_label, UI_PX * scale, 500, theme.chrome_fg);
+                let worktree_label = truncate_ui(
+                    renderer,
+                    &worktree_label,
+                    UI_PX * scale,
+                    500,
+                    lay.panel.w - 100.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.worktree_base.y + 3.0 * scale,
+                    &worktree_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 let edit_label = "Edit…";
                 let ew = renderer.text_width(edit_label, 12.0 * scale, 500);
-                renderer.draw_text(lay.panel.x + lay.panel.w - ew - 16.0 * scale, lay.worktree_base.y + 4.0 * scale, edit_label, 12.0 * scale, 500, theme.accent);
+                renderer.draw_text(
+                    lay.panel.x + lay.panel.w - ew - 16.0 * scale,
+                    lay.worktree_base.y + 4.0 * scale,
+                    edit_label,
+                    12.0 * scale,
+                    500,
+                    theme.accent,
+                );
                 let opacity_label = format!("Background opacity: {:.0}%", self.opacity * 100.0);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.opacity_minus.y + 3.0 * scale, &opacity_label, UI_PX * scale, 500, theme.chrome_fg);
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.opacity_minus.y + 3.0 * scale,
+                    &opacity_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
                 let hint = if self.options.transparent {
                     format!("Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  transparent window  ·  Esc close", self.zoom * 100.0)
                 } else {
                     format!("Zoom {:.0}% (Ctrl+Shift+= / - / 0)  ·  Ctrl+Shift+K next theme  ·  --transparent for desktop alpha  ·  Esc close", self.zoom * 100.0)
                 };
-                let hint = truncate_ui(renderer, &hint, 11.5 * scale, 400, lay.panel.w - 32.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.worktree_base.y + 34.0 * scale, &hint, 11.5 * scale, 400, theme.chrome_fg.scale_rgb(0.6));
+                let hint = truncate_ui(
+                    renderer,
+                    &hint,
+                    11.5 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.worktree_base.y + 34.0 * scale,
+                    &hint,
+                    11.5 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.6),
+                );
             }
             SettingsPage::Agents => {
                 let lay = ui::agents_settings_layout(w, h, self.agents.len(), scale);
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &lay.tabs, 1, scale);
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 1, scale,
+                );
                 let default_label = format!("Default agent: {}", self.default_agent_label());
-                let default_label = truncate_ui(renderer, &default_label, UI_PX * scale, 500, lay.panel.w - 150.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.default_agent_prev.y + 3.0 * scale, &default_label, UI_PX * scale, 500, theme.chrome_fg);
-                for (rect, glyph) in [(&lay.default_agent_prev, "‹"), (&lay.default_agent_next, "›")] {
+                let default_label = truncate_ui(
+                    renderer,
+                    &default_label,
+                    UI_PX * scale,
+                    500,
+                    lay.panel.w - 150.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.default_agent_prev.y + 3.0 * scale,
+                    &default_label,
+                    UI_PX * scale,
+                    500,
+                    theme.chrome_fg,
+                );
+                for (rect, glyph) in [
+                    (&lay.default_agent_prev, "‹"),
+                    (&lay.default_agent_next, "›"),
+                ] {
                     renderer.fill_rect(DrawRect::new(rect.x, rect.y, rect.w, rect.h), theme.border);
                     let gw = renderer.text_width(glyph, 15.0 * scale, 700);
-                    renderer.draw_text(rect.x + (rect.w - gw) / 2.0, rect.y + 1.0 * scale, glyph, 15.0 * scale, 700, theme.chrome_fg);
+                    renderer.draw_text(
+                        rect.x + (rect.w - gw) / 2.0,
+                        rect.y + 1.0 * scale,
+                        glyph,
+                        15.0 * scale,
+                        700,
+                        theme.chrome_fg,
+                    );
                 }
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 72.0 * scale, "Shown in sidebar — click the box to toggle, click a name to edit", 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.65));
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 72.0 * scale,
+                    "Shown in sidebar — click the box to toggle, click a name to edit",
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.65),
+                );
                 let default_id = self.default_agent.as_deref();
                 for (i, agent) in self.agents.iter().enumerate() {
-                    let Some(row) = lay.agent_rows.get(i) else { break };
+                    let Some(row) = lay.agent_rows.get(i) else {
+                        break;
+                    };
                     let is_default = default_id == Some(agent.id.as_str());
                     let visible = self.agent_is_visible(&agent.id) || is_default;
-                    renderer.stroke_rect(DrawRect::new(row.x, row.y, 16.0 * scale, 16.0 * scale), theme.border, 1.0 * scale);
+                    renderer.stroke_rect(
+                        DrawRect::new(row.x, row.y, 16.0 * scale, 16.0 * scale),
+                        theme.border,
+                        1.0 * scale,
+                    );
                     if visible {
-                        renderer.draw_text(row.x + 2.0 * scale, row.y - 1.0 * scale, "✓", 13.0 * scale, 700, theme.accent);
+                        renderer.draw_text(
+                            row.x + 2.0 * scale,
+                            row.y - 1.0 * scale,
+                            "✓",
+                            13.0 * scale,
+                            700,
+                            theme.accent,
+                        );
                     }
                     let prefix = if is_default { "★ " } else { "" };
                     let custom = self.custom_agents.iter().any(|c| c.id == agent.id);
                     let suffix = if custom { " ✎" } else { "" };
                     let label = format!("{prefix}{}{suffix}", agent.label);
-                    let label = truncate_ui(renderer, &label, 12.5 * scale, if is_default { 700 } else { 500 }, (row.w - 24.0 * scale).max(0.0));
-                    let fg = if visible { theme.chrome_fg } else { theme.chrome_fg.scale_rgb(0.45) };
-                    renderer.draw_text(row.x + 22.0 * scale, row.y - 1.0 * scale, &label, 12.5 * scale, if is_default { 700 } else { 500 }, fg);
+                    let label = truncate_ui(
+                        renderer,
+                        &label,
+                        12.5 * scale,
+                        if is_default { 700 } else { 500 },
+                        (row.w - 24.0 * scale).max(0.0),
+                    );
+                    let fg = if visible {
+                        theme.chrome_fg
+                    } else {
+                        theme.chrome_fg.scale_rgb(0.45)
+                    };
+                    renderer.draw_text(
+                        row.x + 22.0 * scale,
+                        row.y - 1.0 * scale,
+                        &label,
+                        12.5 * scale,
+                        if is_default { 700 } else { 500 },
+                        fg,
+                    );
                 }
                 self.render_small_button(renderer, theme, lay.add_agent, "Add agent…", scale);
                 let hint = "Custom agents: native-agents.json · click a name to edit or override";
-                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.panel.w - 180.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + lay.panel.h - 22.0 * scale, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 180.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + lay.panel.h - 22.0 * scale,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
             SettingsPage::Snippets => {
                 let lay = ui::list_settings_layout(w, h, scale, self.snippets.len());
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &lay.tabs, 2, scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 50.0 * scale, "Prompt snippets (snippets.json)", UI_PX * scale, 600, theme.chrome_fg.scale_rgb(0.75));
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 2, scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 50.0 * scale,
+                    "Prompt snippets (snippets.json)",
+                    UI_PX * scale,
+                    600,
+                    theme.chrome_fg.scale_rgb(0.75),
+                );
                 self.render_small_button(renderer, theme, lay.add, "+ Add", scale);
                 let total = self.snippets.len();
                 let visible = lay.visible;
                 let scroll = self.settings_scroll.min(total.saturating_sub(visible));
                 if total == 0 {
-                    renderer.draw_text(lay.list.x + 8.0 * scale, lay.list.y + 6.0 * scale, "(no snippets yet)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                    renderer.draw_text(
+                        lay.list.x + 8.0 * scale,
+                        lay.list.y + 6.0 * scale,
+                        "(no snippets yet)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.55),
+                    );
                 }
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else {
+                        break;
+                    };
                     let snippet = &self.snippets[idx];
-                    renderer.fill_rect(DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h), theme.border.with_alpha(0.35));
-                    let label = truncate_ui(renderer, &snippet.name, UI_PX * scale, 600, row.row.w - 12.0 * scale);
-                    renderer.draw_text(row.row.x + 6.0 * scale, row.row.y + 3.0 * scale, &label, UI_PX * scale, 600, theme.chrome_fg);
+                    renderer.fill_rect(
+                        DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h),
+                        theme.border.with_alpha(0.35),
+                    );
+                    let label = truncate_ui(
+                        renderer,
+                        &snippet.name,
+                        UI_PX * scale,
+                        600,
+                        row.row.w - 12.0 * scale,
+                    );
+                    renderer.draw_text(
+                        row.row.x + 6.0 * scale,
+                        row.row.y + 3.0 * scale,
+                        &label,
+                        UI_PX * scale,
+                        600,
+                        theme.chrome_fg,
+                    );
                     let preview = snippet.text.replace('\n', " ⏎ ");
-                    let preview = truncate_ui(renderer, &preview, 11.0 * scale, 400, row.row.w * 0.45);
+                    let preview =
+                        truncate_ui(renderer, &preview, 11.0 * scale, 400, row.row.w * 0.45);
                     let pw = renderer.text_width(&preview, 11.0 * scale, 400);
-                    renderer.draw_text(row.row.x + row.row.w - pw - 6.0 * scale, row.row.y + 5.0 * scale, &preview, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                    renderer.draw_text(
+                        row.row.x + row.row.w - pw - 6.0 * scale,
+                        row.row.y + 5.0 * scale,
+                        &preview,
+                        11.0 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.5),
+                    );
                     self.render_small_button(renderer, theme, row.edit, "Edit", scale);
                     self.render_small_button(renderer, theme, row.delete, "×", scale);
                 }
                 self.render_list_scrollbar(renderer, theme, lay.list, total, visible, scale);
                 let hint = "Click a row to edit · + Add new · × delete · wheel scrolls · Esc close";
-                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.panel.w - 32.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.hint_y, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.hint_y,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
             SettingsPage::Envs => {
                 let lay = ui::list_settings_layout(w, h, scale, self.envs.len());
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &lay.tabs, 3, scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 50.0 * scale, "Execution environments (native-environments.json)", UI_PX * scale, 600, theme.chrome_fg.scale_rgb(0.75));
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 3, scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 50.0 * scale,
+                    "Execution environments (native-environments.json)",
+                    UI_PX * scale,
+                    600,
+                    theme.chrome_fg.scale_rgb(0.75),
+                );
                 self.render_small_button(renderer, theme, lay.add2, "+ Docker…", scale);
                 self.render_small_button(renderer, theme, lay.add, "+ SSH…", scale);
                 let total = self.envs.len();
                 let visible = lay.visible;
                 let scroll = self.settings_scroll.min(total.saturating_sub(visible));
                 if total == 0 {
-                    renderer.draw_text(lay.list.x + 8.0 * scale, lay.list.y + 6.0 * scale, "(no environments yet)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                    renderer.draw_text(
+                        lay.list.x + 8.0 * scale,
+                        lay.list.y + 6.0 * scale,
+                        "(no environments yet)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.55),
+                    );
                 }
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else { break };
-                    let profile = &self.envs[idx];
-                    renderer.fill_rect(DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h), theme.border.with_alpha(0.35));
-                    let label = format!("{} ({})", profile.name, profile.kind);
-                    let label = truncate_ui(renderer, &label, UI_PX * scale, 600, row.row.w - 12.0 * scale);
-                    renderer.draw_text(row.row.x + 6.0 * scale, row.row.y + 3.0 * scale, &label, UI_PX * scale, 600, theme.chrome_fg);
-                    let detail = if profile.kind.eq_ignore_ascii_case("docker") {
-                        if profile.image.trim().is_empty() { "ubuntu:24.04".to_string() } else { profile.image.clone() }
-                    } else {
-                        let host = if profile.user.trim().is_empty() { profile.host.clone() } else { format!("{}@{}", profile.user, profile.host) };
-                        if profile.port != 0 && profile.port != 22 { format!("{host}:{}", profile.port) } else { host }
+                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else {
+                        break;
                     };
-                    let detail = truncate_ui(renderer, &detail, 11.0 * scale, 400, row.row.w * 0.42);
+                    let profile = &self.envs[idx];
+                    renderer.fill_rect(
+                        DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h),
+                        theme.border.with_alpha(0.35),
+                    );
+                    let label = format!("{} ({})", profile.name, profile.kind);
+                    let label = truncate_ui(
+                        renderer,
+                        &label,
+                        UI_PX * scale,
+                        600,
+                        row.row.w - 12.0 * scale,
+                    );
+                    renderer.draw_text(
+                        row.row.x + 6.0 * scale,
+                        row.row.y + 3.0 * scale,
+                        &label,
+                        UI_PX * scale,
+                        600,
+                        theme.chrome_fg,
+                    );
+                    let detail = if profile.kind.eq_ignore_ascii_case("docker") {
+                        if profile.image.trim().is_empty() {
+                            "ubuntu:24.04".to_string()
+                        } else {
+                            profile.image.clone()
+                        }
+                    } else {
+                        let host = if profile.user.trim().is_empty() {
+                            profile.host.clone()
+                        } else {
+                            format!("{}@{}", profile.user, profile.host)
+                        };
+                        if profile.port != 0 && profile.port != 22 {
+                            format!("{host}:{}", profile.port)
+                        } else {
+                            host
+                        }
+                    };
+                    let detail =
+                        truncate_ui(renderer, &detail, 11.0 * scale, 400, row.row.w * 0.42);
                     let dw = renderer.text_width(&detail, 11.0 * scale, 400);
-                    renderer.draw_text(row.row.x + row.row.w - dw - 6.0 * scale, row.row.y + 5.0 * scale, &detail, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                    renderer.draw_text(
+                        row.row.x + row.row.w - dw - 6.0 * scale,
+                        row.row.y + 5.0 * scale,
+                        &detail,
+                        11.0 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.5),
+                    );
                     self.render_small_button(renderer, theme, row.edit, "Edit", scale);
                     self.render_small_button(renderer, theme, row.delete, "×", scale);
                 }
                 self.render_list_scrollbar(renderer, theme, lay.list, total, visible, scale);
-                let hint = "Click a row to edit · + Docker / + SSH · × remove · wheel scrolls · Esc close";
-                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.panel.w - 32.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.hint_y, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                let hint =
+                    "Click a row to edit · + Docker / + SSH · × remove · wheel scrolls · Esc close";
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.hint_y,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
             SettingsPage::Plugins => {
                 let lay = ui::list_settings_layout(w, h, scale, self.plugin_manifests.len());
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &lay.tabs, 4, scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 50.0 * scale, "Declarative plugins (plugins/<folder>/plugin.json)", UI_PX * scale, 600, theme.chrome_fg.scale_rgb(0.75));
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 4, scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 50.0 * scale,
+                    "Declarative plugins (plugins/<folder>/plugin.json)",
+                    UI_PX * scale,
+                    600,
+                    theme.chrome_fg.scale_rgb(0.75),
+                );
                 self.render_small_button(renderer, theme, lay.add, "+ Add", scale);
                 let total = self.plugin_manifests.len();
                 let visible = lay.visible;
                 let scroll = self.settings_scroll.min(total.saturating_sub(visible));
                 if total == 0 {
-                    renderer.draw_text(lay.list.x + 8.0 * scale, lay.list.y + 6.0 * scale, "(no plugins installed)", UI_PX * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                    renderer.draw_text(
+                        lay.list.x + 8.0 * scale,
+                        lay.list.y + 6.0 * scale,
+                        "(no plugins installed)",
+                        UI_PX * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.55),
+                    );
                 }
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else {
+                        break;
+                    };
                     let entry = &self.plugin_manifests[idx];
-                    renderer.fill_rect(DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h), theme.border.with_alpha(0.35));
+                    renderer.fill_rect(
+                        DrawRect::new(row.row.x, row.row.y, row.row.w, row.row.h),
+                        theme.border.with_alpha(0.35),
+                    );
                     let mut label = format!("{} v{}", entry.name, entry.version);
                     if !entry.enabled {
                         label.push_str(" (disabled)");
@@ -1503,9 +2302,26 @@ impl App {
                     if entry.error.is_some() {
                         label.push_str(" (invalid)");
                     }
-                    let label = truncate_ui(renderer, &label, UI_PX * scale, 600, row.row.w - 12.0 * scale);
-                    let fg = if entry.error.is_some() { Rgba::from_hex("#f38ba8") } else { theme.chrome_fg };
-                    renderer.draw_text(row.row.x + 6.0 * scale, row.row.y + 3.0 * scale, &label, UI_PX * scale, 600, fg);
+                    let label = truncate_ui(
+                        renderer,
+                        &label,
+                        UI_PX * scale,
+                        600,
+                        row.row.w - 12.0 * scale,
+                    );
+                    let fg = if entry.error.is_some() {
+                        Rgba::from_hex("#f38ba8")
+                    } else {
+                        theme.chrome_fg
+                    };
+                    renderer.draw_text(
+                        row.row.x + 6.0 * scale,
+                        row.row.y + 3.0 * scale,
+                        &label,
+                        UI_PX * scale,
+                        600,
+                        fg,
+                    );
                     let detail = entry.error.clone().unwrap_or_else(|| {
                         if entry.description.is_empty() {
                             format!("{} · {} command(s)", entry.dir, entry.command_count)
@@ -1513,35 +2329,84 @@ impl App {
                             format!("{} · {} command(s)", entry.description, entry.command_count)
                         }
                     });
-                    let detail = truncate_ui(renderer, &detail, 11.0 * scale, 400, row.row.w * 0.44);
+                    let detail =
+                        truncate_ui(renderer, &detail, 11.0 * scale, 400, row.row.w * 0.44);
                     let dw = renderer.text_width(&detail, 11.0 * scale, 400);
-                    renderer.draw_text(row.row.x + row.row.w - dw - 6.0 * scale, row.row.y + 5.0 * scale, &detail, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.5));
+                    renderer.draw_text(
+                        row.row.x + row.row.w - dw - 6.0 * scale,
+                        row.row.y + 5.0 * scale,
+                        &detail,
+                        11.0 * scale,
+                        400,
+                        theme.chrome_fg.scale_rgb(0.5),
+                    );
                     self.render_small_button(renderer, theme, row.edit, "Edit", scale);
                     self.render_small_button(renderer, theme, row.delete, "×", scale);
                 }
                 self.render_list_scrollbar(renderer, theme, lay.list, total, visible, scale);
                 let hint = "Click a row to edit plugin.json · + Add new · × delete folder · Reload configuration applies changes";
-                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.panel.w - 32.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.hint_y, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 32.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.hint_y,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
             SettingsPage::Keybindings => {
                 let lay = ui::keybindings_settings_layout(w, h, scale, Command::ALL.len());
-                self.render_settings_frame(renderer, theme, lay.panel, lay.close, &lay.tabs, 5, scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.panel.y + 40.0 * scale, "Custom keybindings (native-keybindings.json)", UI_PX * scale, 600, theme.chrome_fg.scale_rgb(0.75));
+                self.render_settings_frame(
+                    renderer, theme, lay.panel, lay.close, &lay.tabs, 5, scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 40.0 * scale,
+                    "Custom keybindings (native-keybindings.json)",
+                    UI_PX * scale,
+                    600,
+                    theme.chrome_fg.scale_rgb(0.75),
+                );
                 let total = Command::ALL.len();
                 let visible = lay.visible;
                 let scroll = self.settings_scroll.min(total.saturating_sub(visible));
                 for (i, row) in lay.rows.iter().enumerate() {
-                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else { break };
+                    let Some(idx) = (scroll + i < total).then_some(scroll + i) else {
+                        break;
+                    };
                     let cmd = Command::ALL[idx];
                     let capturing = self.key_capture == Some(cmd);
                     if capturing {
-                        renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.28));
-                        renderer.stroke_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent, 1.0 * scale);
+                        renderer.fill_rect(
+                            DrawRect::new(row.x, row.y, row.w, row.h),
+                            theme.accent.with_alpha(0.28),
+                        );
+                        renderer.stroke_rect(
+                            DrawRect::new(row.x, row.y, row.w, row.h),
+                            theme.accent,
+                            1.0 * scale,
+                        );
                     } else if self.keybindings.is_custom(cmd) {
-                        renderer.fill_rect(DrawRect::new(row.x, row.y, row.w, row.h), theme.accent.with_alpha(0.10));
+                        renderer.fill_rect(
+                            DrawRect::new(row.x, row.y, row.w, row.h),
+                            theme.accent.with_alpha(0.10),
+                        );
                     }
-                    renderer.draw_text(row.x + 6.0 * scale, row.y + 4.0 * scale, cmd.label(), UI_PX * scale, 500, theme.chrome_fg);
+                    renderer.draw_text(
+                        row.x + 6.0 * scale,
+                        row.y + 4.0 * scale,
+                        cmd.label(),
+                        UI_PX * scale,
+                        500,
+                        theme.chrome_fg,
+                    );
                     let binding_label = if capturing {
                         "Press a key chord…".to_string()
                     } else if self.keybindings.is_unbound(cmd) {
@@ -1549,7 +2414,11 @@ impl App {
                     } else {
                         self.keybindings.shortcut_text(cmd)
                     };
-                    let font = if capturing { 11.5 * scale } else { UI_PX * scale };
+                    let font = if capturing {
+                        11.5 * scale
+                    } else {
+                        UI_PX * scale
+                    };
                     let sw = renderer.text_width(&binding_label, font, 500);
                     let fg = if capturing {
                         theme.accent
@@ -1560,7 +2429,14 @@ impl App {
                     } else {
                         theme.chrome_fg.scale_rgb(0.7)
                     };
-                    renderer.draw_text(row.x + row.w - sw - 8.0 * scale, row.y + 4.0 * scale, &binding_label, font, 500, fg);
+                    renderer.draw_text(
+                        row.x + row.w - sw - 8.0 * scale,
+                        row.y + 4.0 * scale,
+                        &binding_label,
+                        font,
+                        500,
+                        fg,
+                    );
                 }
                 self.render_list_scrollbar(renderer, theme, lay.list, total, visible, scale);
                 self.render_small_button(renderer, theme, lay.reset_all, "Reset all", scale);
@@ -1569,8 +2445,21 @@ impl App {
                 } else {
                     "Click a row to rebind · ↑/↓ scroll · wheel scrolls · Esc close"
                 };
-                let hint = truncate_ui(renderer, hint, 11.0 * scale, 400, lay.panel.w - 150.0 * scale);
-                renderer.draw_text(lay.panel.x + 16.0 * scale, lay.hint_y, &hint, 11.0 * scale, 400, theme.chrome_fg.scale_rgb(0.55));
+                let hint = truncate_ui(
+                    renderer,
+                    hint,
+                    11.0 * scale,
+                    400,
+                    lay.panel.w - 150.0 * scale,
+                );
+                renderer.draw_text(
+                    lay.panel.x + 16.0 * scale,
+                    lay.hint_y,
+                    &hint,
+                    11.0 * scale,
+                    400,
+                    theme.chrome_fg.scale_rgb(0.55),
+                );
             }
         }
     }
@@ -1581,5 +2470,6 @@ fn parse_port(raw: &str, default: u16) -> Result<u16, String> {
     if raw.is_empty() {
         return Ok(default);
     }
-    raw.parse::<u16>().map_err(|_| format!("Port must be a number 0-65535 (got {raw:?})"))
+    raw.parse::<u16>()
+        .map_err(|_| format!("Port must be a number 0-65535 (got {raw:?})"))
 }

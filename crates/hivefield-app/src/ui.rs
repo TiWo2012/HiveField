@@ -92,7 +92,12 @@ pub fn tab_layout(text_widths: &[f32], bar: Box2) -> (Vec<Box2>, Box2) {
 /// the current UI scale.
 pub fn tab_close_rect(tab: Box2, scale: f32) -> Box2 {
     let size = (tab.h - 6.0 * scale).max(8.0);
-    Box2::new(tab.x + tab.w - size - 4.0 * scale, tab.y + (tab.h - size) / 2.0, size, size)
+    Box2::new(
+        tab.x + tab.w - size - 4.0 * scale,
+        tab.y + (tab.h - size) / 2.0,
+        size,
+        size,
+    )
 }
 
 pub fn tab_hit(rects: &[Box2], plus: Box2, x: f32, y: f32) -> TabHit {
@@ -137,7 +142,9 @@ pub fn palette_row_at(list: Box2, y: f32, scroll: usize, item_h: f32) -> Option<
 pub fn git_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
     let top = TOP_BAR * scale;
     let bottom = STATUS_BAR * scale + extra_bottom;
-    let w = (window_w * 0.42).clamp(240.0 * scale, 420.0 * scale).min(window_w);
+    let w = (window_w * 0.42)
+        .clamp(240.0 * scale, 420.0 * scale)
+        .min(window_w);
     let y = top + 6.0 * scale;
     let h = (window_h - top - bottom - 12.0 * scale).max(0.0);
     Box2::new(window_w - w - 6.0 * scale, y, w, h)
@@ -156,7 +163,14 @@ pub const MENU_PAD: f32 = 6.0;
 
 /// Context menu panel anchored at the pointer, clamped inside the window so
 /// it never opens off-screen.
-pub fn context_menu_panel(anchor_x: f32, anchor_y: f32, item_count: usize, window_w: f32, window_h: f32, scale: f32) -> Box2 {
+pub fn context_menu_panel(
+    anchor_x: f32,
+    anchor_y: f32,
+    item_count: usize,
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+) -> Box2 {
     let w = (MENU_WIDTH * scale).min(window_w);
     let h = ((item_count as f32 * MENU_ITEM_H + 2.0 * MENU_PAD) * scale).min(window_h);
     let margin = 4.0 * scale;
@@ -172,7 +186,13 @@ pub fn context_menu_panel(anchor_x: f32, anchor_y: f32, item_count: usize, windo
 }
 
 /// Item row index under the pointer, if any.
-pub fn context_menu_item_at(panel: Box2, x: f32, y: f32, item_count: usize, scale: f32) -> Option<usize> {
+pub fn context_menu_item_at(
+    panel: Box2,
+    x: f32,
+    y: f32,
+    item_count: usize,
+    scale: f32,
+) -> Option<usize> {
     if !panel.contains(x, y) {
         return None;
     }
@@ -200,12 +220,19 @@ pub fn scroll_offset_at(y: f32, top: f32, height: f32, rows: usize, scrollback: 
     let total = (rows + scrollback) as f32;
     let thumb_h = (height * rows as f32 / total).max(20.0).min(height);
     let travel = (height - thumb_h).max(0.0);
-    let frac = if travel > 0.0 { ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0) } else { 1.0 };
-    ((scrollback as f32) * (1.0 - frac)).round().clamp(0.0, scrollback as f32) as usize
+    let frac = if travel > 0.0 {
+        ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    ((scrollback as f32) * (1.0 - frac))
+        .round()
+        .clamp(0.0, scrollback as f32) as usize
 }
 
 /// Geometry of the settings overlay (theme list, font/line-height/bold/
 /// opacity steppers, copy-on-select and cursor-blink checkboxes, close).
+#[allow(dead_code)]
 pub struct SettingsLayout {
     pub panel: Box2,
     pub theme_rows: Vec<Box2>,
@@ -235,7 +262,12 @@ pub struct SettingsLayout {
 pub const SETTINGS_ROW_STEP: f32 = 30.0;
 pub const SETTINGS_THEME_STEP: f32 = 24.0;
 
-pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: f32) -> SettingsLayout {
+pub fn settings_layout(
+    window_w: f32,
+    window_h: f32,
+    theme_count: usize,
+    scale: f32,
+) -> SettingsLayout {
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
     let rows_h = theme_count as f32 * SETTINGS_THEME_STEP * scale;
     let x = ((window_w - w) / 2.0).floor().max(0.0);
@@ -249,7 +281,12 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let panel = Box2::new(x, y, w, h);
     let mut theme_rows = Vec::with_capacity(theme_count);
     for i in 0..theme_count {
-        theme_rows.push(Box2::new(x + 16.0 * scale, y + (56.0 + i as f32 * SETTINGS_THEME_STEP) * scale, w - 32.0 * scale, 22.0 * scale));
+        theme_rows.push(Box2::new(
+            x + 16.0 * scale,
+            y + (56.0 + i as f32 * SETTINGS_THEME_STEP) * scale,
+            w - 32.0 * scale,
+            22.0 * scale,
+        ));
     }
     let font_y = y + font_y_off;
     let plus_x = x + w - 46.0 * scale;
@@ -285,7 +322,12 @@ pub fn settings_layout(window_w: f32, window_h: f32, theme_count: usize, scale: 
     let default_agent_next = Box2::new(plus_x, default_agent_y, btn_w, btn_h);
     let worktree_y = default_agent_y + SETTINGS_ROW_STEP * scale;
     let worktree_base = Box2::new(x + 16.0 * scale, worktree_y, w - 32.0 * scale, btn_h);
-    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let close = Box2::new(
+        x + w - 34.0 * scale,
+        y + 8.0 * scale,
+        24.0 * scale,
+        24.0 * scale,
+    );
     let (tab_general, tab_agents) = settings_tab_boxes(panel, scale);
     SettingsLayout {
         panel,
@@ -336,6 +378,7 @@ pub fn settings_tab_boxes(panel: Box2, scale: f32) -> (Box2, Box2) {
 
 /// Geometry of the settings overlay's Agents page: default-agent stepper,
 /// two-column visibility checklist and tabs/close controls.
+#[allow(dead_code)]
 pub struct AgentsSettingsLayout {
     pub panel: Box2,
     pub tab_general: Box2,
@@ -350,7 +393,12 @@ pub struct AgentsSettingsLayout {
 
 pub const AGENT_SETTINGS_ROW_H: f32 = 26.0;
 
-pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, scale: f32) -> AgentsSettingsLayout {
+pub fn agents_settings_layout(
+    window_w: f32,
+    window_h: f32,
+    agent_count: usize,
+    scale: f32,
+) -> AgentsSettingsLayout {
     let w = (460.0 * scale).min(window_w - 16.0 * scale);
     let columns = 2usize;
     let row_count = agent_count.div_ceil(columns);
@@ -360,7 +408,12 @@ pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, 
     let panel = Box2::new(x, y, w, h);
     let tabs = settings_tab_boxes_all(panel, scale);
     let (tab_general, tab_agents) = (tabs[0], tabs[1]);
-    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let close = Box2::new(
+        x + w - 34.0 * scale,
+        y + 8.0 * scale,
+        24.0 * scale,
+        24.0 * scale,
+    );
     let btn_w = 30.0 * scale;
     let btn_h = 24.0 * scale;
     let default_y = y + 42.0 * scale;
@@ -379,8 +432,23 @@ pub fn agents_settings_layout(window_w: f32, window_h: f32, agent_count: usize, 
             22.0 * scale,
         ));
     }
-    let add_agent = Box2::new(x + w - 136.0 * scale, y + h - 34.0 * scale, 120.0 * scale, 24.0 * scale);
-    AgentsSettingsLayout { panel, tab_general, tab_agents, tabs, close, default_agent_prev, default_agent_next, agent_rows, add_agent }
+    let add_agent = Box2::new(
+        x + w - 136.0 * scale,
+        y + h - 34.0 * scale,
+        120.0 * scale,
+        24.0 * scale,
+    );
+    AgentsSettingsLayout {
+        panel,
+        tab_general,
+        tab_agents,
+        tabs,
+        close,
+        default_agent_prev,
+        default_agent_next,
+        agent_rows,
+        add_agent,
+    }
 }
 
 /// One row of a config list page: the row itself opens the edit form and the
@@ -394,6 +462,7 @@ pub struct ListRowLayout {
 
 /// Geometry of the Snippets / Environments / Plugins settings pages: a
 /// scrollable single-column list with an Add button.
+#[allow(dead_code)]
 pub struct ListSettingsLayout {
     pub panel: Box2,
     pub tabs: [Box2; 6],
@@ -411,7 +480,12 @@ pub struct ListSettingsLayout {
 pub const LIST_SETTINGS_ROW_H: f32 = 28.0;
 pub const LIST_SETTINGS_MAX_ROWS: usize = 12;
 
-pub fn list_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count: usize) -> ListSettingsLayout {
+pub fn list_settings_layout(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    item_count: usize,
+) -> ListSettingsLayout {
     let w = (560.0 * scale).min(window_w - 16.0 * scale);
     let visible = item_count.clamp(1, LIST_SETTINGS_MAX_ROWS);
     let h = (122.0 + visible as f32 * LIST_SETTINGS_ROW_H) * scale;
@@ -419,18 +493,53 @@ pub fn list_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let tabs = settings_tab_boxes_all(panel, scale);
-    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
-    let add = Box2::new(x + w - 116.0 * scale, y + 44.0 * scale, 100.0 * scale, 24.0 * scale);
-    let add2 = Box2::new(x + w - 228.0 * scale, y + 44.0 * scale, 106.0 * scale, 24.0 * scale);
+    let close = Box2::new(
+        x + w - 34.0 * scale,
+        y + 8.0 * scale,
+        24.0 * scale,
+        24.0 * scale,
+    );
+    let add = Box2::new(
+        x + w - 116.0 * scale,
+        y + 44.0 * scale,
+        100.0 * scale,
+        24.0 * scale,
+    );
+    let add2 = Box2::new(
+        x + w - 228.0 * scale,
+        y + 44.0 * scale,
+        106.0 * scale,
+        24.0 * scale,
+    );
     let list_y = y + 78.0 * scale;
     let row_h = LIST_SETTINGS_ROW_H * scale;
-    let list = Box2::new(x + 12.0 * scale, list_y, w - 24.0 * scale, visible as f32 * row_h);
+    let list = Box2::new(
+        x + 12.0 * scale,
+        list_y,
+        w - 24.0 * scale,
+        visible as f32 * row_h,
+    );
     let mut rows = Vec::with_capacity(visible);
     for i in 0..visible {
         let ry = list_y + i as f32 * row_h;
-        let delete = Box2::new(x + w - 32.0 * scale, ry + 1.0 * scale, 22.0 * scale, 22.0 * scale);
-        let edit = Box2::new(delete.x - 52.0 * scale, ry + 1.0 * scale, 48.0 * scale, 22.0 * scale);
-        let row = Box2::new(x + 16.0 * scale, ry + 1.0 * scale, (edit.x - x - 16.0 * scale - 6.0 * scale).max(0.0), 22.0 * scale);
+        let delete = Box2::new(
+            x + w - 32.0 * scale,
+            ry + 1.0 * scale,
+            22.0 * scale,
+            22.0 * scale,
+        );
+        let edit = Box2::new(
+            delete.x - 52.0 * scale,
+            ry + 1.0 * scale,
+            48.0 * scale,
+            22.0 * scale,
+        );
+        let row = Box2::new(
+            x + 16.0 * scale,
+            ry + 1.0 * scale,
+            (edit.x - x - 16.0 * scale - 6.0 * scale).max(0.0),
+            22.0 * scale,
+        );
         rows.push(ListRowLayout { row, edit, delete });
     }
     ListSettingsLayout {
@@ -450,6 +559,7 @@ pub fn list_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count
 
 /// Geometry of the Settings -> Keys page: scrollable command rows, click a
 /// row to capture a new chord, plus a "Reset all" button.
+#[allow(dead_code)]
 pub struct KeybindingsSettingsLayout {
     pub panel: Box2,
     pub tabs: [Box2; 6],
@@ -466,7 +576,12 @@ pub struct KeybindingsSettingsLayout {
 pub const KEYBINDING_SETTINGS_ROW_H: f32 = 26.0;
 pub const KEYBINDING_SETTINGS_MAX_ROWS: usize = 13;
 
-pub fn keybindings_settings_layout(window_w: f32, window_h: f32, scale: f32, item_count: usize) -> KeybindingsSettingsLayout {
+pub fn keybindings_settings_layout(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    item_count: usize,
+) -> KeybindingsSettingsLayout {
     let w = (520.0 * scale).min(window_w - 16.0 * scale);
     let visible = item_count.clamp(1, KEYBINDING_SETTINGS_MAX_ROWS);
     let h = (94.0 + visible as f32 * KEYBINDING_SETTINGS_ROW_H + 38.0) * scale;
@@ -474,15 +589,35 @@ pub fn keybindings_settings_layout(window_w: f32, window_h: f32, scale: f32, ite
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
     let tabs = settings_tab_boxes_all(panel, scale);
-    let close = Box2::new(x + w - 34.0 * scale, y + 8.0 * scale, 24.0 * scale, 24.0 * scale);
+    let close = Box2::new(
+        x + w - 34.0 * scale,
+        y + 8.0 * scale,
+        24.0 * scale,
+        24.0 * scale,
+    );
     let list_y = y + 54.0 * scale;
     let row_h = KEYBINDING_SETTINGS_ROW_H * scale;
-    let list = Box2::new(x + 12.0 * scale, list_y, w - 24.0 * scale, visible as f32 * row_h);
+    let list = Box2::new(
+        x + 12.0 * scale,
+        list_y,
+        w - 24.0 * scale,
+        visible as f32 * row_h,
+    );
     let mut rows = Vec::with_capacity(visible);
     for i in 0..visible {
-        rows.push(Box2::new(x + 16.0 * scale, list_y + i as f32 * row_h + 1.0 * scale, w - 32.0 * scale, 22.0 * scale));
+        rows.push(Box2::new(
+            x + 16.0 * scale,
+            list_y + i as f32 * row_h + 1.0 * scale,
+            w - 32.0 * scale,
+            22.0 * scale,
+        ));
     }
-    let reset_all = Box2::new(x + w - 116.0 * scale, y + h - 34.0 * scale, 100.0 * scale, 24.0 * scale);
+    let reset_all = Box2::new(
+        x + w - 116.0 * scale,
+        y + h - 34.0 * scale,
+        100.0 * scale,
+        24.0 * scale,
+    );
     KeybindingsSettingsLayout {
         panel,
         tabs,
@@ -507,6 +642,7 @@ pub struct FormLayout {
 
 /// Text field heights: single-line row height and per-line height for
 /// multi-line editors.
+#[allow(dead_code)]
 pub const FORM_ROW_H: f32 = 32.0;
 pub const FORM_MULTILINE_LINE_H: f32 = 17.0;
 
@@ -524,7 +660,11 @@ pub fn form_layout(window_w: f32, window_h: f32, scale: f32, field_heights: &[f3
         fields.push(Box2::new(x + 10.0 * scale, cy, w - 20.0 * scale, fh));
         cy += (h_logical + 6.0) * scale;
     }
-    FormLayout { panel, fields, footer_y: y + h - 24.0 * scale }
+    FormLayout {
+        panel,
+        fields,
+        footer_y: y + h - 24.0 * scale,
+    }
 }
 
 /// Top tab bar, inset to the right of the sidebar when it is visible.
@@ -546,7 +686,12 @@ pub fn sidebar_box(window_h: f32, scale: f32, extra_bottom: f32) -> Box2 {
 pub fn sidebar_list_box(sidebar: Box2, scale: f32) -> Box2 {
     let y = sidebar.y + SIDEBAR_HEADER * scale;
     let h = (sidebar.h - (SIDEBAR_HEADER + SIDEBAR_FOOTER) * scale).max(0.0);
-    Box2::new(sidebar.x + 4.0 * scale, y, (sidebar.w - 8.0 * scale).max(0.0), h)
+    Box2::new(
+        sidebar.x + 4.0 * scale,
+        y,
+        (sidebar.w - 8.0 * scale).max(0.0),
+        h,
+    )
 }
 
 /// Layout of the auto-hidden left sidebar: a compact agent drag-source list
@@ -574,18 +719,36 @@ pub fn sidebar_layout(sidebar: Box2, scale: f32, agent_count: usize) -> SidebarL
     let sessions_h = (sidebar.y + sidebar.h - footer_h - sessions_top).max(0.0);
     let sessions = Box2::new(left, sessions_top, w, sessions_h);
     let footer_y = (sidebar.y + sidebar.h - footer_h + 4.0 * scale).max(sidebar.y);
-    SidebarLayout { agents, sessions, sessions_title_y, footer_y }
+    SidebarLayout {
+        agents,
+        sessions,
+        sessions_title_y,
+        footer_y,
+    }
 }
 
 /// Left-hand file explorer panel (between the tab and bottom bars).
 /// `extra_bottom` is the height of the special-keys bar when it is open;
 /// `left_inset` is the width of the sessions sidebar when it is open.
-pub fn files_panel_box(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32, left_inset: f32) -> Box2 {
+pub fn files_panel_box(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    extra_bottom: f32,
+    left_inset: f32,
+) -> Box2 {
     let top = TOP_BAR * scale;
     let bottom = STATUS_BAR * scale + extra_bottom;
     let available = (window_w - left_inset).max(0.0);
-    let w = (window_w * 0.34).clamp(220.0 * scale, 360.0 * scale).min(available);
-    Box2::new(left_inset + 6.0 * scale, top + 6.0 * scale, w, (window_h - top - bottom - 12.0 * scale).max(0.0))
+    let w = (window_w * 0.34)
+        .clamp(220.0 * scale, 360.0 * scale)
+        .min(available);
+    Box2::new(
+        left_inset + 6.0 * scale,
+        top + 6.0 * scale,
+        w,
+        (window_h - top - bottom - 12.0 * scale).max(0.0),
+    )
 }
 
 /// Geometry of the modal Open Directory picker: centered panel, editable
@@ -599,18 +762,33 @@ pub struct DirPickerLayout {
 }
 
 pub fn dir_picker_layout(window_w: f32, window_h: f32, scale: f32) -> DirPickerLayout {
-    let w = (560.0 * scale).min((window_w - 20.0 * scale).max(0.0)).min(window_w);
-    let h = (460.0 * scale).min((window_h - 20.0 * scale).max(0.0)).min(window_h);
+    let w = (560.0 * scale)
+        .min((window_w - 20.0 * scale).max(0.0))
+        .min(window_w);
+    let h = (460.0 * scale)
+        .min((window_h - 20.0 * scale).max(0.0))
+        .min(window_h);
     let x = ((window_w - w) / 2.0).floor().max(0.0);
     let y = ((window_h - h) / 2.0).floor().max(0.0);
     let panel = Box2::new(x, y, w, h);
-    let input = Box2::new(x + 12.0 * scale, y + 40.0 * scale, (w - 24.0 * scale).max(0.0), 30.0 * scale);
+    let input = Box2::new(
+        x + 12.0 * scale,
+        y + 40.0 * scale,
+        (w - 24.0 * scale).max(0.0),
+        30.0 * scale,
+    );
     let list_y = y + 80.0 * scale;
     let list_h = (y + h - 30.0 * scale - list_y).max(0.0);
     let list = Box2::new(x + 8.0 * scale, list_y, (w - 16.0 * scale).max(0.0), list_h);
     let row_h = 26.0 * scale;
     let visible = ((list.h / row_h).floor() as usize).max(1);
-    DirPickerLayout { panel, input, list, row_h, visible }
+    DirPickerLayout {
+        panel,
+        input,
+        list,
+        row_h,
+        visible,
+    }
 }
 
 /// Lay out special-key buttons left to right from their measured label
@@ -639,7 +817,9 @@ pub fn special_key_at(area: Box2, rects: &[Box2], x: f32, y: f32) -> Option<usiz
     if !area.contains(x, y) {
         return None;
     }
-    rects.iter().position(|r| r.contains(x, y) && r.x >= area.x && r.x + r.w <= area.x + area.w)
+    rects
+        .iter()
+        .position(|r| r.contains(x, y) && r.x >= area.x && r.x + r.w <= area.x + area.w)
 }
 
 /// Row index under `y` within a list starting at `list_y` with `row_h` rows,
@@ -652,7 +832,12 @@ pub fn list_row_at(list_y: f32, list_h: f32, y: f32, scroll: usize, row_h: f32) 
 }
 
 /// Keep the selected palette item inside a window of `visible` rows.
-pub fn palette_scroll(selected: usize, count: usize, visible: usize, current_scroll: usize) -> usize {
+pub fn palette_scroll(
+    selected: usize,
+    count: usize,
+    visible: usize,
+    current_scroll: usize,
+) -> usize {
     if count <= visible {
         return 0;
     }
@@ -675,7 +860,9 @@ pub fn clamp_list_scroll(scroll: usize, count: usize, visible: usize) -> usize {
 /// clamped to its valid range.
 pub fn scroll_list(scroll: usize, delta: isize, count: usize, visible: usize) -> usize {
     let max = count.saturating_sub(visible.max(1)) as isize;
-    (scroll.min(max as usize) as isize).saturating_add(delta).clamp(0, max) as usize
+    (scroll.min(max as usize) as isize)
+        .saturating_add(delta)
+        .clamp(0, max) as usize
 }
 
 /// Map a pointer y on a top-based list's scrollbar track to a first-visible-row
@@ -687,9 +874,15 @@ pub fn list_scroll_at(y: f32, top: f32, height: f32, visible: usize, count: usiz
         return 0;
     }
     let max = count - visible;
-    let thumb_h = (height * visible as f32 / count as f32).max(20.0).min(height);
+    let thumb_h = (height * visible as f32 / count as f32)
+        .max(20.0)
+        .min(height);
     let travel = (height - thumb_h).max(0.0);
-    let frac = if travel > 0.0 { ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0) } else { 0.0 };
+    let frac = if travel > 0.0 {
+        ((y - top - thumb_h / 2.0) / travel).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     ((max as f32) * frac).round().clamp(0.0, max as f32) as usize
 }
 
@@ -710,7 +903,12 @@ pub const GIT_TAB_LABELS: [&str; 3] = ["Changes", "Branches", "History"];
 pub const GIT_ROW_H: f32 = 24.0;
 pub const GIT_COMMIT_ROW_H: f32 = 34.0;
 
-pub fn git_panel_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> GitPanelLayout {
+pub fn git_panel_layout(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    extra_bottom: f32,
+) -> GitPanelLayout {
     let panel = git_panel_box(window_w, window_h, scale, extra_bottom);
     let pad = 10.0 * scale;
     let x = panel.x + pad;
@@ -722,21 +920,47 @@ pub fn git_panel_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: 
     let btn_count = GIT_TOOLBAR_LABELS.len() as f32;
     let btn_w = ((w - btn_gap * (btn_count - 1.0)) / btn_count).max(0.0);
     let toolbar = (0..GIT_TOOLBAR_LABELS.len())
-        .map(|i| Box2::new(x + i as f32 * (btn_w + btn_gap), toolbar_y, btn_w, 24.0 * scale))
+        .map(|i| {
+            Box2::new(
+                x + i as f32 * (btn_w + btn_gap),
+                toolbar_y,
+                btn_w,
+                24.0 * scale,
+            )
+        })
         .collect();
 
     let tabs_y = panel.y + 79.0 * scale;
     let tab_gap = 3.0 * scale;
     let tabs = (0..3)
-        .map(|i| Box2::new(x + i as f32 * ((w - tab_gap * 2.0) / 3.0 + tab_gap), tabs_y, ((w - tab_gap * 2.0) / 3.0).max(0.0), 23.0 * scale))
+        .map(|i| {
+            Box2::new(
+                x + i as f32 * ((w - tab_gap * 2.0) / 3.0 + tab_gap),
+                tabs_y,
+                ((w - tab_gap * 2.0) / 3.0).max(0.0),
+                23.0 * scale,
+            )
+        })
         .collect();
 
     let content_y = panel.y + 109.0 * scale;
     let footer_h = 20.0 * scale;
     let footer_y = panel.y + panel.h - footer_h - 5.0 * scale;
-    let content = Box2::new(x, content_y, w, (footer_y - 4.0 * scale - content_y).max(0.0));
+    let content = Box2::new(
+        x,
+        content_y,
+        w,
+        (footer_y - 4.0 * scale - content_y).max(0.0),
+    );
     let footer = Box2::new(x, footer_y, w, footer_h);
-    GitPanelLayout { panel, message, toolbar, tabs, content, footer }
+    GitPanelLayout {
+        panel,
+        message,
+        toolbar,
+        tabs,
+        content,
+        footer,
+    }
 }
 
 /// Split the git panel footer into `count` equal action buttons.
@@ -776,13 +1000,28 @@ pub struct TodoListLayout {
 }
 
 /// Size and list metrics for the todo.txt panel at the current window scale.
-pub fn todo_list_layout(window_w: f32, window_h: f32, scale: f32, extra_bottom: f32) -> TodoListLayout {
+pub fn todo_list_layout(
+    window_w: f32,
+    window_h: f32,
+    scale: f32,
+    extra_bottom: f32,
+) -> TodoListLayout {
     let panel = git_panel_box(window_w, window_h, scale, extra_bottom);
     let row_h = 24.0 * scale;
     let list_y = panel.y + 44.0 * scale;
     let list_h = (panel.h - 56.0 * scale).max(0.0);
-    let visible = if row_h > 0.0 { ((list_h / row_h).floor() as usize).max(1) } else { 1 };
-    TodoListLayout { panel, list_y, list_h, row_h, visible }
+    let visible = if row_h > 0.0 {
+        ((list_h / row_h).floor() as usize).max(1)
+    } else {
+        1
+    };
+    TodoListLayout {
+        panel,
+        list_y,
+        list_h,
+        row_h,
+        visible,
+    }
 }
 
 /// Layout for the worktree cleanup modal: centered panel plus a row of
@@ -795,7 +1034,9 @@ pub fn worktree_prompt_layout(
     detail_lines: usize,
     button_count: usize,
 ) -> (Box2, Vec<Box2>) {
-    let w = (window_w - 60.0 * scale).clamp(340.0 * scale, 560.0 * scale).min(window_w);
+    let w = (window_w - 60.0 * scale)
+        .clamp(340.0 * scale, 560.0 * scale)
+        .min(window_w);
     let lines = detail_lines.min(10) as f32;
     let h = (170.0 + lines * 17.0) * scale;
     let h = h.min((window_h - 20.0 * scale).max(80.0 * scale));
@@ -830,7 +1071,10 @@ pub fn worktree_panel_buttons(panel: Box2, scale: f32, button_count: usize) -> V
 /// Whether `(x, y)` is on the todo.txt list's scrollbar track.
 pub fn todo_scrollbar_contains(lay: TodoListLayout, x: f32, y: f32, scale: f32) -> bool {
     let track_w = 8.0 * scale;
-    x >= lay.panel.x + lay.panel.w - track_w && y >= lay.list_y && y <= lay.list_y + lay.list_h && lay.list_h > 0.0
+    x >= lay.panel.x + lay.panel.w - track_w
+        && y >= lay.list_y
+        && y <= lay.list_y + lay.list_h
+        && lay.list_h > 0.0
 }
 
 #[cfg(test)]
@@ -865,14 +1109,26 @@ mod tests {
         assert_eq!(rects[0].x, bar.x + 8.0);
         assert_eq!(plus.x, rects[0].x + rects[0].w + TAB_GAP);
         // Without a sidebar the bar fills the window; widths clamp safely.
-        assert_eq!(tab_bar_box(1000.0, 1.0, 0.0), Box2::new(0.0, 0.0, 1000.0, TOP_BAR));
-        assert_eq!(tab_bar_box(100.0, 1.0, 500.0), Box2::new(100.0, 0.0, 0.0, TOP_BAR));
+        assert_eq!(
+            tab_bar_box(1000.0, 1.0, 0.0),
+            Box2::new(0.0, 0.0, 1000.0, TOP_BAR)
+        );
+        assert_eq!(
+            tab_bar_box(100.0, 1.0, 500.0),
+            Box2::new(100.0, 0.0, 0.0, TOP_BAR)
+        );
     }
 
     #[test]
     fn tab_layout_clamps_widths_and_places_plus_button() {
         let bar = chrome(1000.0, 700.0).tab_bar;
-        let widths: Vec<f32> = ["x", "a much longer tab title that should hit the maximum width limit"].iter().map(|t| measure(t)).collect();
+        let widths: Vec<f32> = [
+            "x",
+            "a much longer tab title that should hit the maximum width limit",
+        ]
+        .iter()
+        .map(|t| measure(t))
+        .collect();
         let (rects, plus) = tab_layout(&widths, bar);
         assert_eq!(rects[0].w, TAB_MIN_W);
         assert_eq!(rects[1].w, TAB_MAX_W);
@@ -887,11 +1143,23 @@ mod tests {
         let bar = chrome(1000.0, 700.0).tab_bar;
         let widths: Vec<f32> = ["one", "two"].iter().map(|t| measure(t)).collect();
         let (rects, plus) = tab_layout(&widths, bar);
-        assert_eq!(tab_hit(&rects, plus, rects[0].x + 5.0, bar.h / 2.0), TabHit::Tab(0));
-        assert_eq!(tab_hit(&rects, plus, rects[1].x + 5.0, bar.h / 2.0), TabHit::Tab(1));
-        assert_eq!(tab_hit(&rects, plus, plus.x + 5.0, bar.h / 2.0), TabHit::NewTab);
+        assert_eq!(
+            tab_hit(&rects, plus, rects[0].x + 5.0, bar.h / 2.0),
+            TabHit::Tab(0)
+        );
+        assert_eq!(
+            tab_hit(&rects, plus, rects[1].x + 5.0, bar.h / 2.0),
+            TabHit::Tab(1)
+        );
+        assert_eq!(
+            tab_hit(&rects, plus, plus.x + 5.0, bar.h / 2.0),
+            TabHit::NewTab
+        );
         assert_eq!(tab_hit(&rects, plus, 999.0, bar.h / 2.0), TabHit::None);
-        assert_eq!(tab_hit(&rects, plus, rects[0].x + 5.0, bar.h + 10.0), TabHit::None);
+        assert_eq!(
+            tab_hit(&rects, plus, rects[0].x + 5.0, bar.h + 10.0),
+            TabHit::None
+        );
     }
 
     #[test]
@@ -901,7 +1169,10 @@ mod tests {
         assert!(close.x >= tab.x && close.y >= tab.y);
         assert!(close.x + close.w <= tab.x + tab.w);
         assert!(close.y + close.h <= tab.y + tab.h);
-        assert!(close.x > tab.x + tab.w / 2.0, "close button is on the right half");
+        assert!(
+            close.x > tab.x + tab.w / 2.0,
+            "close button is on the right half"
+        );
         assert!(close.w > 0.0 && close.h > 0.0);
         // Hit at the centre of the close button is inside it but the left
         // side of the tab is not.
@@ -969,14 +1240,32 @@ mod tests {
         assert_eq!(lay.list_y, lay.panel.y + 44.0);
         assert_eq!(lay.list_h, lay.panel.h - 56.0);
         assert_eq!(lay.visible, (lay.list_h / lay.row_h).floor() as usize);
-        assert!(todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 4.0, lay.list_y + 4.0, 1.0));
-        assert!(!todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 40.0, lay.list_y + 4.0, 1.0));
-        assert!(!todo_scrollbar_contains(lay, lay.panel.x + lay.panel.w - 4.0, lay.list_y - 2.0, 1.0));
+        assert!(todo_scrollbar_contains(
+            lay,
+            lay.panel.x + lay.panel.w - 4.0,
+            lay.list_y + 4.0,
+            1.0
+        ));
+        assert!(!todo_scrollbar_contains(
+            lay,
+            lay.panel.x + lay.panel.w - 40.0,
+            lay.list_y + 4.0,
+            1.0
+        ));
+        assert!(!todo_scrollbar_contains(
+            lay,
+            lay.panel.x + lay.panel.w - 4.0,
+            lay.list_y - 2.0,
+            1.0
+        ));
         // Scale applies to the row height and geometry.
         let scaled = todo_list_layout(1000.0, 700.0, 2.0, 0.0);
         assert_eq!(scaled.row_h, 48.0);
         assert_eq!(scaled.list_y, scaled.panel.y + 88.0);
-        assert_eq!(scaled.visible, (scaled.list_h / scaled.row_h).floor() as usize);
+        assert_eq!(
+            scaled.visible,
+            (scaled.list_h / scaled.row_h).floor() as usize
+        );
     }
 
     #[test]
@@ -1002,14 +1291,26 @@ mod tests {
         assert_eq!((p.x, p.y), (50.0, 60.0));
         // Row hit testing: padding is dead space, rows map in order.
         assert_eq!(context_menu_item_at(p, 100.0, p.y + 2.0, 3, 1.0), None);
-        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 1.0, 3, 1.0), Some(0));
-        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 2.0 + 5.0, 3, 1.0), Some(2));
-        assert_eq!(context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 3.0 + 5.0, 3, 1.0), None);
+        assert_eq!(
+            context_menu_item_at(p, 100.0, p.y + 6.0 + 1.0, 3, 1.0),
+            Some(0)
+        );
+        assert_eq!(
+            context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 2.0 + 5.0, 3, 1.0),
+            Some(2)
+        );
+        assert_eq!(
+            context_menu_item_at(p, 100.0, p.y + 6.0 + 28.0 * 3.0 + 5.0, 3, 1.0),
+            None
+        );
         assert_eq!(context_menu_item_at(p, 10.0, p.y + 10.0, 3, 1.0), None);
         // Scaled menus keep proportional rows.
         let p2 = context_menu_panel(100.0, 100.0, 2, 2000.0, 1400.0, 2.0);
         assert_eq!(p2.w, MENU_WIDTH * 2.0);
-        assert_eq!(context_menu_item_at(p2, 150.0, p2.y + 12.0 + 28.0 * 2.0 + 10.0, 2, 2.0), Some(1));
+        assert_eq!(
+            context_menu_item_at(p2, 150.0, p2.y + 12.0 + 28.0 * 2.0 + 10.0, 2, 2.0),
+            Some(1)
+        );
     }
 
     #[test]
@@ -1034,7 +1335,11 @@ mod tests {
         // Degenerate geometry never panics.
         assert_eq!(scroll_offset_at(10.0, 0.0, 0.0, 10, 100), 0);
         assert_eq!(scroll_offset_at(10.0, 0.0, 10.0, 0, 100), 0);
-        assert_eq!(scroll_offset_at(10.0, 0.0, 15.0, 5, 10), 0, "track shorter than minimum thumb");
+        assert_eq!(
+            scroll_offset_at(10.0, 0.0, 15.0, 5, 10),
+            0,
+            "track shorter than minimum thumb"
+        );
     }
 
     #[test]
@@ -1050,25 +1355,55 @@ mod tests {
             }
         }
         assert!(l.font_minus.x < l.font_plus.x);
-        assert!(l.font_family_minus.y > l.font_minus.y, "font family row is below font size");
+        assert!(
+            l.font_family_minus.y > l.font_minus.y,
+            "font family row is below font size"
+        );
         assert!(l.font_family_minus.x < l.font_family_plus.x);
-        assert!(l.line_minus.y > l.font_family_minus.y, "line height row is below font family");
+        assert!(
+            l.line_minus.y > l.font_family_minus.y,
+            "line height row is below font family"
+        );
         assert!(l.line_minus.x < l.line_plus.x);
-        assert!(l.bold_prev.y > l.line_minus.y, "bold row is below line height");
+        assert!(
+            l.bold_prev.y > l.line_minus.y,
+            "bold row is below line height"
+        );
         assert!(l.bold_prev.x < l.bold_next.x);
-        assert!(l.copy_on_select.y > l.bold_prev.y, "copy-on-select is below bold");
-        assert!(l.cursor_blink.y > l.copy_on_select.y, "cursor blink is below copy-on-select");
-        assert!(l.opacity_minus.y > l.cursor_blink.y, "opacity is below cursor blink");
+        assert!(
+            l.copy_on_select.y > l.bold_prev.y,
+            "copy-on-select is below bold"
+        );
+        assert!(
+            l.cursor_blink.y > l.copy_on_select.y,
+            "cursor blink is below copy-on-select"
+        );
+        assert!(
+            l.opacity_minus.y > l.cursor_blink.y,
+            "opacity is below cursor blink"
+        );
         assert!(l.opacity_minus.x < l.opacity_plus.x);
-        assert!(l.auto_balance_panes.y > l.desktop_notifications.y, "auto-balance is below desktop notifications");
-        assert!(l.default_agent_prev.y > l.auto_balance_panes.y, "default agent is below auto-balance");
+        assert!(
+            l.auto_balance_panes.y > l.desktop_notifications.y,
+            "auto-balance is below desktop notifications"
+        );
+        assert!(
+            l.default_agent_prev.y > l.auto_balance_panes.y,
+            "default agent is below auto-balance"
+        );
         assert!(l.default_agent_prev.x < l.default_agent_next.x);
-        assert!(l.worktree_base.y > l.default_agent_prev.y, "worktree base dir is below default agent");
+        assert!(
+            l.worktree_base.y > l.default_agent_prev.y,
+            "worktree base dir is below default agent"
+        );
         assert!(l_controls_inside(&l));
         assert!(l.close.x + l.close.w <= l.panel.x + l.panel.w && l.close.y >= l.panel.y);
         // The full 10-theme panel fits inside the default 1100x700 window.
         let ten = settings_layout(1100.0, 700.0, 10, 1.0);
-        assert!(ten.panel.y >= 0.0 && ten.panel.y + ten.panel.h <= 700.0, "10-theme panel must fit in 700px");
+        assert!(
+            ten.panel.y >= 0.0 && ten.panel.y + ten.panel.h <= 700.0,
+            "10-theme panel must fit in 700px"
+        );
         assert!(ten.panel.x >= 0.0 && ten.panel.x + ten.panel.w <= 1100.0);
         // Small windows keep the panel on-screen.
         let small = settings_layout(300.0, 200.0, 4, 1.0);
@@ -1076,7 +1411,12 @@ mod tests {
     }
 
     fn l_controls_inside(l: &SettingsLayout) -> bool {
-        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y >= l.panel.y && b.y + b.h <= l.panel.y + l.panel.h;
+        let inside = |b: Box2| {
+            b.x >= l.panel.x
+                && b.x + b.w <= l.panel.x + l.panel.w
+                && b.y >= l.panel.y
+                && b.y + b.h <= l.panel.y + l.panel.h
+        };
         inside(l.font_minus)
             && inside(l.font_plus)
             && inside(l.font_family_minus)
@@ -1123,7 +1463,12 @@ mod tests {
         assert_eq!(l.agent_rows.len(), 15);
         assert!(l.panel.x >= 0.0 && l.panel.x + l.panel.w <= 1100.0);
         assert!(l.panel.y >= 0.0 && l.panel.y + l.panel.h <= 700.0);
-        let inside = |b: Box2| b.x >= l.panel.x && b.x + b.w <= l.panel.x + l.panel.w && b.y >= l.panel.y && b.y + b.h <= l.panel.y + l.panel.h;
+        let inside = |b: Box2| {
+            b.x >= l.panel.x
+                && b.x + b.w <= l.panel.x + l.panel.w
+                && b.y >= l.panel.y
+                && b.y + b.h <= l.panel.y + l.panel.h
+        };
         assert!(inside(l.tab_general) && inside(l.tab_agents) && inside(l.close));
         assert!(inside(l.default_agent_prev) && inside(l.default_agent_next));
         for row in &l.agent_rows {
@@ -1152,9 +1497,24 @@ mod tests {
         let with_bar = sidebar_box(700.0, 1.0, SPECIAL_BAR);
         assert_eq!(with_bar.y + with_bar.h, 700.0 - STATUS_BAR - SPECIAL_BAR);
         // Rows inside the list map to session indices with scrolling.
-        assert_eq!(list_row_at(list.y, list.h, list.y + 2.0, 0, SIDEBAR_ROW_H), Some(0));
-        assert_eq!(list_row_at(list.y, list.h, list.y + SIDEBAR_ROW_H + 1.0, 2, SIDEBAR_ROW_H), Some(3));
-        assert_eq!(list_row_at(list.y, list.h, list.y - 1.0, 0, SIDEBAR_ROW_H), None);
+        assert_eq!(
+            list_row_at(list.y, list.h, list.y + 2.0, 0, SIDEBAR_ROW_H),
+            Some(0)
+        );
+        assert_eq!(
+            list_row_at(
+                list.y,
+                list.h,
+                list.y + SIDEBAR_ROW_H + 1.0,
+                2,
+                SIDEBAR_ROW_H
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            list_row_at(list.y, list.h, list.y - 1.0, 0, SIDEBAR_ROW_H),
+            None
+        );
         // Tiny windows collapse the list instead of underflowing.
         let tiny = sidebar_box(50.0, 1.0, 0.0);
         let list = sidebar_list_box(tiny, 1.0);
@@ -1176,8 +1536,14 @@ mod tests {
         }
         // Hit testing the centre of button 2 and the gap between buttons.
         let b2 = rects[2];
-        assert_eq!(special_key_at(area, &rects, b2.x + 5.0, b2.y + 5.0), Some(2));
-        assert_eq!(special_key_at(area, &rects, rects[0].x + rects[0].w + 1.0, b2.y + 5.0), None);
+        assert_eq!(
+            special_key_at(area, &rects, b2.x + 5.0, b2.y + 5.0),
+            Some(2)
+        );
+        assert_eq!(
+            special_key_at(area, &rects, rects[0].x + rects[0].w + 1.0, b2.y + 5.0),
+            None
+        );
         assert_eq!(special_key_at(area, &rects, b2.x + 5.0, area.y - 1.0), None);
         // Overflowing buttons are pushed outside the area and never hit.
         let many = vec![80.0; 12];
@@ -1185,7 +1551,10 @@ mod tests {
         assert_eq!(rects.len(), 12);
         let last = rects[11];
         assert!(last.x > area.x + area.w);
-        assert_eq!(special_key_at(area, &rects, last.x + 5.0, last.y + 5.0), None);
+        assert_eq!(
+            special_key_at(area, &rects, last.x + 5.0, last.y + 5.0),
+            None
+        );
     }
 
     #[test]
@@ -1247,7 +1616,11 @@ mod tests {
         // Narrow windows clamp to a usable fraction without leaving the window.
         let p = git_panel_box(400.0, 300.0, 1.0, 0.0);
         assert_eq!(p.w, 240.0);
-        assert_eq!(git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).y + git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).h, 700.0 - 22.0 - SPECIAL_BAR - 6.0);
+        assert_eq!(
+            git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).y
+                + git_panel_box(1100.0, 700.0, 1.0, SPECIAL_BAR).h,
+            700.0 - 22.0 - SPECIAL_BAR - 6.0
+        );
         assert!(p.x >= 0.0 && p.x + p.w <= 400.0);
         // HiDPI scaling scales the panel.
         let p2 = git_panel_box(2200.0, 1400.0, 2.0, 0.0);
@@ -1293,7 +1666,10 @@ mod tests {
             assert!(pair[1].x > pair[0].x);
             assert!(pair[1].x + pair[1].w <= g.close.x + 0.01);
         }
-        for l in [list_settings_layout(1100.0, 700.0, 1.0, 3), list_settings_layout(1100.0, 700.0, 1.0, 30)] {
+        for l in [
+            list_settings_layout(1100.0, 700.0, 1.0, 3),
+            list_settings_layout(1100.0, 700.0, 1.0, 30),
+        ] {
             assert!(l.panel.x >= 0.0 && l.panel.x + l.panel.w <= 1100.0);
             assert!(l.panel.y >= 0.0 && l.panel.y + l.panel.h <= 700.0);
             assert_eq!(l.rows.len(), l.visible);
@@ -1314,7 +1690,12 @@ mod tests {
         assert!(f.fields[2].h > f.fields[0].h);
         assert!(f.fields[2].y + f.fields[2].h < f.footer_y + 20.0);
         let small = form_layout(300.0, 200.0, 1.0, &[30.0, 200.0]);
-        assert!(small.panel.w <= 300.0 && small.panel.h <= 200.0 && small.panel.x >= 0.0 && small.panel.y >= 0.0);
+        assert!(
+            small.panel.w <= 300.0
+                && small.panel.h <= 200.0
+                && small.panel.x >= 0.0
+                && small.panel.y >= 0.0
+        );
     }
 
     #[test]

@@ -280,7 +280,11 @@ pub trait Rhi {
     /// Returns `Ok(None)` when the surface cannot be presented right now
     /// (minimised, zero-sized, or the swapchain was rebuilt); callers should
     /// simply skip rendering this iteration.
-    fn begin_frame(&mut self, surface: SurfaceId, clear: ClearValue) -> GfxResult<Option<FrameToken>>;
+    fn begin_frame(
+        &mut self,
+        surface: SurfaceId,
+        clear: ClearValue,
+    ) -> GfxResult<Option<FrameToken>>;
 
     /// Record one draw call into the current frame.
     fn draw(&mut self, frame: FrameToken, cmd: &DrawCmd<'_>) -> GfxResult<()>;
@@ -304,7 +308,10 @@ pub trait Rhi {
             ("device".into(), info.name.clone()),
             (
                 "api".into(),
-                format!("{}.{}.{}", info.api_version.0, info.api_version.1, info.api_version.2),
+                format!(
+                    "{}.{}.{}",
+                    info.api_version.0, info.api_version.1, info.api_version.2
+                ),
             ),
             ("driver".into(), info.driver.clone()),
             ("software".into(), info.software.to_string()),

@@ -83,7 +83,13 @@ pub struct KeyChord {
 
 impl KeyChord {
     pub fn new(key: KeyToken) -> Self {
-        Self { ctrl: false, shift: false, alt: false, super_key: false, key }
+        Self {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            super_key: false,
+            key,
+        }
     }
 
     pub fn with_mods(mut self, ctrl: bool, shift: bool, alt: bool, super_key: bool) -> Self {
@@ -98,7 +104,10 @@ impl KeyChord {
     /// UI: it must involve Ctrl/Alt/Super or be a function key. This keeps a
     /// rebound command from stealing plain typing from terminals and forms.
     pub fn is_safe_binding(self) -> bool {
-        self.ctrl || self.alt || self.super_key || matches!(self.key, KeyToken::Named(NamedToken::F(_)))
+        self.ctrl
+            || self.alt
+            || self.super_key
+            || matches!(self.key, KeyToken::Named(NamedToken::F(_)))
     }
 
     /// Parse a chord such as `Ctrl+Shift+T`, `F1`, `Ctrl+Shift+PageDown` or
@@ -118,7 +127,11 @@ impl KeyChord {
             (input, None)
         };
         let mut parts: Vec<&str> = if let Some(last) = last_override {
-            let mut v: Vec<&str> = if prefix.is_empty() { Vec::new() } else { prefix.split('+').collect() };
+            let mut v: Vec<&str> = if prefix.is_empty() {
+                Vec::new()
+            } else {
+                prefix.split('+').collect()
+            };
             v.push(last);
             v
         } else {
@@ -161,7 +174,12 @@ impl KeyChord {
             }
             _ => return None,
         };
-        Some(KeyChord::new(key).with_mods(mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key()))
+        Some(KeyChord::new(key).with_mods(
+            mods.control_key(),
+            mods.shift_key(),
+            mods.alt_key(),
+            mods.super_key(),
+        ))
     }
 }
 
@@ -327,6 +345,7 @@ pub struct Keybindings {
 }
 
 impl Keybindings {
+    #[allow(dead_code)]
     pub fn overrides(&self) -> &BTreeMap<Command, Option<KeyChord>> {
         &self.overrides
     }
@@ -339,6 +358,7 @@ impl Keybindings {
         matches!(self.overrides.get(&cmd), Some(None))
     }
 
+    #[allow(dead_code)]
     pub fn custom_chord(&self, cmd: Command) -> Option<KeyChord> {
         self.overrides.get(&cmd).and_then(|o| *o)
     }
@@ -359,20 +379,29 @@ impl Keybindings {
         if chords.is_empty() {
             "(none)".to_string()
         } else {
-            chords.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" / ")
+            chords
+                .iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(" / ")
         }
     }
 
     /// Plain shortcut text for the palette (empty when unbound, matching the
     /// old behavior of commands without a shortcut).
     pub fn palette_shortcut(&self, cmd: Command) -> String {
-        self.chords(cmd).iter().map(|c| c.to_string()).collect::<Vec<_>>().join(" / ")
+        self.chords(cmd)
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(" / ")
     }
 
     pub fn set(&mut self, cmd: Command, chord: Option<KeyChord>) {
         self.overrides.insert(cmd, chord);
     }
 
+    #[allow(dead_code)]
     pub fn reset(&mut self, cmd: Command) {
         self.overrides.remove(&cmd);
     }
@@ -481,10 +510,13 @@ impl Keybindings {
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         for (id, binding) in entries {
-            bindings.insert(id, match binding {
-                Some(chord) => Value::String(chord),
-                None => Value::Null,
-            });
+            bindings.insert(
+                id,
+                match binding {
+                    Some(chord) => Value::String(chord),
+                    None => Value::Null,
+                },
+            );
         }
         let mut root = serde_json::Map::new();
         root.insert("bindings".into(), Value::Object(bindings));
@@ -528,19 +560,88 @@ mod tests {
     #[test]
     fn parses_and_formats_chords_roundtrip() {
         let cases = [
-            ("Ctrl+Shift+T", "Ctrl+Shift+T", true, true, false, false, KeyToken::Char('t')),
-            ("ctrl+alt+tab", "Ctrl+Alt+Tab", true, false, true, false, KeyToken::Named(NamedToken::Tab)),
-            ("F5", "F5", false, false, false, false, KeyToken::Named(NamedToken::F(5))),
-            ("Ctrl+Shift+Up", "Ctrl+Shift+Up", true, true, false, false, KeyToken::Named(NamedToken::Up)),
-            ("Super+Space", "Super+Space", false, false, false, true, KeyToken::Named(NamedToken::Space)),
-            ("Ctrl+Shift+,", "Ctrl+Shift+,", true, true, false, false, KeyToken::Char(',')),
-            ("Ctrl++", "Ctrl+=", true, false, false, false, KeyToken::Char('=')),
+            (
+                "Ctrl+Shift+T",
+                "Ctrl+Shift+T",
+                true,
+                true,
+                false,
+                false,
+                KeyToken::Char('t'),
+            ),
+            (
+                "ctrl+alt+tab",
+                "Ctrl+Alt+Tab",
+                true,
+                false,
+                true,
+                false,
+                KeyToken::Named(NamedToken::Tab),
+            ),
+            (
+                "F5",
+                "F5",
+                false,
+                false,
+                false,
+                false,
+                KeyToken::Named(NamedToken::F(5)),
+            ),
+            (
+                "Ctrl+Shift+Up",
+                "Ctrl+Shift+Up",
+                true,
+                true,
+                false,
+                false,
+                KeyToken::Named(NamedToken::Up),
+            ),
+            (
+                "Super+Space",
+                "Super+Space",
+                false,
+                false,
+                false,
+                true,
+                KeyToken::Named(NamedToken::Space),
+            ),
+            (
+                "Ctrl+Shift+,",
+                "Ctrl+Shift+,",
+                true,
+                true,
+                false,
+                false,
+                KeyToken::Char(','),
+            ),
+            (
+                "Ctrl++",
+                "Ctrl+=",
+                true,
+                false,
+                false,
+                false,
+                KeyToken::Char('='),
+            ),
         ];
         for (input, text, ctrl, shift, alt, super_key, key) in cases {
             let chord = KeyChord::parse(input).unwrap_or_else(|| panic!("parse {input}"));
-            assert_eq!((chord.ctrl, chord.shift, chord.alt, chord.super_key, chord.key), (ctrl, shift, alt, super_key, key));
+            assert_eq!(
+                (
+                    chord.ctrl,
+                    chord.shift,
+                    chord.alt,
+                    chord.super_key,
+                    chord.key
+                ),
+                (ctrl, shift, alt, super_key, key)
+            );
             assert_eq!(chord.to_string(), text);
-            assert_eq!(KeyChord::parse(&chord.to_string()), Some(chord), "roundtrip {input}");
+            assert_eq!(
+                KeyChord::parse(&chord.to_string()),
+                Some(chord),
+                "roundtrip {input}"
+            );
         }
         for bad in ["", "Ctrl+", "Hyper+A", "Ctrl+NotAKey", "F13", "Ctrl+A+B"] {
             assert!(KeyChord::parse(bad).is_none(), "expected invalid {bad:?}");
@@ -551,11 +652,22 @@ mod tests {
     fn chord_matching_maps_shifted_punctuation_and_rejects_multi_char() {
         let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
         let settings = KeyChord::parse("Ctrl+Shift+,").unwrap();
-        assert_eq!(KeyChord::from_winit(&ch(&","), ctrl_shift), Some(settings));
-        assert_eq!(KeyChord::from_winit(&ch(&"<"), ctrl_shift), Some(settings));
-        assert_eq!(KeyChord::from_winit(&ch(&"12"), ModifiersState::CONTROL), None);
-        assert_eq!(KeyChord::from_winit(&WKey::Dead(None), ModifiersState::empty()), None);
-        assert_eq!(KeyChord::from_winit(&WKey::Named(NamedKey::ArrowUp), ctrl_shift).unwrap().key, KeyToken::Named(NamedToken::Up));
+        assert_eq!(KeyChord::from_winit(&ch(","), ctrl_shift), Some(settings));
+        assert_eq!(KeyChord::from_winit(&ch("<"), ctrl_shift), Some(settings));
+        assert_eq!(
+            KeyChord::from_winit(&ch("12"), ModifiersState::CONTROL),
+            None
+        );
+        assert_eq!(
+            KeyChord::from_winit(&WKey::Dead(None), ModifiersState::empty()),
+            None
+        );
+        assert_eq!(
+            KeyChord::from_winit(&WKey::Named(NamedKey::ArrowUp), ctrl_shift)
+                .unwrap()
+                .key,
+            KeyToken::Named(NamedToken::Up)
+        );
         assert!(!KeyChord::parse("Shift+T").unwrap().is_safe_binding());
         assert!(!KeyChord::parse("A").unwrap().is_safe_binding());
         assert!(KeyChord::parse("F1").unwrap().is_safe_binding());
@@ -569,15 +681,48 @@ mod tests {
             assert_eq!(!default_chords(*cmd).is_empty(), expected, "{cmd:?}");
         }
         let kb = Keybindings::default();
-        assert_eq!(kb.resolve(&ch("T"), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::NewTab));
-        assert_eq!(kb.resolve(&ch("<"), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::Settings));
-        assert_eq!(kb.resolve(&ch("+"), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::ZoomIn));
-        assert_eq!(kb.resolve(&ch("v"), ModifiersState::CONTROL), Some(Command::Paste));
-        assert_eq!(kb.resolve(&ch("v"), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::Paste));
-        assert_eq!(kb.resolve(&WKey::Named(NamedKey::PageUp), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::PrevTab));
-        assert_eq!(kb.resolve(&WKey::Named(NamedKey::PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::NextTab));
-        assert_eq!(kb.resolve(&WKey::Named(NamedKey::Tab), ModifiersState::CONTROL), Some(Command::NextTab));
-        assert_eq!(kb.resolve(&WKey::Named(NamedKey::F1), ModifiersState::empty()), Some(Command::Help));
+        assert_eq!(
+            kb.resolve(&ch("T"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::NewTab)
+        );
+        assert_eq!(
+            kb.resolve(&ch("<"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::Settings)
+        );
+        assert_eq!(
+            kb.resolve(&ch("+"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::ZoomIn)
+        );
+        assert_eq!(
+            kb.resolve(&ch("v"), ModifiersState::CONTROL),
+            Some(Command::Paste)
+        );
+        assert_eq!(
+            kb.resolve(&ch("v"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::Paste)
+        );
+        assert_eq!(
+            kb.resolve(
+                &WKey::Named(NamedKey::PageUp),
+                ModifiersState::CONTROL | ModifiersState::SHIFT
+            ),
+            Some(Command::PrevTab)
+        );
+        assert_eq!(
+            kb.resolve(
+                &WKey::Named(NamedKey::PageDown),
+                ModifiersState::CONTROL | ModifiersState::SHIFT
+            ),
+            Some(Command::NextTab)
+        );
+        assert_eq!(
+            kb.resolve(&WKey::Named(NamedKey::Tab), ModifiersState::CONTROL),
+            Some(Command::NextTab)
+        );
+        assert_eq!(
+            kb.resolve(&WKey::Named(NamedKey::F1), ModifiersState::empty()),
+            Some(Command::Help)
+        );
         assert_eq!(kb.resolve(&ch("c"), ModifiersState::CONTROL), None);
     }
 
@@ -587,15 +732,27 @@ mod tests {
         let custom = KeyChord::parse("Ctrl+Alt+T").unwrap();
         kb.set(Command::NewTab, Some(custom));
         assert!(kb.is_custom(Command::NewTab));
-        assert_eq!(kb.resolve(&ch("t"), ModifiersState::CONTROL | ModifiersState::ALT), Some(Command::NewTab));
-        assert_eq!(kb.resolve(&ch("t"), ModifiersState::CONTROL | ModifiersState::SHIFT), None);
+        assert_eq!(
+            kb.resolve(&ch("t"), ModifiersState::CONTROL | ModifiersState::ALT),
+            Some(Command::NewTab)
+        );
+        assert_eq!(
+            kb.resolve(&ch("t"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            None
+        );
         // Rebinding Close Pane onto New Tab's old chord steals it from New Tab.
         let steal = KeyChord::parse("Ctrl+Shift+T").unwrap();
         kb.set(Command::ClosePane, Some(steal));
-        assert_eq!(kb.resolve(&ch("T"), ModifiersState::CONTROL | ModifiersState::SHIFT), Some(Command::ClosePane));
+        assert_eq!(
+            kb.resolve(&ch("T"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::ClosePane)
+        );
         // Unbind a default.
         kb.set(Command::Quit, None);
-        assert_eq!(kb.resolve(&ch("q"), ModifiersState::CONTROL | ModifiersState::SHIFT), None);
+        assert_eq!(
+            kb.resolve(&ch("q"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            None
+        );
         assert_eq!(kb.shortcut_text(Command::Quit), "(none)");
         assert_eq!(kb.palette_shortcut(Command::Quit), "");
         // Rebinding Paste drops its Ctrl+V alias but keeps only the new chord.
@@ -603,7 +760,10 @@ mod tests {
         kb.set(Command::Paste, Some(paste));
         assert_eq!(kb.chords(Command::Paste), vec![paste]);
         assert_eq!(kb.resolve(&ch("v"), ModifiersState::CONTROL), None);
-        assert_eq!(kb.resolve(&ch("v"), ModifiersState::CONTROL | ModifiersState::ALT), Some(Command::Paste));
+        assert_eq!(
+            kb.resolve(&ch("v"), ModifiersState::CONTROL | ModifiersState::ALT),
+            Some(Command::Paste)
+        );
         // Reset restores defaults.
         kb.reset(Command::NewTab);
         assert!(!kb.is_custom(Command::NewTab));
@@ -635,7 +795,10 @@ mod tests {
             }
         }"#;
         let kb = Keybindings::parse(json);
-        assert_eq!(kb.custom_chord(Command::NewTab), KeyChord::parse("Ctrl+Alt+T"));
+        assert_eq!(
+            kb.custom_chord(Command::NewTab),
+            KeyChord::parse("Ctrl+Alt+T")
+        );
         assert!(kb.is_unbound(Command::ClosePane));
         assert!(kb.is_unbound(Command::Paste));
         assert!(!kb.is_custom(Command::Quit));
@@ -643,10 +806,14 @@ mod tests {
         assert_eq!(kb.overrides().len(), 3);
         // Bare map form is accepted too.
         let bare = Keybindings::parse(r#"{"split_right": "Ctrl+Alt+D"}"#);
-        assert_eq!(bare.custom_chord(Command::SplitRight), KeyChord::parse("Ctrl+Alt+D"));
+        assert_eq!(
+            bare.custom_chord(Command::SplitRight),
+            KeyChord::parse("Ctrl+Alt+D")
+        );
         assert_eq!(Keybindings::parse("not json"), Keybindings::default());
         assert_eq!(Keybindings::parse("[]"), Keybindings::default());
-        let dir = std::env::temp_dir().join(format!("hivefield-keybindings-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-keybindings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         save_keybindings(&dir, &kb).unwrap();
         let loaded = load_keybindings(&dir);

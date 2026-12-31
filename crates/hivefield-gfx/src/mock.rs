@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::{
-    BufferDesc, BufferId, ClearValue, DeviceInfo, DrawCmd, FrameToken, GfxError, GfxResult,
-    PipelineDesc, PipelineId, Rhi, SurfaceId, SurfaceTarget, TextureDesc, TextureId,
-    TextureUpdate, policy::DeviceKind,
+    policy::DeviceKind, BufferDesc, BufferId, ClearValue, DeviceInfo, DrawCmd, FrameToken,
+    GfxError, GfxResult, PipelineDesc, PipelineId, Rhi, SurfaceId, SurfaceTarget, TextureDesc,
+    TextureId, TextureUpdate,
 };
 
 #[derive(Clone, Debug)]
@@ -22,9 +22,14 @@ pub enum RecordedCall {
     CreateTexture(TextureId, TextureDesc),
     UpdateTexture(TextureId, u32, u32, u32, u32),
     CreatePipeline(PipelineId, String),
-    BeginFrame { surface: SurfaceId, clear: ClearValue },
+    BeginFrame {
+        surface: SurfaceId,
+        clear: ClearValue,
+    },
     Draw(DrawRecord),
-    EndFrame { surface: SurfaceId },
+    EndFrame {
+        surface: SurfaceId,
+    },
     SkipFrame(SurfaceId),
     DestroySurface(SurfaceId),
     ReadPixels(SurfaceId),
@@ -145,7 +150,14 @@ impl Rhi for MockBackend {
         let id = SurfaceId(self.alloc());
         self.surfaces.insert(
             id.0,
-            SurfaceState { width, height, offscreen, clear: [0.0; 4], generation: 1, frames: 0 },
+            SurfaceState {
+                width,
+                height,
+                offscreen,
+                clear: [0.0; 4],
+                generation: 1,
+                frames: 0,
+            },
         );
         self.recorder.push(RecordedCall::CreateSurface(id));
         Ok(id)
@@ -156,12 +168,16 @@ impl Rhi for MockBackend {
         s.width = width.max(1);
         s.height = height.max(1);
         s.generation += 1;
-        self.recorder.push(RecordedCall::ResizeSurface(surface, width, height));
+        self.recorder
+            .push(RecordedCall::ResizeSurface(surface, width, height));
         Ok(())
     }
 
     fn surface_size(&self, surface: SurfaceId) -> GfxResult<(u32, u32)> {
-        let s = self.surfaces.get(&surface.0).ok_or_else(|| GfxError::InvalidArgument(format!("unknown surface {:?}", surface)))?;
+        let s = self
+            .surfaces
+            .get(&surface.0)
+            .ok_or_else(|| GfxError::InvalidArgument(format!("unknown surface {:?}", surface)))?;
         Ok((s.width, s.height))
     }
 
@@ -172,7 +188,9 @@ impl Rhi for MockBackend {
 
     fn create_buffer(&mut self, desc: BufferDesc) -> GfxResult<BufferId> {
         if desc.size == 0 {
-            return Err(GfxError::InvalidArgument("buffer size must be non-zero".into()));
+            return Err(GfxError::InvalidArgument(
+                "buffer size must be non-zero".into(),
+            ));
         }
         let id = BufferId(self.alloc());
         self.buffers.insert(id.0, desc);
@@ -181,7 +199,10 @@ impl Rhi for MockBackend {
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> GfxResult<()> {
-        let desc = self.buffers.get(&buffer.0).ok_or_else(|| GfxError::InvalidArgument(format!("unknown buffer {:?}", buffer)))?;
+        let desc = self
+            .buffers
+            .get(&buffer.0)
+            .ok_or_else(|| GfxError::InvalidArgument(format!("unknown buffer {:?}", buffer)))?;
         if offset + data.len() as u64 > desc.size {
             return Err(GfxError::InvalidArgument(format!(
                 "write of {} bytes at offset {offset} exceeds buffer size {}",
@@ -189,13 +210,16 @@ impl Rhi for MockBackend {
                 desc.size
             )));
         }
-        self.recorder.push(RecordedCall::WriteBuffer(buffer, offset, data.len()));
+        self.recorder
+            .push(RecordedCall::WriteBuffer(buffer, offset, data.len()));
         Ok(())
     }
 
     fn create_texture(&mut self, desc: TextureDesc) -> GfxResult<TextureId> {
         if desc.width == 0 || desc.height == 0 {
-            return Err(GfxError::InvalidArgument("texture dimensions must be non-zero".into()));
+            return Err(GfxError::InvalidArgument(
+                "texture dimensions must be non-zero".into(),
+            ));
         }
         let id = TextureId(self.alloc());
         self.textures.insert(id.0, desc);
@@ -204,12 +228,26 @@ impl Rhi for MockBackend {
     }
 
     fn update_texture(&mut self, texture: TextureId, update: &TextureUpdate<'_>) -> GfxResult<()> {
-        let desc = self.textures.get(&texture.0).ok_or_else(|| GfxError::InvalidArgument(format!("unknown texture {:?}", texture)))?;
+        let desc = self
+            .textures
+            .get(&texture.0)
+            .ok_or_else(|| GfxError::InvalidArgument(format!("unknown texture {:?}", texture)))?;
         let expected = (update.width * update.height * 4) as usize;
-        if update.data.len() != expected || update.x + update.width > desc.width || update.y + update.height > desc.height {
-            return Err(GfxError::InvalidArgument("texture update out of bounds or wrong size".into()));
+        if update.data.len() != expected
+            || update.x + update.width > desc.width
+            || update.y + update.height > desc.height
+        {
+            return Err(GfxError::InvalidArgument(
+                "texture update out of bounds or wrong size".into(),
+            ));
         }
-        self.recorder.push(RecordedCall::UpdateTexture(texture, update.x, update.y, update.width, update.height));
+        self.recorder.push(RecordedCall::UpdateTexture(
+            texture,
+            update.x,
+            update.y,
+            update.width,
+            update.height,
+        ));
         Ok(())
     }
 
@@ -219,11 +257,16 @@ impl Rhi for MockBackend {
         }
         let id = PipelineId(self.alloc());
         self.pipelines.insert(id.0, desc.label.to_string());
-        self.recorder.push(RecordedCall::CreatePipeline(id, desc.label.to_string()));
+        self.recorder
+            .push(RecordedCall::CreatePipeline(id, desc.label.to_string()));
         Ok(id)
     }
 
-    fn begin_frame(&mut self, surface: SurfaceId, clear: ClearValue) -> GfxResult<Option<FrameToken>> {
+    fn begin_frame(
+        &mut self,
+        surface: SurfaceId,
+        clear: ClearValue,
+    ) -> GfxResult<Option<FrameToken>> {
         if self.fail_next_acquire {
             self.fail_next_acquire = false;
             return Err(GfxError::OutOfDate);
@@ -239,13 +282,21 @@ impl Rhi for MockBackend {
             s.frames += 1;
             (s.frames, s.generation)
         };
-        let token = FrameToken { surface, index, generation };
-        self.recorder.push(RecordedCall::BeginFrame { surface, clear });
+        let token = FrameToken {
+            surface,
+            index,
+            generation,
+        };
+        self.recorder
+            .push(RecordedCall::BeginFrame { surface, clear });
         Ok(Some(token))
     }
 
     fn draw(&mut self, frame: FrameToken, cmd: &DrawCmd<'_>) -> GfxResult<()> {
-        let s = self.surfaces.get(&frame.surface.0).ok_or_else(|| GfxError::InvalidArgument("unknown frame surface".into()))?;
+        let s = self
+            .surfaces
+            .get(&frame.surface.0)
+            .ok_or_else(|| GfxError::InvalidArgument("unknown frame surface".into()))?;
         if frame.generation != s.generation || frame.index != s.frames {
             return Err(GfxError::InvalidArgument("stale frame token".into()));
         }
@@ -264,8 +315,12 @@ impl Rhi for MockBackend {
     }
 
     fn end_frame(&mut self, frame: FrameToken) -> GfxResult<()> {
-        self.surfaces.get(&frame.surface.0).ok_or_else(|| GfxError::InvalidArgument("unknown frame surface".into()))?;
-        self.recorder.push(RecordedCall::EndFrame { surface: frame.surface });
+        self.surfaces
+            .get(&frame.surface.0)
+            .ok_or_else(|| GfxError::InvalidArgument("unknown frame surface".into()))?;
+        self.recorder.push(RecordedCall::EndFrame {
+            surface: frame.surface,
+        });
         Ok(())
     }
 
@@ -277,7 +332,9 @@ impl Rhi for MockBackend {
         let (width, height, clear) = {
             let s = self.surface_mut(surface)?;
             if !s.offscreen {
-                return Err(GfxError::Unsupported("read_pixels on a window surface".into()));
+                return Err(GfxError::Unsupported(
+                    "read_pixels on a window surface".into(),
+                ));
             }
             (s.width, s.height, s.clear)
         };

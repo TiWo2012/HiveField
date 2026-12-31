@@ -23,7 +23,12 @@ pub struct TodoItem {
 
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b[..4].iter().all(|c| c.is_ascii_digit()) && b[5..7].iter().all(|c| c.is_ascii_digit()) && b[8..].iter().all(|c| c.is_ascii_digit())
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(|c| c.is_ascii_digit())
+        && b[5..7].iter().all(|c| c.is_ascii_digit())
+        && b[8..].iter().all(|c| c.is_ascii_digit())
 }
 
 /// Normalize task text into the key used to track a dispatch assignment:
@@ -94,19 +99,23 @@ impl TaskAssignments {
         self.by_key.get(key)
     }
 
+    #[allow(dead_code)]
     pub fn is_assigned(&self, task: &str) -> bool {
         self.by_key.contains_key(&task_key(task))
     }
 
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.by_key.len()
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.by_key.is_empty()
     }
 
     /// Snapshot of every assignment, newest first (ties ordered by key).
+    #[allow(dead_code)]
     pub fn all_newest_first(&self) -> Vec<TaskAssignment> {
         let mut out: Vec<TaskAssignment> = self.by_key.values().cloned().collect();
         out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.key.cmp(&b.key)));
@@ -176,14 +185,26 @@ pub fn parse_line(line: usize, raw: &str) -> TodoItem {
             Some((first, rest)) if is_date(first) => rest.to_string(),
             _ => after.to_string(),
         };
-        TodoItem { line, raw: raw.to_string(), done: true, completion_date, text: text.trim_end().to_string() }
+        TodoItem {
+            line,
+            raw: raw.to_string(),
+            done: true,
+            completion_date,
+            text: text.trim_end().to_string(),
+        }
     } else {
         // Open tasks may start with a creation date; strip it for display.
         let text = match trimmed.split_once(' ') {
             Some((first, rest)) if is_date(first) => rest.to_string(),
             _ => trimmed.to_string(),
         };
-        TodoItem { line, raw: raw.to_string(), done: false, completion_date: None, text: text.trim_end().to_string() }
+        TodoItem {
+            line,
+            raw: raw.to_string(),
+            done: false,
+            completion_date: None,
+            text: text.trim_end().to_string(),
+        }
     }
 }
 
@@ -199,7 +220,9 @@ pub fn toggle_line(raw: &str, today: &str) -> String {
             let (second, rest2) = tail.split_once(' ').unwrap_or((tail, ""));
             if is_date(second) {
                 // Keep the creation date, drop the completion date.
-                return format!("{second} {}", rest2.trim_start()).trim_end().to_string();
+                return format!("{second} {}", rest2.trim_start())
+                    .trim_end()
+                    .to_string();
             }
             // Only a completion date: drop it.
             return tail.trim_end().to_string();
@@ -247,17 +270,32 @@ pub fn todo_path(dir: &Path) -> PathBuf {
 /// Read and parse a todo.txt file. Returns `(raw_lines, items)`.
 pub fn load(path: &Path) -> std::io::Result<(Vec<String>, Vec<TodoItem>)> {
     let text = std::fs::read_to_string(path)?;
-    let lines: Vec<String> = text.lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
-    let items = lines.iter().enumerate().map(|(i, l)| parse_line(i, l)).filter(|it| !it.raw.trim().is_empty()).collect();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    let items = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| parse_line(i, l))
+        .filter(|it| !it.raw.trim().is_empty())
+        .collect();
     Ok((lines, items))
 }
 
 /// Toggle the completion state of line `index`, write the file back, and
 /// return the reloaded lines/items.
-pub fn toggle_in_file(path: &Path, index: usize, today: &str) -> std::io::Result<(Vec<String>, Vec<TodoItem>)> {
+pub fn toggle_in_file(
+    path: &Path,
+    index: usize,
+    today: &str,
+) -> std::io::Result<(Vec<String>, Vec<TodoItem>)> {
     let (mut lines, _) = load(path)?;
     if index >= lines.len() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "line index out of range"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "line index out of range",
+        ));
     }
     lines[index] = toggle_line(&lines[index], today);
     let mut out = lines.join("\n");
@@ -296,17 +334,29 @@ mod tests {
 
     #[test]
     fn toggling_completes_and_uncompletes_preserving_creation_date() {
-        assert_eq!(toggle_line("write tests", "2026-12-15"), "x 2026-12-15 write tests");
-        assert_eq!(toggle_line("x 2026-12-15 write tests", "2026-12-16"), "write tests");
+        assert_eq!(
+            toggle_line("write tests", "2026-12-15"),
+            "x 2026-12-15 write tests"
+        );
+        assert_eq!(
+            toggle_line("x 2026-12-15 write tests", "2026-12-16"),
+            "write tests"
+        );
         // Creation date is preserved when a task is un-completed.
-        assert_eq!(toggle_line("x 2026-12-15 2026-12-01 task", "2026-12-16"), "2026-12-01 task");
+        assert_eq!(
+            toggle_line("x 2026-12-15 2026-12-01 task", "2026-12-16"),
+            "2026-12-01 task"
+        );
         // Trailing whitespace is dropped when completing.
         assert_eq!(toggle_line("task   ", "2026-12-15"), "x 2026-12-15 task");
         // Roundtrip open -> done -> open for a plain task.
         let once = toggle_line("plain", "2026-12-15");
         assert_eq!(toggle_line(&once, "2026-12-16"), "plain");
         // A line that merely starts with 'x' without a space is not done.
-        assert_eq!(toggle_line("xylophone", "2026-12-15"), "x 2026-12-15 xylophone");
+        assert_eq!(
+            toggle_line("xylophone", "2026-12-15"),
+            "x 2026-12-15 xylophone"
+        );
     }
 
     #[test]
@@ -329,7 +379,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = todo_path(&dir);
         assert!(load(&path).is_err());
-        std::fs::write(&path, "first task\r\n\nx 2026-01-01 done task\n+project no dates\n").unwrap();
+        std::fs::write(
+            &path,
+            "first task\r\n\nx 2026-01-01 done task\n+project no dates\n",
+        )
+        .unwrap();
         let (lines, items) = load(&path).unwrap();
         assert_eq!(lines.len(), 4);
         // Blank line is not shown as an item.
@@ -342,7 +396,10 @@ mod tests {
         let (_, items) = toggle_in_file(&path, 0, "2026-12-15").unwrap();
         assert!(items[0].done);
         assert_eq!(items[0].completion_date.as_deref(), Some("2026-12-15"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x 2026-12-15 first task\n\nx 2026-01-01 done task\n+project no dates\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "x 2026-12-15 first task\n\nx 2026-01-01 done task\n+project no dates\n"
+        );
         let (_, items) = toggle_in_file(&path, 2, "2026-12-15").unwrap();
         assert!(!items[1].done);
         // Out-of-range toggle is a clean error.
@@ -353,7 +410,10 @@ mod tests {
     #[test]
     fn task_key_normalizes_whitespace_but_keeps_tags() {
         assert_eq!(task_key("  fix   the\tbug  "), "fix the bug");
-        assert_eq!(task_key("Ship it @work +release!"), "Ship it @work +release!");
+        assert_eq!(
+            task_key("Ship it @work +release!"),
+            "Ship it @work +release!"
+        );
         assert_eq!(task_key("   "), "");
     }
 
@@ -375,12 +435,22 @@ mod tests {
         assert_eq!(store.get("do   it").map(|x| x.pane), Some(7));
         assert_eq!(store.len(), 1);
         // Re-dispatching the same task replaces its assignment.
-        let b = TaskAssignment { pane: 9, at: 200, ..a.clone() };
+        let b = TaskAssignment {
+            pane: 9,
+            at: 200,
+            ..a.clone()
+        };
         assert_eq!(store.insert(b.clone()).unwrap().pane, 7);
         assert_eq!(store.get("do it").map(|x| x.pane), Some(9));
         assert_eq!(store.len(), 1);
         // Other tasks can be added and snapshot order is newest first.
-        let c = TaskAssignment { key: task_key("later"), task: "later".into(), pane: 3, at: 150, ..a.clone() };
+        let c = TaskAssignment {
+            key: task_key("later"),
+            task: "later".into(),
+            pane: 3,
+            at: 150,
+            ..a.clone()
+        };
         store.insert(c.clone());
         let all = store.all_newest_first();
         assert_eq!(all.len(), 2);
@@ -392,11 +462,16 @@ mod tests {
 
     #[test]
     fn tasks_to_dispatch_skips_done_assigned_and_duplicate_tasks() {
-        let dir = std::env::temp_dir().join(format!("hivefield-todo-dispatch-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hivefield-todo-dispatch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = todo_path(&dir);
-        std::fs::write(&path, "first task\n\nx 2026-01-01 done task\nfirst   task\nsecond task\n").unwrap();
+        std::fs::write(
+            &path,
+            "first task\n\nx 2026-01-01 done task\nfirst   task\nsecond task\n",
+        )
+        .unwrap();
         let (_, items) = load(&path).unwrap();
         let mut store = TaskAssignments::new();
         store.insert(TaskAssignment {
@@ -407,16 +482,28 @@ mod tests {
             pane: 1,
             at: 1,
         });
-        assert_eq!(tasks_to_dispatch(&items, None, false, &store), vec!["first task"]);
+        assert_eq!(
+            tasks_to_dispatch(&items, None, false, &store),
+            vec!["first task"]
+        );
         // include_assigned dispatches assigned tasks too, still once each.
-        assert_eq!(tasks_to_dispatch(&items, None, true, &store), vec!["first task", "second task"]);
+        assert_eq!(
+            tasks_to_dispatch(&items, None, true, &store),
+            vec!["first task", "second task"]
+        );
         // An explicit text filter is matched by normalized task key.
         let wanted = vec![" second   task ".to_string()];
-        assert_eq!(tasks_to_dispatch(&items, Some(&wanted), true, &store), vec!["second task"]);
+        assert_eq!(
+            tasks_to_dispatch(&items, Some(&wanted), true, &store),
+            vec!["second task"]
+        );
         let none = vec!["missing".to_string()];
         assert!(tasks_to_dispatch(&items, Some(&none), true, &store).is_empty());
         // An empty filter means no filter.
-        assert_eq!(tasks_to_dispatch(&items, Some(&[]), true, &store), vec!["first task", "second task"]);
+        assert_eq!(
+            tasks_to_dispatch(&items, Some(&[]), true, &store),
+            vec!["first task", "second task"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -28,7 +28,12 @@ pub struct Pen {
 
 impl Default for Pen {
     fn default() -> Self {
-        Self { fg: Color::Default, bg: Color::Default, attrs: Attrs::default(), link: None }
+        Self {
+            fg: Color::Default,
+            bg: Color::Default,
+            attrs: Attrs::default(),
+            link: None,
+        }
     }
 }
 
@@ -98,7 +103,12 @@ pub enum TermEvent {
     /// start, D = command end (`;exit=N`). `line` is the absolute buffer line
     /// (scrollback + cursor row) and `col` the cursor column at the moment the
     /// mark was parsed, so batched output still records accurate positions.
-    PromptMark { kind: char, line: usize, col: usize, exit_code: Option<i32> },
+    PromptMark {
+        kind: char,
+        line: usize,
+        col: usize,
+        exit_code: Option<i32>,
+    },
     WorkingDirectory(String),
 }
 
@@ -119,7 +129,10 @@ pub(crate) struct Row {
 
 impl Row {
     fn blank(cols: usize) -> Self {
-        Self { cells: vec![Cell::blank(); cols], wrapped: false }
+        Self {
+            cells: vec![Cell::blank(); cols],
+            wrapped: false,
+        }
     }
 }
 
@@ -203,7 +216,12 @@ impl Term {
             revision: 0,
             cleared: 0,
         };
-        term.saved = SavedCursor { cursor: term.cursor, pen: term.pen, pending_wrap: false, origin: false };
+        term.saved = SavedCursor {
+            cursor: term.cursor,
+            pen: term.pen,
+            pending_wrap: false,
+            origin: false,
+        };
         term
     }
 
@@ -273,7 +291,9 @@ impl Term {
         if index < self.scrollback.len() {
             self.scrollback.get(index).map(|v| v.cells.as_slice())
         } else {
-            self.grid.get(index - self.scrollback.len()).map(|v| v.cells.as_slice())
+            self.grid
+                .get(index - self.scrollback.len())
+                .map(|v| v.cells.as_slice())
         }
     }
 
@@ -284,7 +304,9 @@ impl Term {
     pub fn transcript(&self) -> String {
         let mut lines: Vec<String> = Vec::with_capacity(self.absolute_line_count());
         for index in 0..self.absolute_line_count() {
-            let Some(cells) = self.absolute_line(index) else { continue };
+            let Some(cells) = self.absolute_line(index) else {
+                continue;
+            };
             let mut line = String::with_capacity(cells.len());
             for cell in cells {
                 match &cell.symbol {
@@ -468,7 +490,11 @@ impl Term {
             // Combining mark: attach to the last printed cell (or the cell to
             // the left of the cursor) so clusters stay together.
             let target = self.last_printed.or_else(|| {
-                let col = if self.pending_wrap { self.cursor.col } else { self.cursor.col.checked_sub(1)? };
+                let col = if self.pending_wrap {
+                    self.cursor.col
+                } else {
+                    self.cursor.col.checked_sub(1)?
+                };
                 Some((self.cursor.row, col))
             });
             if let Some((row, col)) = target {
@@ -590,7 +616,7 @@ impl Term {
                 self.pending_wrap = false;
                 self.last_printed = None;
             }
-            0x0A | 0x0B | 0x0C => {
+            0x0A..=0x0C => {
                 // An explicit line feed ends the current row as a hard break.
                 if let Some(row) = self.grid.get_mut(self.cursor.row) {
                     row.wrapped = false;
@@ -681,14 +707,22 @@ impl Term {
     // ---- cursor movement ----
 
     pub(crate) fn cursor_up(&mut self, n: usize) {
-        let top = if self.cursor.row >= self.scroll_top { self.scroll_top } else { 0 };
+        let top = if self.cursor.row >= self.scroll_top {
+            self.scroll_top
+        } else {
+            0
+        };
         self.cursor.row = self.cursor.row.saturating_sub(n).max(top);
         self.pending_wrap = false;
         self.last_printed = None;
     }
 
     pub(crate) fn cursor_down(&mut self, n: usize) {
-        let bottom = if self.cursor.row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
+        let bottom = if self.cursor.row <= self.scroll_bottom {
+            self.scroll_bottom
+        } else {
+            self.rows - 1
+        };
         self.cursor.row = (self.cursor.row + n).min(bottom);
         self.pending_wrap = false;
         self.last_printed = None;
@@ -1076,9 +1110,27 @@ impl Term {
                     }
                 }
                 25 => self.modes.cursor_visible = set,
-                1000 => self.modes.mouse = if set { MouseMode::Click } else { MouseMode::None },
-                1002 => self.modes.mouse = if set { MouseMode::Drag } else { MouseMode::None },
-                1003 => self.modes.mouse = if set { MouseMode::Motion } else { MouseMode::None },
+                1000 => {
+                    self.modes.mouse = if set {
+                        MouseMode::Click
+                    } else {
+                        MouseMode::None
+                    }
+                }
+                1002 => {
+                    self.modes.mouse = if set {
+                        MouseMode::Drag
+                    } else {
+                        MouseMode::None
+                    }
+                }
+                1003 => {
+                    self.modes.mouse = if set {
+                        MouseMode::Motion
+                    } else {
+                        MouseMode::None
+                    }
+                }
                 1004 => self.modes.focus_events = set,
                 1005 => self.modes.mouse_utf8 = set,
                 1006 => self.modes.mouse_sgr = set,
@@ -1167,7 +1219,12 @@ impl Term {
         self.scroll_top = 0;
         self.scroll_bottom = self.rows - 1;
         self.pen = Pen::default();
-        self.saved = SavedCursor { cursor: Cursor::default(), pen: Pen::default(), pending_wrap: false, origin: false };
+        self.saved = SavedCursor {
+            cursor: Cursor::default(),
+            pen: Pen::default(),
+            pending_wrap: false,
+            origin: false,
+        };
         self.tabs = default_tabs(self.cols);
         self.pending_wrap = false;
         self.touch();
@@ -1201,7 +1258,9 @@ impl Term {
             return;
         };
         let text = |idx: usize| -> Option<String> {
-            params.get(idx).map(|p| String::from_utf8_lossy(p).into_owned())
+            params
+                .get(idx)
+                .map(|p| String::from_utf8_lossy(p).into_owned())
         };
         match kind {
             "0" | "2" => {
@@ -1232,7 +1291,9 @@ impl Term {
             "52" => {
                 // OSC 52 ; selection ; base64 data — copy to clipboard event.
                 if let Some(data) = params.get(2) {
-                    if let Ok(decoded) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data) {
+                    if let Ok(decoded) =
+                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                    {
                         if let Ok(s) = String::from_utf8(decoded) {
                             self.events.push(TermEvent::ClipboardStore(s));
                         }
@@ -1248,7 +1309,12 @@ impl Term {
                     .find_map(|s| s.strip_prefix("exit=").and_then(|v| v.parse::<i32>().ok()));
                 let line = self.scrollback.len() + self.cursor.row;
                 let col = self.cursor.col;
-                self.events.push(TermEvent::PromptMark { kind, line, col, exit_code });
+                self.events.push(TermEvent::PromptMark {
+                    kind,
+                    line,
+                    col,
+                    exit_code,
+                });
             }
             "7" => {
                 if let Some(uri) = text(1) {
@@ -1366,7 +1432,6 @@ impl Term {
             self.scrollback.pop_front();
         }
     }
-
 }
 
 /// Overlap-preserving resize used for height-only changes and the alternate
@@ -1392,22 +1457,33 @@ fn fix_wide_rows(rows: &mut [Row]) {
             if cells[col].symbol.is_continuation() {
                 let orphan = col == 0
                     || (!cells[col - 1].symbol.is_continuation()
-                        && UnicodeWidthChar::width(cells[col - 1].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1)
+                        && UnicodeWidthChar::width(
+                            cells[col - 1].symbol.text().chars().next().unwrap_or(' '),
+                        )
+                        .unwrap_or(1)
                             != 2);
                 if orphan {
                     cells[col].symbol = Symbol::Char(' ');
                 }
-            } else if UnicodeWidthChar::width(cells[col].symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) == 2 {
-                if col + 1 >= cells.len() || !cells[col + 1].symbol.is_continuation() {
-                    cells[col].symbol = Symbol::Char(' ');
-                }
+            } else if UnicodeWidthChar::width(
+                cells[col].symbol.text().chars().next().unwrap_or(' '),
+            )
+            .unwrap_or(1)
+                == 2
+                && (col + 1 >= cells.len() || !cells[col + 1].symbol.is_continuation())
+            {
+                cells[col].symbol = Symbol::Char(' ');
             }
         }
     }
 }
 
 fn trimmed_len(cells: &[Cell]) -> usize {
-    cells.iter().rposition(|c| !c.is_blank()).map(|i| i + 1).unwrap_or(0)
+    cells
+        .iter()
+        .rposition(|c| !c.is_blank())
+        .map(|i| i + 1)
+        .unwrap_or(0)
 }
 
 fn padded_row(mut cells: Vec<Cell>, cols: usize, wrapped: bool) -> Row {
@@ -1450,7 +1526,11 @@ fn rewrap_line(cells: &[Cell], cols: usize) -> Vec<Row> {
                 rows.push(padded_row(std::mem::take(&mut cur), cols, true));
             }
             cur.push(cell.clone());
-            if cells.get(i + 1).map(|c| c.symbol.is_continuation()).unwrap_or(false) {
+            if cells
+                .get(i + 1)
+                .map(|c| c.symbol.is_continuation())
+                .unwrap_or(false)
+            {
                 cur.push(cells[i + 1].clone());
                 i += 2;
             } else {
@@ -1515,18 +1595,29 @@ fn reflow_buffer(
                             .first()
                             .map(|c| {
                                 !c.symbol.is_continuation()
-                                    && UnicodeWidthChar::width(c.symbol.text().chars().next().unwrap_or(' ')).unwrap_or(1) == 2
+                                    && UnicodeWidthChar::width(
+                                        c.symbol.text().chars().next().unwrap_or(' '),
+                                    )
+                                    .unwrap_or(1)
+                                        == 2
                             })
                             .unwrap_or(false)
                     })
                     .unwrap_or(false);
-            let len = if row.wrapped && !early_wide_wrap { row.cells.len() } else { trimmed_len(&row.cells) };
+            let len = if row.wrapped && !early_wide_wrap {
+                row.cells.len()
+            } else {
+                trimmed_len(&row.cells)
+            };
             current.extend_from_slice(&row.cells[..len]);
             if !row.wrapped {
                 lines.push(std::mem::take(&mut current));
             }
         }
-        let pending_last = row_map.last().map(|(li, _)| *li == lines.len()).unwrap_or(false);
+        let pending_last = row_map
+            .last()
+            .map(|(li, _)| *li == lines.len())
+            .unwrap_or(false);
         if pending_last {
             lines.push(current);
         }
@@ -1569,13 +1660,17 @@ fn reflow_buffer(
     }
     scrollback.clear();
     scrollback.extend(new_sb);
-    let mut new_grid: Vec<Row> = new_rows_vec[sb_start..(sb_start + new_rows).min(total_new)].to_vec();
+    let mut new_grid: Vec<Row> =
+        new_rows_vec[sb_start..(sb_start + new_rows).min(total_new)].to_vec();
     while new_grid.len() < new_rows {
         new_grid.push(Row::blank(new_cols));
     }
     *grid = new_grid;
     let grid_row = cursor_flat.saturating_sub(sb_start).min(new_rows - 1);
-    *cursor = Cursor { row: grid_row, col: new_cursor_col };
+    *cursor = Cursor {
+        row: grid_row,
+        col: new_cursor_col,
+    };
 }
 
 fn default_tabs(cols: usize) -> Vec<bool> {
@@ -1592,10 +1687,16 @@ fn parse_extended_color(params: &[&[u16]], i: usize) -> Option<(Color, usize)> {
             5 => return group.get(2).map(|n| (Color::Indexed(*n as u8), 0)),
             2 => {
                 if group.len() >= 6 {
-                    return Some((Color::Rgb(group[3] as u8, group[4] as u8, group[5] as u8), 0));
+                    return Some((
+                        Color::Rgb(group[3] as u8, group[4] as u8, group[5] as u8),
+                        0,
+                    ));
                 }
                 if group.len() >= 5 {
-                    return Some((Color::Rgb(group[2] as u8, group[3] as u8, group[4] as u8), 0));
+                    return Some((
+                        Color::Rgb(group[2] as u8, group[3] as u8, group[4] as u8),
+                        0,
+                    ));
                 }
             }
             _ => {}
