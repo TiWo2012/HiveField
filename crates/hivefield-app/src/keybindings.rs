@@ -332,6 +332,8 @@ pub fn default_chords(cmd: Command) -> Vec<KeyChord> {
         Command::Paste => push(&mut out, "Ctrl+V"),
         Command::PrevTab => push(&mut out, "Ctrl+Shift+PageUp"),
         Command::NextTab => push(&mut out, "Ctrl+Shift+PageDown"),
+        // macOS convention: Cmd+, toggles Settings as well.
+        Command::Settings => push(&mut out, "Super+,"),
         _ => {}
     }
     out
@@ -687,6 +689,10 @@ mod tests {
         );
         assert_eq!(
             kb.resolve(&ch("<"), ModifiersState::CONTROL | ModifiersState::SHIFT),
+            Some(Command::Settings)
+        );
+        assert_eq!(
+            kb.resolve(&ch(","), ModifiersState::SUPER),
             Some(Command::Settings)
         );
         assert_eq!(

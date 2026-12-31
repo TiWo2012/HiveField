@@ -116,6 +116,10 @@ mod tests {
         assert_eq!(shortcut(&ch(","), ctrl_shift()), Some(Command::Settings));
         // Ctrl+Shift+, produces '<' on a US layout.
         assert_eq!(shortcut(&ch("<"), ctrl_shift()), Some(Command::Settings));
+        assert_eq!(
+            shortcut(&ch(","), ModifiersState::SUPER),
+            Some(Command::Settings)
+        );
         assert_eq!(shortcut(&ch("f"), ctrl_shift()), Some(Command::Find));
         assert_eq!(shortcut(&ch("G"), ctrl_shift()), Some(Command::Git));
         assert_eq!(

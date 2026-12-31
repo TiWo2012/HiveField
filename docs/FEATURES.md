@@ -250,7 +250,7 @@ returns `EBADIMAGE` / `ENOIMAGE`.
   Palette actions **Git: stage all changes**, **Git: commit…** (defaults to
   staging all) and **Git: discard tracked changes…** (typed `yes`, leaves
   untracked files alone) remain available.
-- **Settings overlay** (`Ctrl+Shift+,` or palette **Settings**) — tabs:
+- **Settings overlay** (`Ctrl+Shift+,`, `Cmd+,` on macOS, or palette **Settings**) — tabs:
   - **General**: all 10 themes by name; font size ±; font family cycle (System
     monospace + detected monospace families); line height ±; bold weight
     cycle 600/700/800; Copy on select; Cursor blink; background opacity ±
@@ -442,7 +442,7 @@ reaches the shell.
 | Git changes | `Ctrl+Shift+G` |
 | Toggle broadcast input | `Ctrl+Shift+B` |
 | Command palette | `Ctrl+Shift+P` |
-| Settings | `Ctrl+Shift+,` |
+| Settings | `Ctrl+Shift+,` (also `Cmd+,` on macOS) |
 | Next theme | `Ctrl+Shift+K` |
 | Zoom in / out / reset | `Ctrl+Shift+=` (or `+`) / `-` / `0` |
 | Scroll to top / bottom | `Ctrl+Shift+Home` / `Ctrl+Shift+End` |
