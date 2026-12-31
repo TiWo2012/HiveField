@@ -344,7 +344,7 @@ Test coverage by crate:
 | Open Directory picker (Ctrl+Shift+O): folder browser, editable path with `~`/relative, Ctrl+U clear, switching project restores its workspace | works |
 | New Window (Ctrl+Shift+N): spawns a second `hivefield` process in the active pane's directory | works |
 | Diagnostics blob to clipboard via palette; `--doctor` Vulkan report; log file under config dir | works |
-| Embedded network-free updater: `--check-updates`/`--download-update`/`--apply-update`, palette check, silent startup check in release builds | works ([NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
+| Embedded network-free updater: `--check-updates`/`--download-update`/`--apply-update`, palette check, Settings → Updates check/download/install, silent startup check in release builds | works ([NATIVE_UPDATER.md](NATIVE_UPDATER.md)) |
 | Declarative native plugins: `plugin.json` command templates with `{cwd}`/`{selection}`, palette entries, Settings → Plugins JSON editor, reload via **Reload configuration files** | works ([NATIVE_PLUGINS.md](NATIVE_PLUGINS.md)) |
 | Settings editors for snippets, custom agents, environments, plugins and keybindings (native-keybindings.json) | works |
 | Loopback control API on ephemeral port + embedded web console | works ([API.md](API.md)) |
@@ -368,8 +368,9 @@ ported and should not be assumed to exist:
   args/UI routing); worktree policy is per-agent `worktree`.
 - No git commit graph/history, branch checkout/creation/deletion, fetch/pull/
   push, or rollback UI; git panel is status + stage/commit/discard tracked.
-- No update download/apply UI or stable/dev source selector; updating from the
-  app is CLI-only (`--download-update` / `--apply-update`).
+- No stable/dev update-source selector; **Settings → Updates** checks stable
+  releases and can download, verify and install them to the running binary.
+  CLI updating (`--download-update` / `--apply-update`) remains available.
 - No JavaScript webview plugin host, accessibility toggles beyond the high
   contrast themes, or dictation. The AccessKit screen-reader tree is automatic;
   platform screen-reader smoke tests on macOS/Windows, richer terminal text

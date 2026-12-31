@@ -119,10 +119,12 @@ hivefield --apply-update <staged> <target-binary>
 ```
 
 Add `--prerelease` to `--check-updates`/`--download-update` to include dev
-prereleases. The palette's **Check for updates** runs a background stable check
-(no automatic download/apply). See [NATIVE_UPDATER.md](NATIVE_UPDATER.md) for
-staging layout and security details. There is no Settings → Updates page or
-update-source selector in the native app.
+prereleases. In the app, open **Settings → Updates** to check for a newer
+stable release, read its release notes, and **Download & install** it over the
+running binary (SHA-256 verified; restart to use it). The palette's **Check
+for updates** runs the same background check. See
+[NATIVE_UPDATER.md](NATIVE_UPDATER.md) for staging layout and security details.
+There is no stable/dev update-source selector in the native app.
 
 ### Install location
 

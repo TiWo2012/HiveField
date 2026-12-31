@@ -1304,6 +1304,93 @@ impl App {
                     b.on_click(edit, AppAction::EditAgent(Some(agent.id.clone())));
                 }
             }
+            SettingsPage::Updates => {
+                let lay = ui::updates_settings_layout(self.width as f32, self.height as f32, scale);
+                b.set_bounds(dialog, lay.panel);
+                for (i, (label, rect)) in ui::SETTINGS_TABS.iter().zip(lay.tabs.iter()).enumerate()
+                {
+                    let key = match i {
+                        0 => "settings:tab:general".to_string(),
+                        1 => "settings:tab:agents".to_string(),
+                        other => format!("settings:tab:{other}"),
+                    };
+                    let tab = b.add(dialog, key, Role::Tab, *label);
+                    b.set_bounds(tab, *rect);
+                    b.set_selected(tab, i == 6);
+                    b.on_click(tab, AppAction::SettingsTabIndex(i));
+                }
+                close(b, lay.close);
+                let heading = b.add(
+                    dialog,
+                    "settings:update-version",
+                    Role::Heading,
+                    format!("Current version: v{}", updater::current_version()),
+                );
+                b.set_bounds_xywh(
+                    heading,
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 38.0 * scale,
+                    lay.panel.w - 32.0 * scale,
+                    20.0 * scale,
+                );
+                let status = b.add_label(
+                    dialog,
+                    "settings:update-status",
+                    self.update_state.status_text(),
+                );
+                b.set_bounds_xywh(
+                    status,
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 62.0 * scale,
+                    lay.panel.w - 32.0 * scale,
+                    20.0 * scale,
+                );
+                let latest = match self.update_state.info() {
+                    Some(info) => match &info.name {
+                        Some(name) if !name.trim().is_empty() => {
+                            format!("Latest release: v{} — {}", info.version, name)
+                        }
+                        _ => format!("Latest release: v{}", info.version),
+                    },
+                    None => "Latest release: —".to_string(),
+                };
+                let latest_id = b.add_label(dialog, "settings:update-latest", latest);
+                b.set_bounds_xywh(
+                    latest_id,
+                    lay.panel.x + 16.0 * scale,
+                    lay.panel.y + 86.0 * scale,
+                    lay.panel.w - 32.0 * scale,
+                    20.0 * scale,
+                );
+                let notes = self
+                    .update_state
+                    .info()
+                    .and_then(|info| info.notes.as_deref())
+                    .map(str::trim)
+                    .filter(|notes| !notes.is_empty())
+                    .unwrap_or("No release notes")
+                    .to_string();
+                let notes_id = b.add_label(dialog, "settings:update-notes", notes);
+                b.set_bounds(notes_id, lay.notes);
+                let check = b.add(
+                    dialog,
+                    "settings:update-check",
+                    Role::Button,
+                    "Check for updates",
+                );
+                b.set_bounds(check, lay.check);
+                b.set_disabled(check, self.update_state.is_busy());
+                b.on_click(check, AppAction::UpdateCheck);
+                let install = b.add(
+                    dialog,
+                    "settings:update-install",
+                    Role::Button,
+                    self.update_state.install_button_label(),
+                );
+                b.set_bounds(install, lay.install);
+                b.set_disabled(install, self.update_state.install_action().is_none());
+                b.on_click(install, AppAction::UpdateInstall);
+            }
             SettingsPage::Snippets
             | SettingsPage::Envs
             | SettingsPage::Plugins

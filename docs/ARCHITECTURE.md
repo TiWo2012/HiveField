@@ -129,7 +129,8 @@ Builds on the RHI only:
    clipboard, bell, OSC 133 marks, awareness updates, search refresh, redraw);
    `Exit` flushes final output, records the exit code and awareness transition;
    `Git` stores background status results; `ApiRequest` is answered on the UI
-   thread; `UpdateCheck` toasts the result.
+   thread; `UpdateCheck` updates the Settings → Updates state and toasts the
+   result; `UpdateInstall` records the installed/staged outcome.
 3. **Render** — `render_frame` syncs each pane's grid/Pty size to its layout
    rect, draws cached terminal quads and chrome/overlays into the renderer's
    instanced quad list, then submits the frame through the RHI to Vulkan.
