@@ -24,7 +24,7 @@ pub const ATLAS_SIZE: u32 = 2048;
 /// color tinted), 2 = solid color (texture ignored).
 pub const QUAD_WGSL: &str = r#"
 struct Push { screen: vec2<f32>, pad: vec2<f32> }
-var<push_constant> push: Push;
+var<immediate> push: Push;
 
 struct VsOut {
   @builtin(position) pos: vec4<f32>,
