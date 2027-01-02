@@ -36,6 +36,10 @@ set -e
 
 REPO="TiWo2012/HiveField"
 BIN_NAME="hivefield"
+# Reverse-DNS application id: Wayland app_id, X11 WM_CLASS class, and the
+# basename of the desktop entry. Must match the macOS bundle identifier and
+# crates/hivefield-app/src/config.rs.
+APP_ID="dev.hivefield.terminal"
 
 say() { printf '%s\n' "$*"; }
 die() { say "error: $*" >&2; exit 1; }
@@ -246,15 +250,21 @@ install_desktop_entry() {
         icon_src="$(find "$stagedir" -type f \( -name 'hivefield.png' -o -name '128x128.png' \) 2>/dev/null | head -n1)"
     fi
     icon_dir="$data_home/icons/hicolor/128x128/apps"
-    if [ -n "$icon_src" ] && mkdir -p "$icon_dir" && cp "$icon_src" "$icon_dir/hivefield.png"; then
-        icon_name="hivefield"
-    elif mkdir -p "$icon_dir" && install_bundled_icon "$icon_dir/hivefield.png"; then
-        icon_name="hivefield"
+    # Name the icon for the application id (the freedesktop convention) and
+    # keep the old hivefield.png name as an alias for existing launchers.
+    icon_target="$icon_dir/$APP_ID.png"
+    icon_legacy="$icon_dir/hivefield.png"
+    if [ -n "$icon_src" ] && mkdir -p "$icon_dir" \
+        && cp "$icon_src" "$icon_target" && cp "$icon_target" "$icon_legacy"; then
+        icon_name="$APP_ID"
+    elif mkdir -p "$icon_dir" && install_bundled_icon "$icon_target" \
+        && cp "$icon_target" "$icon_legacy"; then
+        icon_name="$APP_ID"
     else
-        rm -f "$icon_dir/hivefield.png" 2>/dev/null || true
+        rm -f "$icon_target" "$icon_legacy" 2>/dev/null || true
         icon_name="utilities-terminal"
     fi
-    if [ "$icon_name" = "hivefield" ]; then
+    if [ "$icon_name" = "$APP_ID" ]; then
         # Refresh icon caches when the tooling exists (best-effort) so the
         # launcher picks the icon up immediately.
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -264,7 +274,10 @@ install_desktop_entry() {
 
     apps_dir="$data_home/applications"
     mkdir -p "$apps_dir" || return 1
-    desktop_file="$apps_dir/hivefield.desktop"
+    desktop_file="$apps_dir/$APP_ID.desktop"
+    # Drop the pre-app-id entry name so upgrades don't leave a duplicate
+    # launcher behind.
+    rm -f "$apps_dir/hivefield.desktop" 2>/dev/null || true
     {
         printf '[Desktop Entry]\n'
         printf 'Type=Application\n'
@@ -278,6 +291,7 @@ install_desktop_entry() {
         printf 'Categories=TerminalEmulator;System;Utility;\n'
         printf 'Keywords=terminal;shell;console;\n'
         printf 'StartupNotify=true\n'
+        printf 'StartupWMClass=%s\n' "$APP_ID"
     } > "$desktop_file" || return 1
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
@@ -337,8 +351,12 @@ install_app_bundle() {    bin_path="$1"
   <string>dev.hivefield.terminal</string>
   <key>CFBundleExecutable</key>
   <string>hivefield</string>
+  <key>CFBundleIconFile</key>
+  <string>icon.icns</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
   <key>CFBundleVersion</key>
   <string>$version</string>
   <key>CFBundleShortVersionString</key>
@@ -395,12 +413,15 @@ install_demo_desktop_entry() {
     fi
     apps_dir="$data_home/applications"
     mkdir -p "$apps_dir" || return 1
-    if [ -f "$data_home/icons/hicolor/128x128/apps/hivefield.png" ]; then
+    if [ -f "$data_home/icons/hicolor/128x128/apps/$APP_ID.png" ]; then
+        icon_name="$APP_ID"
+    elif [ -f "$data_home/icons/hicolor/128x128/apps/hivefield.png" ]; then
         icon_name="hivefield"
     else
         icon_name="utilities-terminal"
     fi
-    desktop_file="$apps_dir/hivefield-demo.desktop"
+    desktop_file="$apps_dir/$APP_ID.demo.desktop"
+    rm -f "$apps_dir/hivefield-demo.desktop" 2>/dev/null || true
     {
         printf '[Desktop Entry]\n'
         printf 'Type=Application\n'
@@ -414,6 +435,7 @@ install_demo_desktop_entry() {
         printf 'Categories=TerminalEmulator;System;Utility;\n'
         printf 'Keywords=terminal;demo;\n'
         printf 'StartupNotify=true\n'
+        printf 'StartupWMClass=%s\n' "$APP_ID"
     } > "$desktop_file" || return 1
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
@@ -468,8 +490,12 @@ install_demo_app_bundle() {
   <string>dev.hivefield.terminal.demo</string>
   <key>CFBundleExecutable</key>
   <string>hivefield-demo</string>
+  <key>CFBundleIconFile</key>
+  <string>icon.icns</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
   <key>CFBundleVersion</key>
   <string>$version</string>
   <key>CFBundleShortVersionString</key>

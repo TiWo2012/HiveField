@@ -10786,8 +10786,10 @@ impl App {
 
         // Window title follows the active pane.
         let title = match active_pane.and_then(|id| self.panes.get(&id)) {
-            Some(p) if !p.title.is_empty() => format!("{} — hiveField", p.title),
-            _ => "hiveField".to_string(),
+            Some(p) if !p.title.is_empty() => {
+                format!("{} — {}", p.title, config::APP_NAME)
+            }
+            _ => config::APP_NAME.to_string(),
         };
         if title != self.last_title {
             self.last_title = title.clone();
@@ -10798,14 +10800,43 @@ impl App {
     }
 
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
-        log::info!("creating window");
-        let attrs = Window::default_attributes()
-            .with_title("hiveField")
+        log::info!("creating {} window", config::APP_DISPLAY_NAME);
+        #[cfg(target_os = "windows")]
+        set_windows_app_user_model_id(config::APP_ID);
+        let window_icon = load_window_icon();
+        #[allow(unused_mut)]
+        let mut attrs = Window::default_attributes()
+            .with_title(config::APP_NAME)
             .with_inner_size(LogicalSize::new(1100.0, 700.0))
             .with_min_inner_size(LogicalSize::new(420.0, 260.0))
             .with_transparent(self.options.transparent)
+            .with_window_icon(window_icon.clone())
             // AccessKit must attach before the window is shown for the first time.
             .with_visible(false);
+        // Linux window identity: Wayland's xdg_toplevel.app_id and X11's
+        // WM_CLASS class/instance. Both use the reverse-DNS app id so desktop
+        // launchers, portals, and dictation tools (Hex's app recognition,
+        // including its YOLO mode app list) resolve hiveField consistently.
+        #[cfg(target_os = "linux")]
+        {
+            attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+                attrs,
+                config::APP_ID,
+                config::BIN_NAME,
+            );
+            attrs = winit::platform::x11::WindowAttributesExtX11::with_name(
+                attrs,
+                config::APP_ID,
+                config::BIN_NAME,
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs = attrs
+                .with_class_name(config::APP_ID)
+                .with_taskbar_icon(window_icon);
+        }
         let window = event_loop
             .create_window(attrs)
             .map_err(|e| format!("failed to create window: {e}"))?;
@@ -10835,7 +10866,7 @@ impl App {
         };
         let vk_options = VkOptions {
             allow_software: self.options.software,
-            app_name: "hiveField".into(),
+            app_name: config::APP_NAME.into(),
             validation: self.options.validation,
         };
         log::info!(
@@ -12273,6 +12304,30 @@ impl ApplicationHandler<UserEvent> for App {
         for pane in panes {
             self.dispose_pane(pane);
         }
+    }
+}
+
+/// The embedded app icon for X11/Windows windows; macOS uses the .icns in
+/// the .app bundle.
+fn load_window_icon() -> Option<winit::window::Icon> {
+    let bytes = include_bytes!("../../../assets/icons/128x128.png");
+    let image = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
+/// Give the process an explicit Windows AppUserModelID so taskbar grouping,
+/// notifications, and app-aware tools identify hiveField by its app id.
+#[cfg(target_os = "windows")]
+fn set_windows_app_user_model_id(app_id: &str) {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+    let wide: Vec<u16> = app_id.encode_utf16().chain(std::iter::once(0)).collect();
+    // Best-effort: an older shell without this API must never block startup.
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
     }
 }
 

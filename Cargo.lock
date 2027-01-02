@@ -1225,6 +1225,7 @@ dependencies = [
  "hivefield-gfx-vk",
  "hivefield-render",
  "hivefield-term",
+ "image",
  "log",
  "portable-pty",
  "raw-window-handle",

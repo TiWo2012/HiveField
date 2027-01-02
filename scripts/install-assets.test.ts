@@ -109,6 +109,13 @@ describe("install asset contract", () => {
     expect(embeddedIconBlob()).toBe(png.toString("base64"));
   });
 
+  test("install.sh registers the reverse-DNS app id and window class", () => {
+    expect(installSh).toContain('APP_ID="dev.hivefield.terminal"');
+    expect(installSh).toContain('desktop_file="$apps_dir/$APP_ID.desktop"');
+    expect(installSh).toContain("printf 'StartupWMClass=%s\\n' \"$APP_ID\"");
+    expect(installSh).toContain('icon_target="$icon_dir/$APP_ID.png"');
+  });
+
   test("every rendered asset name is unique and platform-shaped", () => {
     const names = new Set<string>();
     for (const os of contract.platforms.os) {

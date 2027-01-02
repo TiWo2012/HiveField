@@ -128,6 +128,23 @@ assert_installed() {
         cat "$dir/install.log"
         exit 1
     }
+    if [ "$os" = "linux" ]; then
+        desktop="$MOCK/data/applications/dev.hivefield.terminal.desktop"
+        [ -f "$desktop" ] || {
+            echo "FAIL: installer did not write the app-id desktop entry"
+            cat "$dir/install.log"
+            exit 1
+        }
+        grep -q '^StartupWMClass=dev.hivefield.terminal$' "$desktop" || {
+            echo "FAIL: desktop entry does not set StartupWMClass to the app id"
+            cat "$desktop"
+            exit 1
+        }
+        [ -f "$MOCK/data/icons/hicolor/128x128/apps/dev.hivefield.terminal.png" ] || {
+            echo "FAIL: installer did not install the app-id icon"
+            exit 1
+        }
+    fi
     echo "PASS: install.sh -> $bin (+ demo project)"
 }
 

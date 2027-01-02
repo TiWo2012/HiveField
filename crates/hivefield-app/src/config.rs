@@ -6,7 +6,21 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const APP_DIR: &str = "dev.hivefield.terminal";
+/// Reverse-DNS application id shared by the Wayland `xdg_toplevel.app_id`,
+/// the X11 `WM_CLASS` class, the Windows `AppUserModelID`, the Linux desktop
+/// entry basename, and the macOS bundle identifier. Linux dictation tools
+/// (such as Hex) resolve this to the desktop entry's executable to recognise
+/// the focused app.
+pub const APP_ID: &str = "dev.hivefield.terminal";
+/// Short product name used in window titles and accessibility metadata.
+pub const APP_NAME: &str = "hiveField";
+/// Human-readable launcher name (desktop entry / macOS bundle display name).
+pub const APP_DISPLAY_NAME: &str = "hiveField Terminal";
+/// Executable basename, also used as the X11 `WM_CLASS` instance.
+pub const BIN_NAME: &str = "hivefield";
+/// Config/data directory (kept as the app id so existing installs upgrade
+/// in place).
+pub const APP_DIR: &str = APP_ID;
 pub const DEFAULT_THEME: &str = "Hive Dark";
 pub const MIN_ZOOM: f32 = 0.5;
 pub const MAX_ZOOM: f32 = 3.0;
@@ -347,5 +361,20 @@ mod tests {
         assert_eq!(cycle_bold_weight(800, 1), 600);
         assert_eq!(cycle_bold_weight(600, -1), 800);
         assert_eq!(cycle_bold_weight(700, -1), 600);
+    }
+
+    #[test]
+    fn application_identity_is_reverse_dns_and_internally_consistent() {
+        assert_eq!(APP_ID, "dev.hivefield.terminal");
+        assert_eq!(APP_DIR, APP_ID);
+        assert!(APP_ID.contains('.') && !APP_ID.contains(' '));
+        assert_eq!(APP_NAME, "hiveField");
+        assert_eq!(APP_DISPLAY_NAME, "hiveField Terminal");
+        assert_eq!(BIN_NAME, "hivefield");
+        // The Linux desktop entry id is the app id; no stale alias.
+        assert_eq!(
+            format!("{APP_ID}.desktop"),
+            "dev.hivefield.terminal.desktop"
+        );
     }
 }

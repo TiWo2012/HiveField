@@ -342,7 +342,7 @@ fn apply_update(staged: &std::path::Path, target: &std::path::Path) -> ExitCode 
 fn doctor(options: &Options) -> ExitCode {
     let vk_options = VkOptions {
         allow_software: options.software,
-        app_name: "hiveField".into(),
+        app_name: config::APP_NAME.into(),
         validation: options.validation,
     };
     match VkBackend::new(&vk_options, None) {

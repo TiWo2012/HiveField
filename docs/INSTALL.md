@@ -139,9 +139,13 @@ Installing registers hiveField in the OS launcher (best-effort; failures warn
 and never undo a successful binary install). Re-running the installer refreshes
 the entry to point at the current install location:
 
-- **Linux** — `$XDG_DATA_HOME/applications/hivefield.desktop`
+- **Linux** — `$XDG_DATA_HOME/applications/dev.hivefield.terminal.desktop`
   (`~/.local/share/applications` by default) plus the icon in the hicolor theme
-  (`.../icons/hicolor/128x128/apps/hivefield.png`). The icon is bundled inside
+  (`.../icons/hicolor/128x128/apps/dev.hivefield.terminal.png`, with a legacy
+  `hivefield.png` alias). The desktop entry is named for the reverse-DNS
+  application id and sets `StartupWMClass=dev.hivefield.terminal`, matching the
+  window's Wayland `app_id` and X11 `WM_CLASS`, so launchers and app-aware tools
+  such as dictation apps identify hiveField correctly. The icon is bundled inside
   `install.sh` as a fallback when the release asset lacks one, so the entry
   still gets the hiveField icon.
 - **macOS** — a minimal `hiveField Terminal.app` bundle in `~/Applications`
@@ -151,7 +155,7 @@ the entry to point at the current install location:
   `%APPDATA%\Microsoft\Windows\Start Menu\Programs`.
 
 A second **hiveField Demo** launcher is created next to the normal entry on
-all three platforms (`hivefield-demo.desktop`, `hiveField Demo.app`,
+all three platforms (`dev.hivefield.terminal.demo.desktop`, `hiveField Demo.app`,
 `hiveField Demo.lnk`); it runs the installed binary with `--demo`. On Windows,
 `HF_NO_SHORTCUT=1` skips both Start Menu shortcuts and `HF_NO_DEMO=1` skips
 the demo project/launcher; on Unix `HF_NO_DEMO=1` skips the demo project and
